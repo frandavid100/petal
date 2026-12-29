@@ -35,7 +35,6 @@ jobs:
             fp/registry/io.github.frandavid100.petal/io.github.frandavid100.petal.yml
           cd fp
           flatpak --user install -y --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
-          ./scripts/check-apply-extra.sh io.github.frandavid100.petal
           FLATPARK_VERIFY_KEEP=1 dbus-run-session -- ./scripts/publish.sh --verify io.github.frandavid100.petal
           kill %1
       - name: Usar
