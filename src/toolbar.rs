@@ -218,11 +218,11 @@ impl Toolbar {
             .push((widget.clone().upcast(), command));
     }
 
-    /// La paleta común. `none` es la opción sin color; vacío, no la hay.
+    /// La paleta común. `none` es la opción sin color, si la hay.
     fn palette(
         self: &Rc<Self>,
         page: &Page,
-        none: &str,
+        none: Option<&str>,
         pick: impl Fn(&Toolbar, Option<String>) + 'static,
     ) -> gtk::Box {
         let weak = Rc::downgrade(self);
@@ -231,17 +231,12 @@ impl Toolbar {
                 pick(&this, ui::color_name(color));
             }
         });
-        if none.is_empty()
-            && let Some(clear) = palette.root.last_child()
-        {
-            clear.set_visible(false);
-        }
         page.widget(&palette.root);
         self.palettes.borrow_mut().push(palette.clone());
         palette.root
     }
 
-    fn colors(self: &Rc<Self>, page: &Page, command: &'static str, none: &str) {
+    fn colors(self: &Rc<Self>, page: &Page, command: &'static str, none: Option<&str>) {
         let palette = self.palette(page, none, move |this, color| {
             let params = match color {
                 Some(color) => json!({"color": color}),
@@ -384,9 +379,9 @@ impl Toolbar {
             }
         ));
         let fill = ElementMenu::new(t!("Fill"));
-        self.colors(fill.home(), "shape.fill", t!("No Fill"));
+        self.colors(fill.home(), "shape.fill", Some(t!("No Fill")));
         let cell = ElementMenu::new(t!("Cell Color"));
-        self.colors(cell.home(), "table.cellFill", t!("No Fill"));
+        self.colors(cell.home(), "table.cellFill", Some(t!("No Fill")));
         let elements = vec![
             Tool::new(
                 "textbox",
@@ -471,14 +466,18 @@ impl Toolbar {
         let page = menu.submenu(t!("Background"));
         let all = gtk::CheckButton::with_label(t!("On all slides"));
         let every = all.downgrade();
-        self.palette(&page, t!("Use Theme Background"), move |this, color| {
-            let mut params = json!({"all": every.upgrade().is_some_and(|c| c.is_active())});
-            match color {
-                Some(color) => params["color"] = color.into(),
-                None => params["reset"] = true.into(),
-            }
-            this.send("design.background", params);
-        });
+        self.palette(
+            &page,
+            Some(t!("Use Theme Background")),
+            move |this, color| {
+                let mut params = json!({"all": every.upgrade().is_some_and(|c| c.is_active())});
+                match color {
+                    Some(color) => params["color"] = color.into(),
+                    None => params["reset"] = true.into(),
+                }
+                this.send("design.background", params);
+            },
+        );
         page.widget(&all);
 
         let page = menu.submenu(t!("Theme"));
@@ -574,9 +573,9 @@ impl Toolbar {
         }
         menu.home().widget(&flags);
         let page = menu.submenu(t!("Text Color"));
-        self.colors(&page, "format.color", "");
+        self.colors(&page, "format.color", None);
         let page = menu.submenu(t!("Highlight"));
-        self.colors(&page, "format.highlight", t!("No Highlight"));
+        self.colors(&page, "format.highlight", Some(t!("No Highlight")));
         self.order(menu.home(), t!("Clear Formatting"), |this| {
             this.send("format.clear", json!({}))
         });
@@ -728,9 +727,9 @@ impl Toolbar {
     fn shape_menu(self: &Rc<Self>) -> ElementMenu {
         let menu = ElementMenu::new(t!("Shape"));
         let page = menu.submenu(t!("Fill"));
-        self.colors(&page, "shape.fill", t!("No Fill"));
+        self.colors(&page, "shape.fill", Some(t!("No Fill")));
         let page = menu.submenu(t!("Outline"));
-        self.colors(&page, "shape.line", t!("No Outline"));
+        self.colors(&page, "shape.line", Some(t!("No Outline")));
         let widths = even_row();
         for width in WIDTHS {
             let area = gtk::DrawingArea::new();
@@ -806,7 +805,7 @@ impl Toolbar {
             rows.command(text, action);
         }
         let page = menu.submenu(t!("Cell Color"));
-        self.colors(&page, "table.cellFill", t!("No Fill"));
+        self.colors(&page, "table.cellFill", Some(t!("No Fill")));
         let home = menu.home();
         home.switch(t!("Header Row"), "deck.table-header");
         home.switch(t!("Alternating Rows"), "deck.table-banded");
