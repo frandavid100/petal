@@ -927,6 +927,7 @@ fn document_menu() -> (gtk::MenuButton, gtk::Label, gio::Menu, gio::Menu) {
     file.append(Some(t!("Save")), Some("win.save"));
     file.append(Some(t!("Save As…")), Some("win.save-as"));
     file.append(Some(t!("Export to PDF…")), Some("win.export-pdf"));
+    file.append(Some(t!("Print…")), Some("win.print"));
     menu.append_section(None, &file);
     let show = gio::Menu::new();
     show.append(Some(t!("Speaker Notes")), Some("win.notes"));

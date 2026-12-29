@@ -534,6 +534,21 @@ msgstr "PDF exportado"
 msgid "Could not export the PDF"
 msgstr "No se ha podido exportar el PDF"
 
+msgid "Print…"
+msgstr "Imprimir…"
+
+msgid "Print"
+msgstr "Imprimir"
+
+msgid "Presentation sent to print"
+msgstr "Presentación enviada a imprimir"
+
+msgid "Could not print"
+msgstr "No se ha podido imprimir"
+
+msgid "All the slides are hidden"
+msgstr "Todas las diapositivas están ocultas"
+
 msgid "Petal contributors"
 msgstr "Colaboradores de Petal"
 

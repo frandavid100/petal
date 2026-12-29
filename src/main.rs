@@ -5,6 +5,7 @@ mod engine;
 mod files;
 mod history;
 mod i18n;
+mod print;
 mod recent;
 mod search;
 mod show;

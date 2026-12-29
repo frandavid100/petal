@@ -9,7 +9,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::json;
 
-use crate::{APP_ID, engine, files, recent, show, t, tab::Tab};
+use crate::{APP_ID, engine, files, print, recent, show, t, tab::Tab};
 
 thread_local! {
     static WINDOWS: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
@@ -23,13 +23,14 @@ pub struct Window {
     closing: Cell<bool>,
 }
 
-const SHORTCUTS: [(&str, &[&str]); 23] = [
+const SHORTCUTS: [(&str, &[&str]); 24] = [
     ("win.new", &["<Control>n", "<Control>t"]),
     ("win.new-window", &["<Control><Shift>n"]),
     ("app.quit", &["<Control>q"]),
     ("win.open", &["<Control>o"]),
     ("win.save", &["<Control>s"]),
     ("win.save-as", &["<Control><Shift>s"]),
+    ("win.print", &["<Control>p"]),
     ("win.close", &["<Control>w"]),
     ("win.find", &["<Control>f"]),
     ("win.replace", &["<Control>h"]),
@@ -278,6 +279,11 @@ impl Window {
         add("save", |w, t| w.save_action(t, false));
         add("save-as", |w, t| w.save_action(t, true));
         add("export-pdf", |w, t| w.export(t));
+        add("print", |w, t| {
+            if let Some(t) = t {
+                print::start(&w.window, &t);
+            }
+        });
         add("close", |w, _| {
             if let Some(page) = w.tabs.selected_page() {
                 w.tabs.close_page(&page);
@@ -671,6 +677,7 @@ fn shortcuts(window: &adw::ApplicationWindow) {
                 (t!("Open…"), "<Control>o"),
                 (t!("Save"), "<Control>s"),
                 (t!("Save As…"), "<Control><Shift>s"),
+                (t!("Print"), "<Control>p"),
                 (t!("Close"), "<Control>w"),
                 (t!("Quit"), "<Control>q"),
             ],
