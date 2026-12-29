@@ -19,6 +19,7 @@ use crate::{
 };
 
 const TEXT: &str = "Presentación con una palabrra";
+const MORE: &str = "Añadido.";
 
 pub fn run(app: &adw::Application, folder: PathBuf, media: Vec<PathBuf>) -> glib::ExitCode {
     app.set_flags(app.flags() | gio::ApplicationFlags::NON_UNIQUE);
@@ -84,7 +85,18 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     glib::timeout_future(Duration::from_secs(5)).await;
     let tab = window.current().ok_or("no hay pestaña")?;
     ensure("reabrir", tab.path().as_ref() == Some(&path))?;
-    let doc = engine::read(tab.uid.get(), |d| d.doc.clone()).ok_or("cerrada")?;
+    // Editar el archivo abierto, a la vista, y guardarlo encima.
+    let uid = tab.uid.get();
+    tab.command("text.edit", json!({"id": shape["id"]}));
+    tab.command("text.insert", json!({"text": MORE}));
+    glib::timeout_future(Duration::from_secs(1)).await;
+    files::save(uid, path.clone()).await?;
+    let again = files::open_copy(path.clone()).await?;
+    let written = engine::run(again, "text.get", json!({"id": shape["id"]}))?;
+    let written = written.to_string();
+    ensure("editar", written.contains(MORE) && written.contains(TEXT))?;
+    engine::close(again);
+    let doc = engine::read(uid, |d| d.doc.clone()).ok_or("cerrada")?;
     let pdf = folder.join("Exportación ñ.pdf");
     files::export_pdf(doc.clone(), pdf.clone()).await?;
     let bytes = std::fs::read(pdf).map_err(|e| e.to_string())?;
