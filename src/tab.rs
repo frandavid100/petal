@@ -21,7 +21,9 @@ use crate::{
     canvas::Canvas,
     engine, files,
     history::{self, Repeat},
-    losses, placeholder, recent,
+    losses,
+    passwords::Password,
+    placeholder, recent,
     review::{self, Reviewer},
     search,
     sidebar::{self, Sidebar},
@@ -40,6 +42,10 @@ pub struct Tab {
     pub group: gio::SimpleActionGroup,
     /// El archivo del que viene, mientras no se haya guardado.
     pub original: RefCell<Option<PathBuf>>,
+    /// La contraseña con la que se guardará.
+    pub password: RefCell<Option<Password>>,
+    /// La que tiene ahora el archivo.
+    pub file_password: RefCell<Option<Password>>,
     /// Lo que se perdería al guardar encima de él. Nada mientras no se sepa.
     lost: RefCell<Option<Vec<String>>>,
     losses: LossesButton,
@@ -473,6 +479,8 @@ impl Tab {
                 canvas,
                 group,
                 original: RefCell::new(None),
+                password: RefCell::default(),
+                file_password: RefCell::default(),
                 lost: RefCell::default(),
                 losses,
                 panel,
@@ -513,6 +521,7 @@ impl Tab {
         self.toolbar.set_document(uid);
         self.canvas.set_document(uid);
         self.repeat.clear();
+        self.unlock(None);
         engine::close(old);
         self.leave_start();
         self.reviewer.forget();
@@ -558,11 +567,26 @@ impl Tab {
     pub fn is_untouched(&self) -> bool {
         self.starting.get()
             && self.original.borrow().is_none()
-            && engine::read(self.uid.get(), |d| d.path.is_none() && !d.is_dirty()) == Some(true)
+            && !self.is_dirty()
+            && engine::read(self.uid.get(), |d| d.path.is_none()) == Some(true)
     }
 
     pub fn is_dirty(&self) -> bool {
         engine::read(self.uid.get(), |d| d.is_dirty()) == Some(true)
+            || *self.password.borrow() != *self.file_password.borrow()
+    }
+
+    /// El archivo está guardado con esta contraseña, o sin ninguna.
+    pub fn unlock(&self, password: Option<Password>) {
+        self.password.replace(password.clone());
+        self.file_password.replace(password);
+    }
+
+    /// La contraseña de las copias de recuperación. Al quitarla, el archivo sigue protegido hasta
+    /// que se guarde, y sus copias también.
+    pub fn recovery_password(&self) -> Option<Password> {
+        let password = self.password.borrow().clone();
+        password.or_else(|| self.file_password.borrow().clone())
     }
 
     /// El archivo que se acaba de abrir, y nada cuando ya se ha guardado. Mientras se trabaja se
@@ -586,11 +610,12 @@ impl Tab {
         let Some(path) = self.original.borrow().clone() else {
             return vec![];
         };
+        let password = self.file_password.borrow().clone();
         let known = self.lost.borrow().clone();
         if let Some(lost) = known {
             return lost;
         }
-        let lost = losses::lost(&path).await;
+        let lost = losses::lost(&path, password).await;
         // Mientras tanto se ha podido guardar, o abrir otro.
         if self.original.borrow().as_ref() == Some(&path) {
             self.lost.replace(Some(lost.clone()));
@@ -1176,6 +1201,7 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
     file.append(Some(t!("Save As…")), Some("win.save-as"));
     file.append(Some(t!("Export to PDF…")), Some("win.export-pdf"));
     file.append(Some(t!("Print…")), Some("win.print"));
+    file.append(Some(t!("Protect with a Password…")), Some("win.protect"));
     menu.append_section(None, &file);
     let deck = gio::Menu::new();
     deck.append_submenu(Some(t!("Theme")), &toolbar::themes());

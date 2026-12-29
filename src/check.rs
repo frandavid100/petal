@@ -79,8 +79,8 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     let params = json!({"path": video.to_string_lossy()});
     engine::run(uid, "insert.video", params)?;
     // La segunda vez se escribe encima.
-    files::save(uid, path.clone()).await?;
-    files::save(uid, path.clone()).await?;
+    files::save(uid, path.clone(), None).await?;
+    files::save(uid, path.clone(), None).await?;
     window.open(vec![path.clone()]);
     glib::timeout_future(Duration::from_secs(5)).await;
     let tab = window.current().ok_or("no hay pestaña")?;
@@ -90,8 +90,10 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     tab.command("text.edit", json!({"id": shape["id"]}));
     tab.command("text.insert", json!({"text": MORE}));
     glib::timeout_future(Duration::from_secs(1)).await;
-    files::save(uid, path.clone()).await?;
-    let again = files::open_copy(path.clone()).await?;
+    files::save(uid, path.clone(), None).await?;
+    let again = files::open_copy(path.clone(), None)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
     let written = engine::run(again, "text.get", json!({"id": shape["id"]}))?;
     let written = written.to_string();
     ensure("editar", written.contains(MORE) && written.contains(TEXT))?;

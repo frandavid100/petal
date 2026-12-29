@@ -1,7 +1,6 @@
 //! Lo que ofrece el panel en una pestaña sin tocar: copias de recuperación y plantillas.
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
-use deckcraft_engine::{cmd::file, model::Presentation};
 use gtk::{gdk, gio, glib, prelude::*};
 use posy_ui::{
     dialogs,
@@ -10,6 +9,7 @@ use posy_ui::{
 
 use crate::{
     drawing, engine, files,
+    passwords::{self, Error},
     recovery::{self, Copy},
     t,
     tab::Tab,
@@ -74,7 +74,14 @@ pub fn fill(tab: &Rc<Tab>) {
             let known = PREVIEWS.with_borrow(|p| p.get(&key).cloned());
             let image = match known {
                 Some(image) => Some(image),
-                None => preview(kind, id.clone(), 168.0 * scale).await,
+                None => match preview(kind, id.clone(), 168.0 * scale).await {
+                    Err(Error::Password) => {
+                        let Some(tab) = tab.upgrade() else { return };
+                        tab.panel.start.set_locked(kind, &id);
+                        continue;
+                    }
+                    image => image.ok().flatten(),
+                },
             };
             let Some(tab) = tab.upgrade() else { return };
             if let Some(image) = image {
@@ -85,15 +92,15 @@ pub fn fill(tab: &Rc<Tab>) {
     });
 }
 
-async fn preview(kind: Kind, id: String, width: f64) -> Option<gdk::Texture> {
+async fn preview(kind: Kind, id: String, width: f64) -> Result<Option<gdk::Texture>, Error> {
+    let doc = match kind {
+        Kind::Recovery => recovery::load(id.parse().unwrap_or(0), None).await?,
+        Kind::Template => files::load(id.into(), None).await?.doc,
+    };
     let image = gio::spawn_blocking(move || {
-        let doc = match kind {
-            Kind::Recovery => recovery::read(id.parse().ok()?).ok()?,
-            Kind::Template => file::read_presentation_file(&id).ok()?.doc,
-        };
         (!doc.slides.is_empty()).then(|| drawing::thumbnail(&Arc::new(doc), 0, width))
     });
-    drawing::texture(image.await.ok()??)
+    Ok(image.await.ok().flatten().and_then(drawing::texture))
 }
 
 /// Las plantillas del sistema con su fecha. Lee el disco.
@@ -127,19 +134,21 @@ pub fn choose(window: Rc<Window>, tab: Rc<Tab>, choice: Choice) {
                 }
                 refresh();
             }
-            Choice::Template(path) => match files::open_copy(PathBuf::from(&path)).await {
-                Ok(uid) => {
-                    window.place(uid);
+            Choice::Template(path) => {
+                let path = PathBuf::from(path);
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let read = |password| files::open_copy(path.clone(), password);
+                match passwords::ask(&window.window, &name, read).await {
+                    // Lo que sale de una plantilla protegida también queda protegido.
+                    Some((Ok(uid), password)) => window.place(uid).unlock(password),
+                    Some((Err(error), _)) => {
+                        eprintln!("petal: {error:?}");
+                        dialogs::open_failed(&window.window, &name, error.detail(&path)).await;
+                        refresh();
+                    }
+                    None => {}
                 }
-                Err(error) => {
-                    eprintln!("petal: {error}");
-                    let name = PathBuf::from(&path);
-                    let name = name.file_name().unwrap_or_default().to_string_lossy();
-                    let detail = t!("The file may be damaged, or not be a presentation.");
-                    dialogs::open_failed(&window.window, &name, detail).await;
-                    refresh();
-                }
-            },
+            }
             Choice::TemplatesFolder => {
                 let Some(folder) = start::templates_folder() else {
                     tab.toast(t!("There is no Templates folder."));
@@ -156,26 +165,26 @@ pub fn choose(window: Rc<Window>, tab: Rc<Tab>, choice: Choice) {
 }
 
 async fn recover(window: &Rc<Window>, id: String) {
-    let read = gio::spawn_blocking(move || {
-        let copies = recovery::list(&[]);
-        let copy = copies.into_iter().find(|c| c.uid.to_string() == id)?;
-        let doc: Result<Presentation, String> = recovery::read(copy.uid);
-        Some((copy, doc))
-    });
-    match read.await {
-        Ok(Some((copy, Ok(doc)))) => {
-            if recovery::adopt(&copy, doc) {
-                let tab = window.place(copy.uid);
-                tab.set_original(copy.path);
+    let copies = gio::spawn_blocking(|| recovery::list(&[])).await;
+    let mut copies = copies.unwrap_or_default().into_iter();
+    // Si no está, otra pestaña la abrió o la descartó antes.
+    if let Some(copy) = copies.find(|c| c.uid.to_string() == id) {
+        let read = |password| recovery::load(copy.uid, password);
+        match passwords::ask(&window.window, &name(&copy), read).await {
+            Some((Ok(doc), password)) => {
+                if recovery::adopt(&copy, doc) {
+                    let tab = window.place(copy.uid);
+                    tab.unlock(password);
+                    tab.set_original(copy.path);
+                }
             }
+            Some((Err(error), _)) => {
+                eprintln!("petal: {error:?}");
+                let detail = t!("The recovery copy is damaged.");
+                dialogs::open_failed(&window.window, &name(&copy), detail).await;
+            }
+            None => {}
         }
-        Ok(Some((copy, Err(error)))) => {
-            eprintln!("petal: {error}");
-            let detail = t!("The recovery copy is damaged.");
-            dialogs::open_failed(&window.window, &name(&copy), detail).await;
-        }
-        // Otra pestaña la abrió o la descartó antes.
-        _ => {}
     }
     refresh();
 }

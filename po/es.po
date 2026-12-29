@@ -1211,3 +1211,18 @@ msgstr "Petal omite o cambia estas partes de la presentación al guardarla."
 
 msgid "Title"
 msgstr "Título"
+
+msgid "Protect with a Password…"
+msgstr "Proteger con contraseña…"
+
+msgid "Save the presentation to protect the file"
+msgstr "Guarda la presentación para proteger el archivo"
+
+msgid "Save the presentation to remove the password"
+msgstr "Guarda la presentación para quitar la contraseña"
+
+msgid "The password is too long."
+msgstr "La contraseña es demasiado larga."
+
+msgid "It is protected in a way Petal can’t read, like old PowerPoint files."
+msgstr "Está protegido de una forma que Petal no sabe leer, como los archivos antiguos de PowerPoint."
