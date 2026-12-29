@@ -119,6 +119,19 @@ pub fn under(
     under
 }
 
+/// ¿Avanza un clic donde no hay nada que haga algo? Una diapositiva puede tenerlo desactivado:
+/// entonces solo quedan sus animaciones, y se pasa a otra con el teclado, la rueda, un enlace o
+/// los botones del orador.
+pub fn click_advances(doc: &Presentation, show: &ShowState) -> bool {
+    let transition = doc
+        .slides
+        .get(show.slide)
+        .and_then(|s| s.transition.as_ref());
+    transition.is_none_or(|t| t.advance_on_click)
+        || show.playing
+        || show.step < ShowState::steps(doc, show.slide)
+}
+
 /// ¿Empieza algo que se vea? Petal no reproduce vídeo ni sonido, y un clic en ellos avanza.
 fn starts(timeline: &Timeline, shape: ShapeId) -> bool {
     timeline
@@ -187,5 +200,30 @@ mod tests {
         let off = look(&show, 600.0);
         let click = show.click(&doc, &timeline, &off.shapes, &|id| off.shows(id), 4.0, None);
         assert_eq!(click, Click::Show(ShowAction::End));
+    }
+
+    #[test]
+    fn a_slide_can_ignore_clicks_once_its_animations_are_over() {
+        let mut s = Session::with_new();
+        let shape = json!({"preset": "rect", "rect": [100, 400, 50, 50]});
+        let id = s.execute("shape.insert", &shape).unwrap()["id"].clone();
+        s.execute("animation.add", &json!({"effect": "fade", "ids": [id]}))
+            .unwrap();
+        s.execute("slide.new", &json!({})).unwrap();
+        s.execute("slide.go", &json!({"index": 0})).unwrap();
+        let doc = s.active().unwrap().doc.clone();
+        assert!(click_advances(&doc, &ShowState::new(&doc)));
+        s.execute("transition.timing", &json!({"onClick": false}))
+            .unwrap();
+        let doc = s.active().unwrap().doc.clone();
+        let mut show = ShowState::new(&doc);
+        assert!(click_advances(&doc, &show));
+        show.next(&doc);
+        assert!(show.playing && click_advances(&doc, &show));
+        show.next(&doc);
+        assert!(!click_advances(&doc, &show));
+        // El teclado y los botones sí pasan a la siguiente.
+        assert_eq!(show.next(&doc), ShowAction::Slide(1));
+        assert!(click_advances(&doc, &show));
     }
 }
