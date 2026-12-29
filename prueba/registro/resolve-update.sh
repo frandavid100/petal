@@ -2,7 +2,7 @@
 # Update resolver for Petal.
 #
 # Prints the newest release + the x86_64 app-tree tarball as JSON on stdout:
-#   { "version": "0.1.0-alpha.1", "releaseDate": "YYYY-MM-DD",
+#   { "version": "0.1.0-alpha.2", "releaseDate": "YYYY-MM-DD",
 #     "sources": [ { "filename": "petal-app.tar.xz", "url": "..." } ] }
 # Logs go to stderr. No hashing, no manifest rewriting: update-pins reads the
 # asset's digest and size from the releases API.
