@@ -5,7 +5,10 @@ mod presenter;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -32,6 +35,8 @@ use crate::{
 
 /// Ancho de los fotogramas que hay que componer punto a punto (Transformación, giros).
 const COMPOSED: f64 = 960.0;
+/// No se espera a ninguna diapositiva.
+const LOADED: usize = usize::MAX;
 
 struct Transition {
     from: Option<usize>,
@@ -147,6 +152,10 @@ impl Stage {
         stage
     }
 
+    fn picture(&self) -> Picture {
+        self.imp().picture.borrow().clone()
+    }
+
     fn set_picture(&self, picture: Picture) {
         self.imp().picture.replace(picture);
         self.queue_draw();
@@ -186,6 +195,10 @@ pub struct Show {
     settled: RefCell<Option<((usize, usize, u32), gdk::Texture)>>,
     ready: RefCell<Option<((usize, usize, u32), gdk::Texture)>>,
     backdrop: RefCell<Option<((usize, u32), gdk::Texture)>>,
+    /// La diapositiva a la que se va, mientras se leen sus imágenes. Entretanto se ve la anterior.
+    loading: Arc<AtomicUsize>,
+    /// El ancho con que se leyeron: el motor las recuerda a cada tamaño.
+    width: Cell<u32>,
     step_start: Cell<f64>,
     idle_since: Cell<f64>,
     blank: Cell<bool>,
@@ -242,6 +255,8 @@ pub fn start(
         settled: RefCell::default(),
         ready: RefCell::default(),
         backdrop: RefCell::default(),
+        loading: Arc::new(AtomicUsize::new(LOADED)),
+        width: Cell::new(0),
         step_start: Cell::new(0.0),
         idle_since: Cell::new(0.0),
         blank: Cell::new(false),
@@ -455,7 +470,7 @@ impl Show {
 
     /// Un clic en la diapositiva: sigue un enlace, empieza la animación del objeto o avanza.
     fn click(self: &Rc<Self>, at: Point) {
-        let still = self.blank.get() || self.transition.borrow().is_some();
+        let still = self.blank.get() || self.transition.borrow().is_some() || self.is_loading();
         if still || self.state.borrow().ended {
             return self.forward();
         }
@@ -569,7 +584,47 @@ impl Show {
         self.ending.set_visible(self.state.borrow().ended);
     }
 
-    fn enter(&self, slide: usize, from: Option<usize>, time: f64) {
+    fn is_loading(&self) -> bool {
+        self.loading.load(Relaxed) != LOADED
+    }
+
+    /// Lee en otro hilo las imágenes de una diapositiva que no se había preparado: las grandes
+    /// tardan segundos la primera vez. Después, el motor las recuerda y dibujarla es inmediato.
+    fn load(self: &Rc<Self>, slide: usize) {
+        let width = self.size();
+        self.width.set(width);
+        let same = |known: &RefCell<Option<((usize, usize, u32), gdk::Texture)>>| {
+            let known = known.borrow();
+            known
+                .as_ref()
+                .is_some_and(|(k, _)| (k.0, k.2) == (slide, width))
+        };
+        if same(&self.ready) || same(&self.settled) {
+            return self.loading.store(LOADED, Relaxed);
+        }
+        self.loading.store(slide, Relaxed);
+        let (doc, loading) = (self.doc.clone(), self.loading.clone());
+        let show = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let job = move || {
+                // Si ya se ha pasado de largo, no hace falta.
+                if loading.load(Relaxed) == slide {
+                    render_slide(&doc, slide, &options(&doc, width));
+                }
+            };
+            drawing::run(Lane::Canvas, job).await;
+            if let Some(show) = show.upgrade() {
+                let _ = show
+                    .loading
+                    .compare_exchange(slide, LOADED, Relaxed, Relaxed);
+            }
+        });
+    }
+
+    fn enter(self: &Rc<Self>, slide: usize, from: Option<usize>, time: f64) {
+        // La que se deja sin haberla llegado a ver no hace transición.
+        let from = from.filter(|_| !self.is_loading());
+        self.load(slide);
         self.timeline.replace(ShowState::timeline(&self.doc, slide));
         self.placed.replace(place_slide(&self.doc, slide));
         // Si se vuelve a ella, puede que ya no esté como se preparó.
@@ -617,6 +672,11 @@ impl Show {
         if self.stage.width() < 2 {
             return;
         }
+        // Al empezar, la ventana aún no tenía tamaño; después puede cambiar de pantalla.
+        if self.width.get() != self.size() {
+            let slide = self.state.borrow().slide;
+            self.load(slide);
+        }
         let (_, _, moved) = self.moved.get();
         if time - moved > 2.0 {
             self.stage.set_cursor_from_name(Some("none"));
@@ -624,6 +684,10 @@ impl Show {
         let ended = self.state.borrow().ended;
         let picture = if ended || self.blank.get() {
             Picture::Black
+        } else if self.is_loading() {
+            self.step_start.set(time);
+            self.idle_since.set(time);
+            self.stage.picture()
         } else if self.transition.borrow().is_some() {
             match self.transition_picture(time) {
                 Some(picture) => picture,
@@ -646,7 +710,7 @@ impl Show {
         let presenter = self.presenter.borrow().clone();
         if let Some(presenter) = presenter {
             // Con la pantalla en negro, el orador sigue viendo su diapositiva.
-            let own = if self.blank.get() && !ended {
+            let own = if self.blank.get() && !ended && !self.is_loading() {
                 self.slide_picture(time)
             } else {
                 picture.clone()
@@ -749,15 +813,12 @@ impl Show {
         let (doc, show) = (self.doc.clone(), Rc::downgrade(self));
         glib::spawn_future_local(async move {
             let job = move || {
-                frame(
-                    &doc,
-                    next,
-                    &ShowState::timeline(&doc, next),
-                    0,
-                    0.0,
-                    width,
-                    None,
-                )
+                let timeline = ShowState::timeline(&doc, next);
+                if timeline.steps() > 0 {
+                    // Entera, para leer también las imágenes que aparecerán después.
+                    render_slide(&doc, next, &options(&doc, width));
+                }
+                frame(&doc, next, &timeline, 0, 0.0, width, None)
             };
             let texture = drawing::run(Lane::Canvas, job)
                 .await
