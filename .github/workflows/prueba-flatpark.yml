@@ -1,0 +1,51 @@
+# Prueba de un solo uso: instala Petal como lo hará FlatPark, en GNOME 51. No va a main.
+name: Prueba FlatPark
+on:
+  push:
+    branches: [prueba-flatpark]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: "52578832039"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder libarchive-tools appstream bubblewrap xvfb \
+            xauth dbus-x11 dbus-user-session imagemagick openbox xdotool librsvg2-common gnupg jq desktop-file-utils ostree
+          pip install --break-system-packages python-pptx
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Paquete
+        run: |
+          git clone --depth 1 https://github.com/flatpark/flatpark.git fp
+          cp -r prueba/registro fp/registry/io.github.frandavid100.petal
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" --name petal-flatpak --dir dist
+          tar=$(ls "$PWD"/dist/*-flatpark-x86_64.tar.xz)
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory dist > /dev/null 2>&1 &
+          sed -i "s|url: .*|url: http://127.0.0.1:8123/$(basename "$tar")|; s|sha256: .*|sha256: $(sha256sum "$tar" | cut -d' ' -f1)|; s|size: .*|size: $(stat -c %s "$tar")|" \
+            fp/registry/io.github.frandavid100.petal/io.github.frandavid100.petal.yml
+          cd fp
+          flatpak --user install -y --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
+          ./scripts/check-apply-extra.sh io.github.frandavid100.petal
+          FLATPARK_VERIFY_KEEP=1 dbus-run-session -- ./scripts/publish.sh --verify io.github.frandavid100.petal
+          kill %1
+      - name: Usar
+        run: |
+          flatpak run --command=sh io.github.frandavid100.petal -c '
+            ls /app/extra /app/extra/petal; env | grep -E "FONTCONFIG|DECKCRAFT"
+            fc-match Carlito; fc-match Inter; fc-list | grep -c /app/extra; ls $DECKCRAFT_DICTIONARIES
+            ldd /app/extra/petal/bin/petal | grep "not found"; true'
+          mkdir -p ~/Documentos trabajo; cd trabajo
+          python3 ../prueba/deck.py; cp prueba.pptx ~/Documentos/
+          ls -A ~ > antes
+          xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash ../prueba/usar.sh
+          ls -A ~ > despues; diff antes despues || true
