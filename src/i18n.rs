@@ -57,7 +57,11 @@ mod tests {
         let spanish = super::parse(include_str!("../po/es.po"));
         let mut missing = vec![];
         for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
-            let source = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            let path = entry.unwrap().path();
+            if path.ends_with("i18n.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(path).unwrap();
             let source = source.replace("format!(", "");
             for part in source.split("t!(").skip(1) {
                 let part = part.trim_start();
