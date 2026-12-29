@@ -28,7 +28,7 @@
     <p xml:lang="es">Petal utiliza el motor DeckCraft. Su interfaz, sus pruebas y su empaquetado se escriben con asistencia de IA.</p>
   </description>
   <launchable type="desktop-id">io.github.frandavid100.petal.desktop</launchable>
-  <url type="homepage">https://github.com/frandavid100/petal</url>
+  <url type="homepage">https://frandavid100.github.io/posy/petal.html</url>
   <url type="bugtracker">https://github.com/frandavid100/petal/issues</url>
   <url type="vcs-browser">https://github.com/frandavid100/petal</url>
   <screenshots>
@@ -50,6 +50,16 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-alpha.3" date="2026-12-29" type="development">
+      <description>
+        <ul>
+          <li>Open presentations that have a password, and protect your own.</li>
+          <li xml:lang="es">Abre presentaciones con contraseña y protege las tuyas.</li>
+          <li>Charts are drawn closer to what their file says.</li>
+          <li xml:lang="es">Los gráficos se dibujan más parecidos a lo que dice su archivo.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-alpha.2" date="2026-12-29" type="development">
       <description>
         <p>Petal no longer closes when opening a presentation on desktops where the accessibility service is not running.</p>

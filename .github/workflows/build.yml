@@ -39,7 +39,7 @@ jobs:
       - name: Usar el Flatpak
         run: |
           flatpak --user install -y --noninteractive dist/*.flatpak
-          pip install --break-system-packages python-pptx
+          pip install --break-system-packages python-pptx msoffcrypto-tool
           xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash packaging/smoke-test.sh
       - name: Vídeos y sonidos en el Flatpak
         run: |

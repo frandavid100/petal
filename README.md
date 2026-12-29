@@ -2,7 +2,7 @@
 
 <img src="data/icons/hicolor/scalable/apps/io.github.frandavid100.petal.svg" width="96" height="96" alt="Petal’s icon">
 
-**Presentations for GNOME.** Petal opens and edits PowerPoint files with a simple, native interface. It is the sister app of [Leaf](https://github.com/frandavid100/leaf), a word processor. [En español](#en-español).
+**Presentations for GNOME.** Petal opens and edits PowerPoint files with a simple, native interface. See [what it looks like](https://frandavid100.github.io/posy/petal.html). It is the sister app of [Leaf](https://github.com/frandavid100/leaf), a word processor. [En español](#en-español).
 
 ![Petal editing the title slide of a presentation about street trees, with the slide thumbnails on the left](docs/slides.png)
 
@@ -10,7 +10,7 @@
 - Transitions, animations and a presenter view with your notes on a second screen.
 - Videos and sounds play during the presentation, as set in the file.
 - Comments, spelling, accessibility checks and comparison between two versions.
-- PDF export, printing, and recovery of unsaved work.
+- PDF export, printing, passwords, and recovery of unsaved work.
 - English and Spanish interface.
 
 ![A bar chart selected on a slide, with its handles and the formatting bar below](docs/chart.png)

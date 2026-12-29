@@ -19,24 +19,60 @@ run = box.text_frame.paragraphs[0].add_run()
 run.text, run.font.size = "Una frase corriente", Pt(40)
 deck.save(sys.argv[1])
 FIN
+# La misma, con contraseña.
+locked=$folder/protegida.pptx
+crypt() { python3 "$folder/crypt.py" "$@"; }
+cat > "$folder/crypt.py" <<'FIN'
+import sys
+import msoffcrypto
+from msoffcrypto.format.ooxml import OOXMLFile
+action, source, target = sys.argv[1:]
+if action == "cerrar":
+    OOXMLFile(open(source, "rb")).encrypt("secreto", open(target, "wb"))
+else:
+    file = msoffcrypto.OfficeFile(open(source, "rb"))
+    assert file.is_encrypted(), "se ha guardado sin contraseña"
+    file.load_key(password="secreto")
+    file.decrypt(open(target, "wb"))
+FIN
+crypt cerrar "$deck" "$locked"
+
 alive() { flatpak ps --columns=application | grep -qx "$id" || { echo "Petal se ha cerrado: $1"; exit 1; }; }
-openbox &
-flatpak run --socket=x11 --nosocket=wayland --filesystem="$folder" --env=LANGUAGE=es \
-  --env=GSK_RENDERER=cairo "$id" "$deck" &
-sleep 15
-alive "al abrir"
-# El cuadro de texto queda en el centro de la ventana, que se abre siempre igual.
-xdotool mousemove 569 451 sleep 0.4 click --repeat 2 --delay 120 1 sleep 1.5 key End
-xdotool type --delay 90 " editada"
-sleep 1.5
-import -window root dist-captura.png
-xdotool key Escape key ctrl+s sleep 4 key F5 sleep 4 key Escape sleep 2
-alive "al editar, guardar o presentar"
-flatpak kill "$id"
-python3 - "$deck" <<'FIN'
+start() {
+  flatpak run --socket=x11 --nosocket=wayland --filesystem="$folder" --env=LANGUAGE=es \
+    --env=GSK_RENDERER=cairo "$id" "$1" &
+  sleep 15
+  alive "al abrir"
+}
+use() {
+  # El cuadro de texto queda en el centro de la ventana, que se abre siempre igual.
+  xdotool mousemove 569 451 sleep 0.4 click --repeat 2 --delay 120 1 sleep 1.5 key End
+  xdotool type --delay 90 " editada"
+  sleep 1.5
+  import -window root "$1"
+  xdotool key Escape key ctrl+s sleep 4 key F5 sleep 4 key Escape sleep 2
+  alive "al editar, guardar o presentar"
+  flatpak kill "$id"
+  sleep 2
+}
+check() {
+  python3 - "$1" <<'FIN'
 import sys
 from pptx import Presentation
 text = [s.text_frame.text for s in Presentation(sys.argv[1]).slides[0].shapes]
 assert text == ["Prueba", "Una frase corriente editada"], text
 print("Guardado:", text)
 FIN
+}
+openbox &
+start "$deck"
+use dist-captura.png
+check "$deck"
+
+start "$locked"
+xdotool type --delay 90 "secreto"
+xdotool key Return sleep 5
+use dist-captura-contrasena.png
+crypt abrir "$locked" "$folder/abierta.pptx"
+check "$folder/abierta.pptx"
+rm -r "$folder"
