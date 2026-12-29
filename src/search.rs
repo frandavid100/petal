@@ -167,10 +167,10 @@ impl Search {
         self.sync();
     }
 
-    /// Repite la búsqueda si se ve el panel y el documento ha cambiado.
+    /// Repite la búsqueda si el documento ha cambiado. Solo hace falta mientras se ve.
     pub fn sync(self: &Rc<Self>) {
         let doc = engine::read(self.uid.get(), |d| d.doc.clone());
-        let Some(doc) = doc.filter(|_| self.root.is_child_visible()) else {
+        let Some(doc) = doc else {
             return;
         };
         let seen = self.seen.replace(Some(doc.clone()));
@@ -296,7 +296,7 @@ impl Search {
 }
 
 /// El texto del párrafo donde está un resultado.
-fn paragraph(doc: &Presentation, hit: &Value) -> Option<String> {
+pub fn paragraph(doc: &Presentation, hit: &Value) -> Option<String> {
     let number = |v: &Value| v.as_u64().map(|n| n as usize);
     let slide = doc.slides.get(number(&hit["slide"])?)?;
     let body: &TextBody = match hit["shape"].as_u64() {

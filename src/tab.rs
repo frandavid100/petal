@@ -7,15 +7,16 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use posy_ui::{History, Zoom, history::Room};
+use posy_ui::{History, Sidebar as Panel, View, Zoom, history::Room};
 use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
     engine, files, history, recent,
+    review::{self, Reviewer},
     search::Search,
     sidebar::{self, Sidebar},
-    t, theme,
+    start, structure, t, theme,
     toolbar::{self, Run, Toolbar},
     ui,
     window::Window,
@@ -30,6 +31,10 @@ pub struct Tab {
     pub group: gio::SimpleActionGroup,
     /// El archivo del que viene, mientras no se haya guardado una copia. Nunca se escribe en él.
     pub original: RefCell<Option<PathBuf>>,
+    pub panel: Rc<Panel>,
+    pub reviewer: Reviewer,
+    /// Aún enseña Inicio, porque no se ha escrito ni abierto nada.
+    pub starting: Cell<bool>,
     window: RefCell<std::rc::Weak<Window>>,
     sidebar: Rc<Sidebar>,
     toolbar: Rc<Toolbar>,
@@ -109,6 +114,7 @@ impl Tab {
             action("image-add", |t| t.choose_image("insert.picture"));
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
+            action("comment", review::comment);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
@@ -183,7 +189,7 @@ impl Tab {
             title_box.append(&modified);
             title_box.append(&title);
             header.set_title_widget(Some(&title_box));
-            let side = ui::icon_toggle("sidebar-show-symbolic", t!("Slides"));
+            let side = ui::icon_toggle("sidebar-show-symbolic", t!("Show or Hide Sidebar"));
             header.pack_start(&side);
             // Con el panel cerrado, la búsqueda y el menú principal pasan a esta cabecera.
             let compact_find = ui::icon_button("edit-find-symbolic", t!("Search"));
@@ -243,18 +249,16 @@ impl Tab {
             content.set_top_bar_style(adw::ToolbarStyle::Raised);
             content.set_bottom_bar_style(adw::ToolbarStyle::Raised);
 
-            // Panel de diapositivas.
-            let side_header = adw::HeaderBar::new();
-            side_header.set_show_end_title_buttons(false);
-            let side_title = adw::WindowTitle::new(t!("Slides"), "");
-            side_header.set_title_widget(Some(&side_title));
+            // Panel lateral.
+            let panel = Rc::new(Panel::new(t!("Slides")));
+            panel.header.set_show_end_title_buttons(false);
             let find = ui::icon_toggle("edit-find-symbolic", t!("Search"));
-            side_header.pack_start(&find);
+            panel.header.pack_start(&find);
             let side_main = main_menu();
-            side_header.pack_end(&side_main);
-            let slides = gtk::ScrolledWindow::new();
-            slides.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            slides.set_child(Some(&sidebar.list));
+            panel.header.pack_end(&side_main);
+            panel.set_pages(&sidebar.list);
+            panel.set_search(&search.root);
+            panel.outline.set_kinds(&structure::kinds());
             let layouts = gtk::Popover::new();
             layouts.set_position(gtk::PositionType::Top);
             layouts.connect_show({
@@ -278,42 +282,65 @@ impl Tab {
                 .popover(&layouts)
                 .direction(gtk::ArrowType::Up)
                 .dropdown_tooltip(t!("Choose a Layout"))
-                .margin_start(12)
-                .margin_end(12)
-                .margin_top(8)
-                .margin_bottom(8)
-                .hexpand(true)
                 .build();
-            add.add_css_class("new-slide");
-            let panel = adw::ToolbarView::new();
-            panel.add_top_bar(&side_header);
-            let pages = gtk::Stack::new();
-            pages.set_transition_type(gtk::StackTransitionType::Crossfade);
-            pages.add_named(&slides, Some("slides"));
-            pages.add_named(&search.root, Some("search"));
-            panel.set_content(Some(&pages));
-            panel.add_bottom_bar(&add);
+            panel.set_add(&add);
+            panel.set_starting(true);
             find.connect_toggled({
-                let (weak, panel) = (weak.clone(), panel.downgrade());
+                let weak = weak.clone();
                 move |find| {
-                    let (Some(tab), Some(panel)) = (weak.upgrade(), panel.upgrade()) else {
-                        return;
-                    };
-                    let on = find.is_active();
-                    pages.set_visible_child_name(if on { "search" } else { "slides" });
-                    side_title.set_title(if on { t!("Search") } else { t!("Slides") });
-                    panel.set_reveal_bottom_bars(!on);
-                    if on {
-                        tab.search.sync();
+                    if let Some(tab) = weak.upgrade() {
+                        tab.panel.set_searching(find.is_active());
+                    }
+                }
+            });
+            find.connect_clicked({
+                let weak = weak.clone();
+                move |find| {
+                    let Some(tab) = weak.upgrade() else { return };
+                    if find.is_active() {
                         tab.search.entry.grab_focus();
                     } else {
                         tab.canvas.grab_focus();
                     }
                 }
             });
+            panel.connect_view({
+                let (weak, find) = (weak.clone(), find.downgrade());
+                move |view| {
+                    if let Some(find) = find.upgrade() {
+                        find.set_active(view == View::Search);
+                    }
+                    if let Some(tab) = weak.upgrade() {
+                        tab.fill_view();
+                    }
+                }
+            });
+            panel.outline.connect_activated({
+                let weak = weak.clone();
+                move |id| {
+                    if let (Some(tab), Some((slide, shape))) =
+                        (weak.upgrade(), structure::place(id))
+                    {
+                        let slide = engine::read(tab.uid.get(), |d| {
+                            d.doc.slides.iter().position(|s| s.id == slide)
+                        });
+                        tab.show(&json!({"slide": slide.flatten(), "shape": shape}));
+                    }
+                }
+            });
+            panel.start.connect_choice({
+                let weak = weak.clone();
+                move |choice| {
+                    if let Some(tab) = weak.upgrade()
+                        && let Some(window) = tab.window()
+                    {
+                        start::choose(window, tab, choice);
+                    }
+                }
+            });
 
             let split = adw::OverlaySplitView::new();
-            split.set_sidebar(Some(&panel));
+            split.set_sidebar(Some(&panel.root));
             split.set_content(Some(&content));
             split.set_min_sidebar_width(240.0);
             split.set_max_sidebar_width(240.0);
@@ -379,7 +406,10 @@ impl Tab {
                     }
                 }
             };
-            let f = on(|t| t.find.set_active(false));
+            let f = on(|t| {
+                t.find.set_active(false);
+                t.canvas.grab_focus();
+            });
             search.entry.connect_stop_search(move |_| f());
             let f = on(Tab::write_notes);
             notes.buffer().connect_changed(move |_| f());
@@ -395,6 +425,9 @@ impl Tab {
                 canvas,
                 group,
                 original: RefCell::new(None),
+                panel,
+                reviewer: Reviewer::new(weak.clone()),
+                starting: Cell::new(true),
                 window: RefCell::new(Rc::downgrade(window)),
                 sidebar,
                 toolbar,
@@ -426,11 +459,41 @@ impl Tab {
         self.canvas.set_document(uid);
         self.search.set_document(uid);
         engine::close(old);
+        self.leave_start();
+        self.reviewer.forget();
         self.update();
     }
 
+    /// Cambia Inicio por las diapositivas.
+    pub fn leave_start(&self) {
+        if self.starting.replace(false) {
+            self.panel.set_starting(false);
+        }
+    }
+
+    /// Pone al día lo que enseña el panel. Las miniaturas van aparte: siempre hacen falta.
+    fn fill_view(self: &Rc<Self>) {
+        match self.panel.view() {
+            View::Outline => {
+                let uid = self.uid.get();
+                let rows = engine::read(uid, |d| {
+                    let slide = d.doc.slides.get(d.selection.slide)?;
+                    Some((structure::items(&d.doc), structure::slide_id(slide.id)))
+                });
+                if let Some((items, here)) = rows.flatten() {
+                    self.panel.outline.set(items);
+                    self.panel.outline.select(Some(&here));
+                }
+            }
+            View::Review => self.reviewer.sync(),
+            View::Search => self.search.sync(),
+            View::Start | View::Pages => {}
+        }
+    }
+
     pub fn is_untouched(&self) -> bool {
-        self.original.borrow().is_none()
+        self.starting.get()
+            && self.original.borrow().is_none()
             && engine::read(self.uid.get(), |d| d.path.is_none() && !d.is_dirty()) == Some(true)
     }
 
@@ -471,7 +534,7 @@ impl Tab {
         }
     }
 
-    fn window(&self) -> Option<Rc<Window>> {
+    pub fn window(&self) -> Option<Rc<Window>> {
         self.window.borrow().upgrade()
     }
 
@@ -570,7 +633,10 @@ impl Tab {
         if let Some(window) = self.window() {
             window.retitle();
         }
-        self.search.sync();
+        if self.starting.get() && !self.is_untouched() {
+            self.leave_start();
+        }
+        self.fill_view();
         let notes = engine::read(uid, |d| {
             d.doc.slides.get(d.selection.slide).map(|s| s.notes_text())
         })
@@ -633,11 +699,29 @@ impl Tab {
             self.search.replacing.set_active(true);
         }
         self.split.set_show_sidebar(true);
-        self.find.set_active(true);
+        self.panel.set_searching(true);
         self.search.entry.grab_focus();
     }
 
-    fn go_to(self: &Rc<Self>, hit: &Value) {
+    /// Va a una diapositiva y elige uno de sus objetos: `{slide, shape?}`.
+    pub fn show(self: &Rc<Self>, place: &Value) {
+        let uid = self.uid.get();
+        let _ = engine::run(uid, "slide.go", json!({"index": place["slide"]}));
+        if !place["shape"].is_null() {
+            let _ = engine::run(uid, "edit.select", json!({"ids": [place["shape"]]}));
+        }
+        self.uncover();
+        self.changed();
+    }
+
+    /// En una ventana estrecha el panel tapa la diapositiva.
+    fn uncover(&self) {
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
+    }
+
+    pub fn go_to(self: &Rc<Self>, hit: &Value) {
         let uid = self.uid.get();
         let _ = engine::run(uid, "slide.go", json!({"index": hit["slide"]}));
         if hit["shape"].is_null() {
@@ -656,10 +740,7 @@ impl Tab {
                 json!({"anchor": [hit["para"], hit["start"]], "caret": [hit["para"], hit["end"]]}),
             );
         }
-        // En una ventana estrecha el panel tapa la diapositiva.
-        if self.split.is_collapsed() {
-            self.split.set_show_sidebar(false);
-        }
+        self.uncover();
         self.changed();
     }
 
@@ -777,7 +858,7 @@ impl Tab {
         });
     }
 
-    fn alt_text(self: &Rc<Self>) {
+    pub fn alt_text(self: &Rc<Self>) {
         let old = engine::read(self.uid.get(), |d| {
             d.selection
                 .shapes
@@ -795,6 +876,7 @@ impl Tab {
         entry.set_text(&old);
         entry.set_activates_default(true);
         dialog.set_extra_child(Some(&entry));
+        dialog.set_focus(Some(&entry));
         dialog.add_responses(&[("cancel", t!("Cancel")), ("save", t!("Save"))]);
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("save"));

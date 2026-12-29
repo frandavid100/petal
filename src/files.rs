@@ -43,6 +43,17 @@ pub async fn open(path: PathBuf) -> Result<Opened, String> {
     })
 }
 
+/// Abre un archivo como presentación nueva, sin su ruta: sirve para las plantillas.
+pub async fn open_copy(path: PathBuf) -> Result<u64, String> {
+    let opened = open(path).await?;
+    engine::with(opened.uid, |s| {
+        if let Ok(doc) = s.doc_mut() {
+            doc.path = None;
+        }
+    });
+    Ok(opened.uid)
+}
+
 pub fn new() -> Result<u64, String> {
     engine::session(|s| {
         s.execute("file.new", &json!({}))
@@ -156,26 +167,18 @@ pub fn copy_name(original: &Path) -> String {
     format!("{stem} ({}).pptx", t!("copy"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Una fecha corta en la hora local, desde los segundos de 1970.
+pub fn date(seconds: i64) -> Option<String> {
+    let date = gtk::glib::DateTime::from_unix_local(seconds).ok()?;
+    date.format("%x %H:%M").ok().map(Into::into)
+}
 
-    #[test]
-    fn names() {
-        assert_eq!(
-            with_extension("/a/b".into(), "pptx", &WRITABLE),
-            PathBuf::from("/a/b.pptx")
-        );
-        assert_eq!(
-            with_extension("/a/v1.2".into(), "pptx", &WRITABLE),
-            PathBuf::from("/a/v1.2.pptx")
-        );
-        assert_eq!(
-            with_extension("/a/b.PPTX".into(), "pptx", &WRITABLE),
-            PathBuf::from("/a/b.PPTX")
-        );
-        assert!(copy_name(Path::new("/a/Informe.ppt")).starts_with("Informe ("));
-    }
+/// Lo mismo, desde una fecha ISO 8601. Si no lo es, se deja como está.
+pub fn iso_date(text: &str) -> String {
+    gtk::glib::DateTime::from_iso8601(text, Some(&gtk::glib::TimeZone::utc()))
+        .ok()
+        .and_then(|d| date(d.to_unix()))
+        .unwrap_or_else(|| text.into())
 }
 
 /// La carpeta de un archivo, como se enseña bajo el título. En Flatpak, el portal da al archivo
@@ -208,5 +211,27 @@ pub fn folder_label(path: &Path) -> String {
         Ok(inside) if inside.as_os_str().is_empty() => "~".into(),
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => folder.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(
+            with_extension("/a/b".into(), "pptx", &WRITABLE),
+            PathBuf::from("/a/b.pptx")
+        );
+        assert_eq!(
+            with_extension("/a/v1.2".into(), "pptx", &WRITABLE),
+            PathBuf::from("/a/v1.2.pptx")
+        );
+        assert_eq!(
+            with_extension("/a/b.PPTX".into(), "pptx", &WRITABLE),
+            PathBuf::from("/a/b.PPTX")
+        );
+        assert!(copy_name(Path::new("/a/Informe.ppt")).starts_with("Informe ("));
     }
 }

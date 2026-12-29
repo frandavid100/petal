@@ -7,10 +7,13 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use posy_ui::dialogs::{self, Changes, Losses, Unsaved};
+use posy_ui::{
+    About,
+    dialogs::{self, Changes, Losses, Unsaved},
+};
 use serde_json::json;
 
-use crate::{APP_ID, engine, files, print, recent, show, t, tab::Tab};
+use crate::{APP_ID, engine, files, print, recent, show, start, t, tab::Tab};
 
 thread_local! {
     static WINDOWS: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
@@ -124,6 +127,10 @@ impl Window {
             };
             if this.closing.get() || !this.open.borrow().iter().any(|t| t.is_dirty()) {
                 keep.take();
+                // También se borran así las copias de recuperación de lo que se ha descartado.
+                for tab in this.open.take() {
+                    engine::close(tab.uid.get());
+                }
                 return glib::Propagation::Proceed;
             }
             let window = window.clone();
@@ -146,6 +153,15 @@ impl Window {
             windows.retain(|w| w.strong_count() > 0);
             windows.iter().filter_map(Weak::upgrade).collect()
         })
+    }
+
+    /// Las pestañas de todas las ventanas.
+    pub fn every_tab() -> Vec<Rc<Tab>> {
+        let windows = Self::all();
+        windows
+            .iter()
+            .flat_map(|w| w.open.borrow().clone())
+            .collect()
     }
 
     /// La ventana en uso, o una nueva si no hay ninguna.
@@ -412,9 +428,25 @@ impl Window {
         self.open.borrow_mut().push(tab.clone());
         let page = self.tabs.append(&tab.root);
         let _ = tab.page.set(page.clone());
+        tab.reviewer.prepare(&tab);
         tab.update();
+        start::fill(&tab);
         self.tabs.set_selected_page(&page);
         self.window.insert_action_group("deck", Some(&tab.group));
+        tab.canvas.grab_focus();
+        tab
+    }
+
+    /// Pone una presentación en la pestaña a la vista si está sin tocar, o en una nueva.
+    pub fn place(self: &Rc<Self>, uid: u64) -> Rc<Tab> {
+        let tab = match self.current().filter(|t| t.is_untouched()) {
+            Some(tab) => {
+                tab.set_document(uid);
+                tab
+            }
+            None => self.add(uid),
+        };
+        tab.leave_start();
         tab.canvas.grab_focus();
         tab
     }
@@ -460,14 +492,7 @@ impl Window {
         }
         match files::open(path.clone()).await {
             Ok(opened) => {
-                let blank = self.current().filter(|t| t.is_untouched());
-                let tab = match blank {
-                    Some(tab) => {
-                        tab.set_document(opened.uid);
-                        tab
-                    }
-                    None => self.add(opened.uid),
-                };
+                let tab = self.place(opened.uid);
                 recent::remember(&path);
                 tab.original.replace(Some(path));
                 tab.update();
@@ -643,112 +668,62 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 }
 
 fn about(window: &adw::ApplicationWindow) {
-    let about = adw::AboutDialog::builder()
-        .application_name("Petal")
-        .application_icon(APP_ID)
-        .version(env!("CARGO_PKG_VERSION"))
-        .developer_name("David Prieto")
-        .license_type(gtk::License::Gpl30)
-        .comments(t!(
-            "Presentations for GNOME, powered by the DeckCraft engine."
-        ))
-        .website("https://github.com/frandavid100/petal")
-        .build();
-    about.present(Some(window));
+    let about = About {
+        name: "Petal",
+        id: APP_ID,
+        version: env!("CARGO_PKG_VERSION"),
+        developer: "David Prieto",
+        comments: t!("Presentations for GNOME, powered by the DeckCraft engine."),
+        repository: Some("https://github.com/frandavid100/petal"),
+        news: &[],
+    };
+    about.show(window);
 }
 
 fn shortcuts(window: &adw::ApplicationWindow) {
-    let groups: [(&str, &[(&str, &str)]); 4] = [
-        (
-            t!("Presentation"),
-            &[
-                (t!("Present"), "F5"),
-                (t!("Present from This Slide"), "<Shift>F5"),
-                (t!("Black Screen While Presenting"), "b"),
-                (t!("New Slide"), "<Control>m"),
-            ],
-        ),
-        (
-            t!("File"),
-            &[
-                (t!("New"), "<Control>n"),
-                (t!("New Window"), "<Control><Shift>n"),
-                (t!("Open…"), "<Control>o"),
-                (t!("Save"), "<Control>s"),
-                (t!("Save As…"), "<Control><Shift>s"),
-                (t!("Print"), "<Control>p"),
-                (t!("Close"), "<Control>w"),
-                (t!("Quit"), "<Control>q"),
-            ],
-        ),
-        (
-            t!("Editing"),
-            &[
-                (t!("Undo"), "<Control>z"),
-                (t!("Redo"), "<Control><Shift>z"),
-                (t!("Search"), "<Control>f"),
-                (t!("Replace"), "<Control>h"),
-                (t!("Duplicate"), "<Control>d"),
-                (t!("Group"), "<Control>g"),
-                (t!("Bold"), "<Control>b"),
-                (t!("Italic"), "<Control>i"),
-                (t!("Underline"), "<Control>u"),
-            ],
-        ),
-        (
-            t!("View"),
-            &[
-                (t!("Show or Hide Sidebar"), "F9"),
-                (t!("Zoom In"), "<Control>plus"),
-                (t!("Zoom Out"), "<Control>minus"),
-                (t!("Fit to Window"), "<Control>0"),
-                (t!("Full Screen"), "F11"),
-                (t!("Main Menu"), "F10"),
-                (t!("Keyboard Shortcuts"), "<Control>question"),
-            ],
-        ),
+    let file = [
+        (t!("New"), "<Control>n"),
+        (t!("New Window"), "<Control><Shift>n"),
+        (t!("Open…"), "<Control>o"),
+        (t!("Save"), "<Control>s"),
+        (t!("Save As…"), "<Control><Shift>s"),
+        (t!("Print…"), "<Control>p"),
+        (t!("Close"), "<Control>w"),
+        (t!("Quit"), "<Control>q"),
     ];
-    // Como en Leaf: el diálogo de libadwaita 1.8 si está, y si no la ventana de GTK.
-    let modern = adw::minor_version() >= 8;
-    let (group, item) = if modern {
-        ("AdwShortcutsSection", "AdwShortcutsItem")
-    } else {
-        ("GtkShortcutsGroup", "GtkShortcutsShortcut")
-    };
-    let mut body = String::new();
-    for (title, items) in groups {
-        let title = glib::markup_escape_text(title);
-        body +=
-            &format!(r#"<child><object class="{group}"><property name="title">{title}</property>"#);
-        for (title, keys) in items {
-            let (title, keys) = (
-                glib::markup_escape_text(title),
-                glib::markup_escape_text(keys),
-            );
-            body += &format!(
-                r#"<child><object class="{item}"><property name="title">{title}</property><property name="accelerator">{keys}</property></object></child>"#
-            );
-        }
-        body += "</object></child>";
-    }
-    let (open, close) = if modern {
-        (r#"<object class="AdwShortcutsDialog" id="shortcuts">"#, "")
-    } else {
-        (
-            r#"<object class="GtkShortcutsWindow" id="shortcuts"><property name="modal">true</property><child><object class="GtkShortcutsSection"><property name="section-name">all</property><property name="max-height">14</property>"#,
-            "</object></child>",
-        )
-    };
-    let builder = gtk::Builder::new();
-    if let Err(error) = builder.add_from_string(&format!(
-        "<interface>{open}{body}{close}</object></interface>"
-    )) {
-        eprintln!("petal: {error}");
-    } else if let Some(dialog) = builder.object::<adw::Dialog>("shortcuts") {
-        dialog.set_title(t!("Keyboard Shortcuts"));
-        dialog.present(Some(window));
-    } else if let Some(dialog) = builder.object::<gtk::Window>("shortcuts") {
-        dialog.set_transient_for(Some(window));
-        dialog.present();
-    }
+    let show = [
+        (t!("New Slide"), "<Control>m"),
+        (t!("Present"), "F5"),
+        (t!("Present from This Slide"), "<Shift>F5"),
+        (t!("Black Screen While Presenting"), "b"),
+    ];
+    let edit = [
+        (t!("Undo"), "<Control>z"),
+        (t!("Redo"), "<Control><Shift>z"),
+        (t!("Search"), "<Control>f"),
+        (t!("Replace"), "<Control>h"),
+        (t!("Duplicate"), "<Control>d"),
+        (t!("Group"), "<Control>g"),
+        (t!("Bold"), "<Control>b"),
+        (t!("Italic"), "<Control>i"),
+        (t!("Underline"), "<Control>u"),
+    ];
+    let interface = [
+        (t!("Show or Hide Sidebar"), "F9"),
+        (t!("Zoom In"), "<Control>plus"),
+        (t!("Zoom Out"), "<Control>minus"),
+        (t!("Fit to Window"), "<Control>0"),
+        (t!("Full Screen"), "F11"),
+        (t!("Main Menu"), "F10"),
+        (t!("Keyboard Shortcuts"), "<Control>question"),
+    ];
+    posy_ui::shortcuts::show(
+        window,
+        &[
+            (t!("File"), &file[..]),
+            (t!("Presentation"), &show),
+            (t!("Editing"), &edit),
+            (t!("Interface"), &interface),
+        ],
+    );
 }

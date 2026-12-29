@@ -4,7 +4,7 @@
 - Pocas opciones. Cada elemento tiene un solo menú: arriba se cambia el elegido y abajo se añade otro. Lo que no se puede usar se ve en gris. No repitas en un menú lo que ya hace otra herramienta.
 - El documento, el historial y la selección son del motor. La interfaz manda órdenes (`engine::run`) y se redibuja con lo que el motor dice.
 - Nunca se escribe sobre un archivo abierto mientras el motor pierda contenido al guardar (`Window::save`).
-- La barra, los menús de elemento, la paleta, deshacer, el zoom, los diálogos de cerrar y guardar y los iconos compartidos son de [posy-ui](https://github.com/frandavid100/posy-ui), anclado a una revisión en `Cargo.toml`. Lo que no encaje se arregla allí.
+- La barra, los menús de elemento, la paleta, deshacer, el zoom, los diálogos de cerrar y guardar, el panel lateral, los atajos, «Acerca de», la lectura de `es.po` y los iconos compartidos son de [posy-ui](https://github.com/frandavid100/posy-ui), anclado a una revisión en `Cargo.toml`. Lo que no encaje se arregla allí.
 - El motor no se toca salvo en `vendor/craft-pptx`; cada arreglo se anota en `patches/README.md` y se propone a sus autores (la propuesta la abre David).
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
 - Una sola sesión del motor para todas las pestañas (`engine.rs`). Dibujo fuera del hilo de la interfaz (`drawing.rs`).
@@ -16,6 +16,9 @@
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
 | `search.rs`, `history.rs` | Buscar y reemplazar en el panel; deshacer y rehacer con lista de pasos |
 | `recent.rs`, `theme.rs` | Presentaciones recientes y tema claro u oscuro |
+| `start.rs`, `recovery.rs` | Inicio: plantillas y copias de recuperación, que se guardan cada 30 segundos |
+| `structure.rs` | Estructura: secciones, títulos, tablas, imágenes y gráficos |
+| `review.rs`, `spelling.rs`, `compare.rs` | Revisión: comentarios, ortografía, accesibilidad y comparar con otra versión |
 | `canvas.rs` | Lienzo: dibujo, ratón, teclado |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `ui.rs` | Herramientas de la barra y sus menús, y piezas propias |
@@ -25,4 +28,5 @@
 
 ## De otras aplicaciones
 
+- `data/dictionaries`: diccionarios de español de RLA-ES (GPL-3.0-or-later), de LibreOffice y a través de Leaf. Ver `SOURCE.md`.
 - `src/theme-selector.css`: del Editor de textos de GNOME (Christian Hergert y otros, GPL-3.0-or-later), a través de Leaf.
