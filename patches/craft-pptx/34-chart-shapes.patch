@@ -1,0 +1,173 @@
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+index 9bc246ebc..51b7f2992 100644
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -524,6 +524,8 @@ pub struct Shape {
+     /// On a SmartArt graphic saved without a drawing of it, as PowerPoint 2007 does: the drawing its
+     /// layout gives, as a group of shapes without an id. Only for showing it; a save writes the
+     /// graphic as it came.
++    ///
++    /// On a chart: what was drawn over it (`c:userShapes`), which the chart keeps as a part.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub drawing: Option<Box<Shape>>,
+ }
+diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
+index 2567132fa..4a21256a9 100644
+--- a/crates/pptx/src/read/shapes.rs
++++ b/crates/pptx/src/read/shapes.rs
+@@ -468,6 +468,7 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
+             && let Some(chart) = super::chart::frame_chart(imp, part, c.attr_local("r:id").unwrap_or(""), uri)
+         {
+             s.kind = ShapeKind::Chart(Box::new(chart));
++            s.drawing = drawn_on_chart(imp, part, c.attr_local("r:id").unwrap_or(""), &s, depth).map(Box::new);
+             return s;
+         }
+         if uri.ends_with("/diagram")
+@@ -632,6 +633,57 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
+     Some(g)
+ }
+ 
++/// What was drawn over a chart (`c:userShapes`): text boxes, arrows and other shapes in a part of
++/// their own, each between two points of the chart. A group for showing only, as big as `frame`;
++/// the part itself is kept with the chart. Pictures are left out.
++fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: usize) -> Option<Shape> {
++    let x = frame.xfrm?;
++    if depth > 8 {
++        return None;
++    }
++    let chart = part.rels.by_id(rid).filter(|r| !r.external)?.target.clone();
++    let name = imp.pkg.rels(&chart).all("chartUserShapes").find(|r| !r.external)?.target.clone();
++    let doc = imp.pkg.xml(&name)?;
++    let over = Part::new(imp.pkg, &name, &doc);
++    let mut sub = IdCtx { fresh: true, ..Default::default() };
++    let mut children = vec![];
++    let at = |a: &El, end: &str| {
++        let e = a.child(Local(end))?;
++        let get = |n: &str| e.child(Local(n))?.deep_text().trim().parse::<f64>().ok().filter(|v| v.is_finite());
++        Some((get("x")? * x.w, get("y")? * x.h))
++    };
++    for a in doc.root.elements().take(MAX_SHAPES) {
++        let Some(from) = at(a, "from") else { continue };
++        let ext = || {
++            let e = a.child(Local("ext"))?;
++            let get = |n: &str| e.attr_local(n)?.parse::<f64>().ok().map(|v| v / 12700.0);
++            Some((from.0 + get("cx")?, from.1 + get("cy")?))
++        };
++        let Some(to) = at(a, "to").or_else(ext) else {
++            continue;
++        };
++        let mut one = a.clone();
++        one.children.retain(|n| !matches!(n, craft_xml::Node::El(e) if e.is(Local("pic")) || e.is(Local("graphicFrame"))));
++        for mut s in sp_tree(imp, &over, &mut sub, &one, depth + 1) {
++            let turned = s.xfrm.unwrap_or_default();
++            let (w, h) = (to.0 - from.0, to.1 - from.1);
++            // A shape lying on its side is anchored by the room it takes that way.
++            let side = ((turned.rot / 90.0).round() as i64).rem_euclid(2) == 1;
++            let (own_w, own_h) = if side { (h, w) } else { (w, h) };
++            let (cx, cy) = (from.0 + w / 2.0, from.1 + h / 2.0);
++            s.xfrm = Some(Xfrm { x: cx - own_w / 2.0, y: cy - own_h / 2.0, w: own_w, h: own_h, ..turned });
++            // Not a shape of the slide, and the same each time it is read.
++            s.id = ShapeId(0);
++            children.push(s);
++        }
++    }
++    if children.is_empty() {
++        return None;
++    }
++    let kind = ShapeKind::Group { children, child: Xfrm::new(0.0, 0.0, x.w, x.h) };
++    Some(Shape { name: frame.name.clone(), xfrm: frame.xfrm, kind, ..Default::default() })
++}
++
+ /// SmartArt without a drawing part: the shapes its layout gives, as a group.
+ fn drawn_diagram(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) -> Option<Shape> {
+     if depth > 8 {
+diff --git a/crates/pptx/tests/it/chart_shapes.rs b/crates/pptx/tests/it/chart_shapes.rs
+new file mode 100644
+index 000000000..205774581
+--- /dev/null
++++ b/crates/pptx/tests/it/chart_shapes.rs
+@@ -0,0 +1,72 @@
++//! Text boxes and arrows drawn over a chart, in a part of their own (`c:userShapes`).
++
++use super::common;
++
++use std::sync::Arc;
++
++use common::{deck, export, import, rewrite};
++use craft_pptx::chart::Chart;
++use craft_pptx::{Shape, ShapeId, ShapeKind, Xfrm};
++
++const OVER: &str = r#"<c:userShapes xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><cdr:relSizeAnchor><cdr:from><cdr:x>0.5</cdr:x><cdr:y>0.25</cdr:y></cdr:from><cdr:to><cdr:x>0.75</cdr:x><cdr:y>0.5</cdr:y></cdr:to><cdr:sp><cdr:nvSpPr><cdr:cNvPr id="2" name="Note"/><cdr:cNvSpPr txBox="1"/></cdr:nvSpPr><cdr:spPr><a:xfrm><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></cdr:spPr><cdr:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en"/><a:t>Best year</a:t></a:r></a:p></cdr:txBody></cdr:sp></cdr:relSizeAnchor><cdr:absSizeAnchor><cdr:from><cdr:x>0</cdr:x><cdr:y>0</cdr:y></cdr:from><cdr:ext cx="127000" cy="254000"/><cdr:cxnSp><cdr:nvCxnSpPr><cdr:cNvPr id="3" name="Arrow"/><cdr:cNvCxnSpPr/></cdr:nvCxnSpPr><cdr:spPr><a:xfrm flipV="1"><a:off x="0" y="0"/><a:ext cx="127000" cy="254000"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom></cdr:spPr></cdr:cxnSp></cdr:absSizeAnchor></c:userShapes>"#;
++
++fn pptx() -> Vec<u8> {
++    let mut p = deck();
++    let kind = ShapeKind::Chart(Box::new(Chart::sample(Default::default())));
++    let chart = Shape { id: ShapeId(9), name: "Sales".into(), xfrm: Some(Xfrm::new(10.0, 20.0, 400.0, 200.0)), kind, ..Default::default() };
++    Arc::make_mut(&mut p.slides[0]).shapes.push(chart);
++    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId77" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartUserShapes" Target="../drawings/drawing1.xml"/></Relationships>"#;
++    rewrite(
++        &export(&p),
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            Some(match name {
++                "ppt/charts/chart1.xml" => s.replace("</c:chartSpace>", r#"<c:userShapes r:id="rId77"/></c:chartSpace>"#).into_bytes(),
++                "ppt/charts/_rels/chart1.xml.rels" => return None,
++                "[Content_Types].xml" => s
++                    .replace(
++                        "</Types>",
++                        r#"<Override PartName="/ppt/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml"/></Types>"#,
++                    )
++                    .into_bytes(),
++                _ => data.to_vec(),
++            })
++        },
++        &[("ppt/drawings/drawing1.xml", OVER), ("ppt/charts/_rels/chart1.xml.rels", rels)],
++    )
++}
++
++fn sales(p: &craft_pptx::Presentation) -> &Shape {
++    p.slides[0].shapes.iter().find(|s| s.name == "Sales").unwrap()
++}
++
++#[test]
++fn what_is_drawn_over_a_chart_is_read() {
++    let p = import(&pptx());
++    let drawing = sales(&p).drawing.as_ref().expect("a drawing");
++    let ShapeKind::Group { children, child } = &drawing.kind else { panic!("a group") };
++    assert_eq!(*child, Xfrm::new(0.0, 0.0, 400.0, 200.0));
++    let boxes: Vec<_> = children.iter().map(|c| c.xfrm.unwrap()).collect();
++    assert_eq!(boxes, [Xfrm::new(200.0, 50.0, 100.0, 50.0), Xfrm { flip_v: true, ..Xfrm::new(0.0, 0.0, 10.0, 20.0) }]);
++    assert_eq!(children[0].text.as_ref().unwrap().paragraphs[0].text(), "Best year");
++}
++
++/// The shapes are only for showing: a save writes the part they came in, once, and none on the slide.
++#[test]
++fn a_save_keeps_the_part_they_came_in() {
++    let first = import(&pptx());
++    let saved = export(&first);
++    let found = std::cell::Cell::new(0);
++    rewrite(
++        &saved,
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            found.set(found.get() + usize::from(s.contains("Best year")));
++            assert!(!s.contains("Best year") || name.starts_with("ppt/drawings/"), "{name}");
++            Some(data.to_vec())
++        },
++        &[],
++    );
++    assert_eq!(found.get(), 1);
++    assert_eq!(sales(&first).drawing, sales(&import(&saved)).drawing);
++}
+diff --git a/crates/pptx/tests/it/main.rs b/crates/pptx/tests/it/main.rs
+index 141b63f23..12b22d305 100644
+--- a/crates/pptx/tests/it/main.rs
++++ b/crates/pptx/tests/it/main.rs
+@@ -4,6 +4,7 @@
+ mod common;
+ 
+ mod aspect_locks;
++mod chart_shapes;
+ mod comments;
+ mod diagram;
+ mod notes;

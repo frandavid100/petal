@@ -319,7 +319,9 @@ fn ink(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
 /// The object `e`, shown as `picture`, with the parts it points to so a save writes it back whole.
 /// When one of them can't be carried the object is only its picture.
 fn with_parts(imp: &mut Imp, part: &Part, mut picture: Shape, e: &El, label: &str) -> Shape {
-    let ShapeKind::Picture { fill } = &picture.kind else { return picture };
+    let ShapeKind::Picture { fill } = &picture.kind else {
+        return picture;
+    };
     let mut parts = Vec::new();
     if xmlx::rel_refs(e).into_iter().all(|id| part.rels.by_id(&id).is_some_and(|rel| opaque_part(imp, rel, id, 0, &mut parts))) {
         picture.kind = ShapeKind::Opaque { xml: part.keep(e), preview: Some(fill.media), label: label.into(), parts };
@@ -477,6 +479,7 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
             && let Some(chart) = super::chart::frame_chart(imp, part, c.attr_local("r:id").unwrap_or(""), uri)
         {
             s.kind = ShapeKind::Chart(Box::new(chart));
+            s.drawing = drawn_on_chart(imp, part, c.attr_local("r:id").unwrap_or(""), &s, depth).map(Box::new);
             return s;
         }
         if uri.ends_with("/diagram")
@@ -568,7 +571,9 @@ fn vml_preview(imp: &mut Imp, part: &Part, spid: &str) -> Option<crate::MediaId>
             let index = vml_index(imp.pkg, &rel.target);
             imp.vml_previews.insert(key.clone(), index);
         }
-        let Some(target) = imp.vml_previews.get(&key).and_then(|m| m.get(spid)).cloned() else { continue };
+        let Some(target) = imp.vml_previews.get(&key).and_then(|m| m.get(spid)).cloned() else {
+            continue;
+        };
         return imp.media_for(&target);
     }
     None
@@ -582,12 +587,18 @@ fn vml_index(pkg: &crate::package::Package, vml: &str) -> std::collections::Hash
     let rels = pkg.rels(vml);
     let shapes = doc.root.find_all(Local("shape"));
     for s in shapes {
-        let Some(id) = s.attr_local("id") else { continue };
+        let Some(id) = s.attr_local("id") else {
+            continue;
+        };
         if out.contains_key(id) {
             continue; // the first shape with an id wins, as the old lookup did
         }
-        let Some(img) = s.find(Local("imagedata")) else { continue };
-        let Some(rid) = img.attr_local("o:relid").or(img.attr_local("r:id")) else { continue };
+        let Some(img) = s.find(Local("imagedata")) else {
+            continue;
+        };
+        let Some(rid) = img.attr_local("o:relid").or(img.attr_local("r:id")) else {
+            continue;
+        };
         if let Some(r) = rels.by_id(rid).filter(|r| !r.external) {
             out.insert(id.to_string(), r.target.clone());
         }
@@ -656,7 +667,9 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
     if let Some(d) = &mut g.diagram {
         let rels = imp.pkg.rels(&dm.target);
         for (k, rid) in craft_drawingml::diagram::parts::node_pictures(&data.root) {
-            let Some(target) = rels.by_id(&rid).filter(|r| !r.external).map(|r| r.target.clone()) else { continue };
+            let Some(target) = rels.by_id(&rid).filter(|r| !r.external).map(|r| r.target.clone()) else {
+                continue;
+            };
             let media = imp.media_for(&target);
             if let Some(n) = d.nodes.get_mut(k) {
                 n.picture = media;
@@ -664,6 +677,57 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
         }
     }
     Some(g)
+}
+
+/// What was drawn over a chart (`c:userShapes`): text boxes, arrows and other shapes in a part of
+/// their own, each between two points of the chart. A group for showing only, as big as `frame`;
+/// the part itself is kept with the chart. Pictures are left out.
+fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: usize) -> Option<Shape> {
+    let x = frame.xfrm?;
+    if depth > 8 {
+        return None;
+    }
+    let chart = part.rels.by_id(rid).filter(|r| !r.external)?.target.clone();
+    let name = imp.pkg.rels(&chart).all("chartUserShapes").find(|r| !r.external)?.target.clone();
+    let doc = imp.pkg.xml(&name)?;
+    let over = Part::new(imp.pkg, &name, &doc);
+    let mut sub = IdCtx { fresh: true, ..Default::default() };
+    let mut children = vec![];
+    let at = |a: &El, end: &str| {
+        let e = a.child(Local(end))?;
+        let get = |n: &str| e.child(Local(n))?.deep_text().trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        Some((get("x")? * x.w, get("y")? * x.h))
+    };
+    for a in doc.root.elements().take(MAX_SHAPES) {
+        let Some(from) = at(a, "from") else { continue };
+        let ext = || {
+            let e = a.child(Local("ext"))?;
+            let get = |n: &str| e.attr_local(n)?.parse::<f64>().ok().map(|v| v / 12700.0);
+            Some((from.0 + get("cx")?, from.1 + get("cy")?))
+        };
+        let Some(to) = at(a, "to").or_else(ext) else {
+            continue;
+        };
+        let mut one = a.clone();
+        one.children.retain(|n| !matches!(n, craft_xml::Node::El(e) if e.is(Local("pic")) || e.is(Local("graphicFrame"))));
+        for mut s in sp_tree(imp, &over, &mut sub, &one, depth + 1) {
+            let turned = s.xfrm.unwrap_or_default();
+            let (w, h) = (to.0 - from.0, to.1 - from.1);
+            // A shape lying on its side is anchored by the room it takes that way.
+            let side = ((turned.rot / 90.0).round() as i64).rem_euclid(2) == 1;
+            let (own_w, own_h) = if side { (h, w) } else { (w, h) };
+            let (cx, cy) = (from.0 + w / 2.0, from.1 + h / 2.0);
+            s.xfrm = Some(Xfrm { x: cx - own_w / 2.0, y: cy - own_h / 2.0, w: own_w, h: own_h, ..turned });
+            // Not a shape of the slide, and the same each time it is read.
+            s.id = ShapeId(0);
+            children.push(s);
+        }
+    }
+    if children.is_empty() {
+        return None;
+    }
+    let kind = ShapeKind::Group { children, child: Xfrm::new(0.0, 0.0, x.w, x.h) };
+    Some(Shape { name: frame.name.clone(), xfrm: frame.xfrm, kind, ..Default::default() })
 }
 
 /// SmartArt without a drawing part: the shapes its layout gives, as a group.

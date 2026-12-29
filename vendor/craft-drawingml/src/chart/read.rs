@@ -73,10 +73,13 @@ fn strings(e: &El, budget: &mut usize) -> Vec<String> {
 }
 
 fn strings_capped(e: &El, cap: usize) -> Vec<String> {
+    // Of categories in several levels, the innermost. Its names say which category they are of,
+    // and a blank one is left out.
+    let levels = e.find(Local("multiLvlStrCache")).and_then(|ml| Some((ml, ml.child(Local("lvl"))?)));
     let cache =
         e.find(Local("strCache")).or_else(|| e.find(Local("numCache"))).or_else(|| e.find(Local("strLit"))).or_else(|| e.find(Local("numLit")));
-    if let Some(c) = cache {
-        let n = (c.child(Local("ptCount")).and_then(|p| p.attr_local("val").and_then(value::to_u32_lossy)).unwrap_or(0) as usize).min(cap);
+    if let Some((all, c)) = levels.or(cache.map(|c| (c, c))) {
+        let n = (all.child(Local("ptCount")).and_then(|p| p.attr_local("val").and_then(value::to_u32_lossy)).unwrap_or(0) as usize).min(cap);
         let mut out = vec![String::new(); n];
         for pt in c.children(Local("pt")).take(MAX_CACHE_POINTS) {
             let i = pt.attr_local("idx").and_then(value::to_u32_lossy).unwrap_or(0) as usize;
@@ -92,12 +95,6 @@ fn strings_capped(e: &El, cap: usize) -> Vec<String> {
             }
         }
         return out;
-    }
-    if let Some(ml) = e.find(Local("multiLvlStrCache")) {
-        // Use the innermost level.
-        if let Some(l) = ml.child(Local("lvl")) {
-            return l.children(Local("pt")).take(cap).map(|p| p.child(Local("v")).map(|v| v.deep_text()).unwrap_or_default()).collect();
-        }
     }
     if cap > 0
         && let Some(v) = e.child(Local("v"))
@@ -165,7 +162,9 @@ fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
         if !name.ends_with("Chart") {
             continue;
         }
-        let Some(kind) = group_chart_type(name, g) else { continue };
+        let Some(kind) = group_chart_type(name, g) else {
+            continue;
+        };
         if name == "stockChart" {
             c.up_down_bars = g.child(Local("upDownBars")).is_some();
         }
@@ -183,11 +182,14 @@ fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
         }
     }
     // `autoTitleDeleted val="0"` without `c:title`: PowerPoint and LibreOffice draw the series name as the title of a single-series chart.
-    if ch.child(Local("title")).is_none()
-        && ch.child(Local("autoTitleDeleted")).and_then(|a| a.attr_local("val").and_then(value::to_bool)) == Some(false)
-        && c.series.len() == 1
-    {
-        c.title = c.series.first().map(|s| s.name.clone()).filter(|n| !n.is_empty());
+    // A `c:title` without text of its own (only its place or format) is that automatic title too.
+    let deleted = ch.child(Local("autoTitleDeleted")).and_then(|a| a.attr_local("val").and_then(value::to_bool));
+    let automatic = match ch.child(Local("title")) {
+        Some(t) => deleted != Some(true) && rich_text(t).is_none(),
+        None => deleted == Some(false),
+    };
+    if automatic && c.series.len() == 1 {
+        c.title = c.series.first().map(|s| s.name.clone()).filter(|n| !n.is_empty()).or(c.title);
     }
     let first = *kinds.first()?;
     c.kind = if kinds.iter().any(|k| *k != first) { ChartType::Combo } else { first };
@@ -930,6 +932,25 @@ mod tests {
         assert_eq!(chart(r#"<c:autoTitleDeleted val="1"/>"#, "", 1).title, None);
         assert_eq!(chart("", "", 1).title, None);
         assert_eq!(chart(r#"<c:autoTitleDeleted val="0"/>"#, "", 2).title, None);
+    }
+
+    #[test]
+    fn names_of_several_levels_stay_with_their_category() {
+        // The second category has no name of its own.
+        let xml = r#"<c:cat xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="4"/><c:lvl><c:pt idx="0"><c:v>a</c:v></c:pt><c:pt idx="2"><c:v>c</c:v></c:pt></c:lvl><c:lvl><c:pt idx="0"><c:v>All</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"#;
+        let doc = crate::xmlx::parse(xml.as_bytes()).unwrap();
+        assert_eq!(strings(&doc, &mut 100), ["a", "", "c", ""]);
+    }
+
+    #[test]
+    fn a_title_without_text_is_the_series_name() {
+        let bare = r#"<c:title><c:layout/><c:overlay val="0"/></c:title>"#;
+        assert_eq!(
+            chart(r#"<c:autoTitleDeleted val="0"/>"#, bare, 1).title.as_deref(),
+            chart(r#"<c:autoTitleDeleted val="0"/>"#, "", 1).title.as_deref()
+        );
+        assert_eq!(chart("", bare, 2).title.as_deref(), Some("Chart Title"));
+        assert_eq!(chart(r#"<c:autoTitleDeleted val="1"/>"#, bare, 1).title, None);
     }
 
     #[test]

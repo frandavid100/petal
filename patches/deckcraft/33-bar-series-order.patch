@@ -1,0 +1,104 @@
+diff --git a/crates/render/src/chart.rs b/crates/render/src/chart.rs
+index 747be3c7..116aa856 100644
+--- a/crates/render/src/chart.rs
++++ b/crates/render/src/chart.rs
+@@ -654,7 +654,11 @@ fn draw_legend(ctx: &mut RenderContext, draw: &LegendDraw<'_, '_>, mut area: Rec
+     let (origin, plot_area) = legend_layout(pos, size, area, base, c.legend_overlay);
+     area = plot_area;
+     let (mut x, mut y) = (origin.x, origin.y);
+-    for ((name, paint, outline), (sz, bold, col)) in legend_items.iter().zip(&styles) {
++    let mut entries: Vec<_> = legend_items.iter().zip(&styles).collect();
++    if vertical && listed_backwards(c) {
++        entries.reverse();
++    }
++    for ((name, paint, outline), (sz, bold, col)) in entries {
+         let (sz, bold, col) = (*sz, *bold, *col);
+         let key = Rect::new(x, y + sz * 0.3, x + sz * 0.7, y + sz);
+         fill_with(ctx, paint, key, m);
+@@ -682,6 +686,16 @@ fn draw_legend(ctx: &mut RenderContext, draw: &LegendDraw<'_, '_>, mut area: Rec
+     area
+ }
+ 
++/// Whether a legend beside the chart lists its series from the last to the first, which is how
++/// they are seen from top to bottom.
++fn listed_backwards(c: &Chart) -> bool {
++    match c.kind {
++        ChartType::StackedColumn | ChartType::PercentColumn => true,
++        ChartType::Bar => !c.cat_reversed,
++        _ => false,
++    }
++}
++
+ fn build_legend_items(rctx: &Ctx, c: &Chart, pie: bool, waterfall: bool) -> Vec<(String, Paint, Option<(Rgba, f64)>)> {
+     if waterfall {
+         ["Increase", "Decrease", "Total"].iter().enumerate().map(|(i, n)| (n.to_string(), Paint::Color(series_color(rctx, c, i)), None)).collect()
+@@ -1109,6 +1123,9 @@ fn draw_bars(ctx: &mut RenderContext, draw: &BarDrawing<'_, '_>) -> Vec<(f64, f6
+         let bar = band / (n - (n - 1.0) * ov + gap);
+         let step = bar * (1.0 - ov);
+         let group = bar + step * (n - 1.0);
++        // Series follow one another the way the categories do: from the bottom up on a horizontal
++        // bar chart.
++        let place = |bi: usize| if horiz == c.cat_reversed { bi } else { ns - 1 - bi };
+         // Error bars need each series' mean and spread: worked out once, not per point.
+         let stats: Vec<deckcraft_model::chart::SeriesStats> = bars.iter().map(|(_, s)| deckcraft_model::chart::SeriesStats::of(&s.values)).collect();
+         // Each series' per-point fills by point (the first for a point wins), not searched per bar.
+@@ -1135,7 +1152,7 @@ fn draw_bars(ctx: &mut RenderContext, draw: &BarDrawing<'_, '_>) -> Vec<(f64, f6
+             for (bi, (si, s)) in bars.iter().enumerate() {
+                 let sec = c.on_secondary(s);
+                 let v = s.values.get(i).copied().flatten().unwrap_or(0.0) / total;
+-                let start = band * slot(i) + (band - group) / 2.0 + if stacked { 0.0 } else { step * bi as f64 };
++                let start = band * slot(i) + (band - group) / 2.0 + if stacked { 0.0 } else { step * place(bi) as f64 };
+                 let (a, b) = if waterfall {
+                     waterfall_bars.get(i).copied().unwrap_or_default()
+                 } else if stacked {
+diff --git a/crates/render/src/tests.rs b/crates/render/src/tests.rs
+index 20b807a6..65f4c5c9 100644
+--- a/crates/render/src/tests.rs
++++ b/crates/render/src/tests.rs
+@@ -3630,6 +3630,46 @@ fn pie_data_labels_take_the_chart_text_colour_when_it_has_one() {
+     assert!(count(&plain, &white) > count(&coloured, &white), "the labels were white before");
+ }
+ 
++/// The first series of a horizontal bar chart is the lowest of each group, as the first category
++/// is the lowest of all, and a legend beside the chart lists the series as they are seen.
++#[test]
++fn series_follow_the_direction_of_the_category_axis() {
++    // Where the red and the blue ink are, on average, in columns `from..to`.
++    let height = |kind: ChartType, reversed: bool, legend: Option<&str>, (from, to): (u32, u32)| {
++        let ink = |r, g, b| Some(Fill::solid(ColorRef::rgb(deckcraft_color::Rgba::rgb(r, g, b))));
++        let one = |fill| deckcraft_model::chart::Series { name: "s".into(), values: [Some(1.0)].into(), fill, ..Default::default() };
++        let c = Chart {
++            kind,
++            title: None,
++            legend: legend.map(str::to_string),
++            cat_reversed: reversed,
++            categories: vec!["a".into()],
++            series: vec![one(ink(255, 0, 0)), one(ink(0, 0, 255))],
++            ..Default::default()
++        };
++        let sh = Shape { id: ShapeId(634), xfrm: Some(Xfrm::new(0.0, 0.0, 400.0, 300.0)), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() };
++        let img = render_slide(&deck_with(vec![sh]), 0, &RenderOpts { scale: 1.0, ..Default::default() });
++        [[255, 0, 0, 255], [0, 0, 255, 255]].map(|ink| {
++            let rows: Vec<u32> =
++                (from..to).flat_map(|x| (0..300u32).map(move |y| (x, y))).filter(|(x, y)| img.pixel(*x, *y) == ink).map(|p| p.1).collect();
++            assert!(!rows.is_empty(), "{kind:?}: no ink");
++            f64::from(rows.iter().sum::<u32>()) / rows.len() as f64
++        })
++    };
++    let [first, second] = height(ChartType::Bar, false, None, (0, 400));
++    assert!(first > second + 20.0, "from the bottom up: {first} {second}");
++    let [first, second] = height(ChartType::Bar, true, None, (0, 400));
++    assert!(second > first + 20.0, "a reversed axis: {first} {second}");
++    // The legend's keys, right of the plot.
++    let keys = (345, 400);
++    for (kind, reversed, up) in
++        [(ChartType::Bar, false, true), (ChartType::Bar, true, false), (ChartType::StackedColumn, false, true), (ChartType::Column, false, false)]
++    {
++        let [first, second] = height(kind, reversed, Some("r"), keys);
++        assert_eq!(first > second, up, "{kind:?} {reversed}: {first} {second}");
++    }
++}
++
+ /// #2066: a line series that asks for value labels (`c:dLbls/c:showVal`, chart-wide or its own)
+ /// shows each point's value above it; with the chart's text red, the labels add red ink there.
+ /// Area series still draw none (their labels belong inside the area, not on a point).
