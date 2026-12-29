@@ -708,6 +708,9 @@ pub struct Slide {
     pub show_master_shapes: bool,
     pub transition: Option<Transition>,
     pub animations: Vec<Animation>,
+    /// The timing tree `animations` was read from. A save writes back what still matches it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<KeptTiming>,
     /// Speaker notes.
     pub notes: TextBody,
     /// Whether the slide has an associated notes slide even if its text is empty.
@@ -726,6 +729,19 @@ pub struct Slide {
     pub raw_ext: Option<String>,
 }
 
+/// A slide's `p:timing` as the file has it. The animation list is a summary of it: effects without a
+/// name of their own, sounds, text by letters, chart builds and media nodes are only here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeptTiming {
+    pub xml: String,
+    /// The shapes its ids stand for: (`spid` in `xml`, shape). Copying a slide renames these.
+    pub shapes: Vec<(u32, ShapeId)>,
+    /// The files it uses: (relationship id in `xml`, relationship kind, media).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<(String, String, MediaId)>,
+}
+
 impl Default for Slide {
     fn default() -> Self {
         Slide {
@@ -738,6 +754,7 @@ impl Default for Slide {
             show_master_shapes: true,
             transition: None,
             animations: vec![],
+            timing: None,
             notes: TextBody::default(),
             has_notes_slide: false,
             comments: vec![],

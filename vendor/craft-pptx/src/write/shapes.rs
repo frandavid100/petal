@@ -212,6 +212,16 @@ fn style(w: &mut Writer, st: &ShapeStyle) {
     style_tag(w, st, "p:style");
 }
 
+/// The text of `s` as a file needs it. A shape's text without an anchor of its own sits in the
+/// middle in the model; a file without one would put it at the top, so say so.
+fn anchored<'a>(s: &Shape, tb: &'a crate::TextBody) -> std::borrow::Cow<'a, crate::TextBody> {
+    let mut tb = std::borrow::Cow::Borrowed(tb);
+    if s.ph.is_none() && !s.text_box && tb.body.anchor.is_none() {
+        tb.to_mut().body.anchor = Some(crate::text::Anchor::Middle);
+    }
+    tb
+}
+
 fn style_tag(w: &mut Writer, st: &ShapeStyle, tag: &str) {
     w.open(tag, &[]);
     for (tag, (idx, c)) in [("a:lnRef", &st.line_ref), ("a:fillRef", &st.fill_ref), ("a:effectRef", &st.effect_ref)] {
@@ -570,7 +580,7 @@ fn diagram(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, d:
             style_tag(&mut dw, st, "dsp:style");
         }
         if let Some(tb) = &c.text {
-            dml::text_body(&mut dw, &mut Snk(x, &mut dout), "dsp:txBody", tb, false);
+            dml::text_body(&mut dw, &mut Snk(x, &mut dout), "dsp:txBody", &anchored(s, tb), false);
         }
         dw.close();
     }
@@ -680,15 +690,7 @@ fn sp(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, math: bool) 
         style(w, st);
     }
     if let Some(tb) = &s.text {
-        // A shape's text without its own anchor sits in the middle in the model; a file without
-        // one would put it at the top, so say so.
-        if s.ph.is_none() && !s.text_box && tb.body.anchor.is_none() {
-            let mut tb = tb.clone();
-            tb.body.anchor = Some(crate::text::Anchor::Middle);
-            dml::text_body(w, &mut Snk(x, o), "p:txBody", &tb, math);
-        } else {
-            dml::text_body(w, &mut Snk(x, o), "p:txBody", tb, math);
-        }
+        dml::text_body(w, &mut Snk(x, o), "p:txBody", &anchored(s, tb), math);
     }
     w.close();
 }
