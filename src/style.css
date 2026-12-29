@@ -41,6 +41,21 @@ button.table-cell.marked { background: @accent_bg_color; }
 .document-title windowtitle .title, .document-title windowtitle .subtitle { padding: 0 6px; }
 button.shape-cell { padding: 2px; min-width: 0; min-height: 0; }
 
+/* Los datos de un gráfico: celdas seguidas, sin el marco de cada campo. */
+columnview.chart-data > listview > row > cell { padding: 0; }
+columnview.chart-data entry {
+  border-radius: 0;
+  background: none;
+  min-height: 32px;
+  padding: 0 10px;
+  font-weight: normal;
+}
+columnview.chart-data entry.heading { font-weight: bold; }
+columnview.chart-data entry:focus-within {
+  outline: 2px solid @accent_bg_color;
+  outline-offset: -2px;
+}
+columnview.chart-data entry.error { background: alpha(@error_bg_color, 0.2); }
 .animations { background: none; }
 .animations > row { padding: 4px 8px 4px 4px; border-radius: 6px; }
 
