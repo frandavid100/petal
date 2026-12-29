@@ -23,7 +23,7 @@ Download the `.flatpak` for x86_64 from [Releases](https://github.com/frandavid1
 
 ## Your files
 
-Petal is in alpha. It has opened, edited, saved and reopened 1,215 real presentations without crashing, but it does not keep everything PowerPoint can store: handwriting, embedded controls and macros, for example.
+Petal is in alpha. It has opened, edited, saved and reopened 1,215 real presentations without crashing, but it does not keep everything PowerPoint can store: macros, for example.
 
 When you open a file, Petal compares it with what it would write in its place. If anything would be lost, it tells you before saving and offers to save a copy.
 
