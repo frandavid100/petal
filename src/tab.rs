@@ -3,18 +3,26 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     path::PathBuf,
     rc::Rc,
+    sync::Arc,
 };
 
 use adw::prelude::*;
+use deckcraft_engine::model::Presentation;
 use gtk::{gdk, gio, glib};
-use posy_ui::{History, Sidebar as Panel, View, Zoom, history::Room};
+use posy_ui::{
+    History, Search, Sidebar as Panel, View, Zoom,
+    history::Room,
+    search::{Act, Query},
+};
 use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
-    engine, files, history, recent,
+    engine, files,
+    history::{self, Repeat},
+    recent,
     review::{self, Reviewer},
-    search::Search,
+    search,
     sidebar::{self, Sidebar},
     start, structure, t, theme,
     toolbar::{self, Run, Toolbar},
@@ -50,7 +58,13 @@ pub struct Tab {
     alt: gio::SimpleAction,
     notes: gtk::TextView,
     notes_area: gtk::Box,
-    search: Rc<Search>,
+    search: Search,
+    /// Los resultados de la búsqueda, como los da el motor, y el documento en el que se buscó.
+    found: RefCell<Vec<Value>>,
+    searched: RefCell<Option<Arc<Presentation>>>,
+    steps: Rc<History>,
+    repeat: Repeat,
+    repeating: gio::SimpleAction,
     find: gtk::ToggleButton,
     zoom: Zoom,
     syncing: Cell<bool>,
@@ -155,25 +169,23 @@ impl Tab {
             paned.set_shrink_start_child(false);
             paned.set_shrink_end_child(false);
 
-            let search = Search::new(
-                uid,
-                {
-                    let weak = weak.clone();
-                    move |hit| {
-                        if let Some(tab) = weak.upgrade() {
-                            tab.go_to(hit);
-                        }
+            let search = Search::new(t!("Search the Presentation"), t!("Whole Words"), &[]);
+            search.connect_find({
+                let weak = weak.clone();
+                move |query| {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.find_text(&query);
                     }
-                },
-                {
-                    let weak = weak.clone();
-                    move |result| {
-                        if let Some(tab) = weak.upgrade() {
-                            tab.replaced(result);
-                        }
+                }
+            });
+            search.connect_act({
+                let weak = weak.clone();
+                move |act| {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.search_act(act);
                     }
-                },
-            );
+                }
+            });
 
             // Cabecera del documento.
             let title = adw::WindowTitle::new("", "");
@@ -211,6 +223,18 @@ impl Tab {
                         if let Some(tab) = weak.upgrade() {
                             tab.travel(redo, count);
                         }
+                    }
+                },
+            );
+            let repeating = action("repeat", |tab| tab.repeat(1));
+            let names = weak.clone();
+            let again = weak.clone();
+            steps.set_repeat(
+                "deck.repeat",
+                move || names.upgrade().map_or(vec![], |tab| tab.repeat.names()),
+                move |count| {
+                    if let Some(tab) = again.upgrade() {
+                        tab.repeat(count);
                     }
                 },
             );
@@ -406,11 +430,6 @@ impl Tab {
                     }
                 }
             };
-            let f = on(|t| {
-                t.find.set_active(false);
-                t.canvas.grab_focus();
-            });
-            search.entry.connect_stop_search(move |_| f());
             let f = on(Tab::write_notes);
             notes.buffer().connect_changed(move |_| f());
             connect_clipboard_keys(weak, canvas.upcast_ref(), false);
@@ -443,6 +462,11 @@ impl Tab {
                 notes,
                 notes_area,
                 search,
+                found: RefCell::default(),
+                searched: RefCell::default(),
+                steps,
+                repeat: Repeat::default(),
+                repeating,
                 find,
                 zoom,
                 syncing: Cell::new(false),
@@ -457,7 +481,7 @@ impl Tab {
         self.sidebar.set_document(uid);
         self.toolbar.set_document(uid);
         self.canvas.set_document(uid);
-        self.search.set_document(uid);
+        self.repeat.clear();
         engine::close(old);
         self.leave_start();
         self.reviewer.forget();
@@ -486,7 +510,16 @@ impl Tab {
                 }
             }
             View::Review => self.reviewer.sync(),
-            View::Search => self.search.sync(),
+            View::Search => {
+                let now = engine::read(self.uid.get(), |d| d.doc.clone());
+                let same = match (&now, &*self.searched.borrow()) {
+                    (Some(now), Some(old)) => Arc::ptr_eq(now, old),
+                    _ => false,
+                };
+                if !same {
+                    self.search.refresh();
+                }
+            }
             View::Start | View::Pages => {}
         }
     }
@@ -566,7 +599,7 @@ impl Tab {
         if command.is_empty() {
             self.canvas.grab_focus();
         } else {
-            match engine::run(self.uid.get(), command, params) {
+            match engine::run(self.uid.get(), command, params.clone()) {
                 Err(error) => self.refuse(&error),
                 // Una tabla nueva queda lista para escribir en su primera celda.
                 Ok(new) if command == "insert.table" => {
@@ -576,7 +609,7 @@ impl Tab {
                         json!({"id": new["id"], "cell": [0, 0]}),
                     );
                 }
-                Ok(_) => {}
+                Ok(_) => self.repeat.record(self.uid.get(), command, params),
             }
         }
         self.changed();
@@ -605,6 +638,12 @@ impl Tab {
         for (action, command) in &self.gates {
             action.set_enabled(engine::enabled(uid, command));
         }
+        // Sin nada que rehacer, el botón repite el último formato.
+        let last = self.repeat.last();
+        self.repeating
+            .set_enabled(last.is_some_and(|command| engine::enabled(uid, command)));
+        self.steps
+            .show_repeat(last.is_some() && !engine::enabled(uid, "edit.redo"));
         self.image
             .set_enabled(engine::enabled(uid, "picture.change"));
         self.alt
@@ -695,12 +734,45 @@ impl Tab {
     // --- Búsqueda -------------------------------------------------------------------------
 
     pub fn start_search(&self, replace: bool) {
-        if replace {
-            self.search.replacing.set_active(true);
-        }
         self.split.set_show_sidebar(true);
         self.panel.set_searching(true);
-        self.search.entry.grab_focus();
+        self.search.start(replace);
+    }
+
+    fn find_text(&self, query: &Query) {
+        let uid = self.uid.get();
+        let Some(doc) = engine::read(uid, |d| d.doc.clone()) else {
+            return;
+        };
+        let found = search::find(uid, query);
+        let hits = found.iter().map(|found| search::hit(&doc, found)).collect();
+        self.found.replace(found);
+        self.searched.replace(Some(doc));
+        self.search.set(hits);
+    }
+
+    fn search_act(self: &Rc<Self>, act: Act) {
+        let place = |index: usize| self.found.borrow().get(index).cloned();
+        let replace = |with: &str, at: Option<&Value>| {
+            search::replace(self.uid.get(), &self.search.query(), with, at)
+        };
+        match act {
+            Act::Go(index) => {
+                if let Some(place) = place(index) {
+                    self.go_to(&place);
+                }
+            }
+            Act::Replace(index, with) => {
+                if let Some(place) = place(index) {
+                    self.replaced(replace(&with, Some(&place)));
+                }
+            }
+            Act::ReplaceAll(with) => self.replaced(replace(&with, None)),
+            Act::Close => {
+                self.find.set_active(false);
+                self.canvas.grab_focus();
+            }
+        }
     }
 
     /// Va a una diapositiva y elige uno de sus objetos: `{slide, shape?}`.
@@ -751,6 +823,14 @@ impl Tab {
                 self.toast(&t!("{count} replaced").replace("{count}", &count.to_string()));
             }
             Err(error) => self.refuse(&error),
+        }
+        self.search.refresh();
+        self.changed();
+    }
+
+    fn repeat(self: &Rc<Self>, count: usize) {
+        if let Err(error) = self.repeat.run(self.uid.get(), count) {
+            self.refuse(&error);
         }
         self.changed();
     }

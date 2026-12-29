@@ -90,9 +90,6 @@ msgstr "Eliminar"
 msgid "Speaker Notes"
 msgstr "Notas del orador"
 
-msgid "Search in slides"
-msgstr "Buscar en las diapositivas"
-
 msgid "Undo"
 msgstr "Deshacer"
 
@@ -627,41 +624,11 @@ msgstr "Claro"
 msgid "Dark"
 msgstr "Oscuro"
 
-msgid "Search Options"
-msgstr "Opciones de búsqueda"
-
-msgid "Case Sensitive"
-msgstr "Distinguir mayúsculas"
-
 msgid "Whole Words"
 msgstr "Palabras completas"
 
-msgid "Replace With"
-msgstr "Reemplazar por"
-
-msgid "Replace All Matches"
-msgstr "Reemplazar todos los resultados"
-
-msgid "Replace This Match"
-msgstr "Reemplazar esta coincidencia"
-
-msgid "Results"
-msgstr "Resultados"
-
 msgid "Search the Presentation"
 msgstr "Buscar en la presentación"
-
-msgid "Every place where the text appears is listed here"
-msgstr "Aquí se ven todos los sitios donde aparece el texto"
-
-msgid "No Results Found"
-msgstr "No se han encontrado resultados"
-
-msgid "Try a different search"
-msgstr "Prueba con otra búsqueda"
-
-msgid "{count} results. The first {shown} are listed."
-msgstr "{count} resultados. Se ven los primeros {shown}."
 
 msgid "{count} replaced"
 msgstr "{count} reemplazados"
@@ -902,3 +869,30 @@ msgstr "no estaba oculta"
 
 msgid "{count} more words"
 msgstr "{count} palabras más"
+
+msgid "Align Text"
+msgstr "Alinear el texto"
+
+msgid "Change Spelling"
+msgstr "Corregir ortografía"
+
+msgid "Delete Comment"
+msgstr "Eliminar comentario"
+
+msgid "Keep All"
+msgstr "Conservar todo"
+
+msgid "Repeat Formatting"
+msgstr "Repetir el formato"
+
+msgid "Reply"
+msgstr "Responder"
+
+msgid "Resolve or Reopen Comment"
+msgstr "Resolver o reabrir comentario"
+
+msgid "Restore All"
+msgstr "Recuperar todo"
+
+msgid "Restore Earlier Version"
+msgstr "Recuperar la versión anterior"

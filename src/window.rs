@@ -27,7 +27,7 @@ pub struct Window {
     closing: Cell<bool>,
 }
 
-const SHORTCUTS: [(&str, &[&str]); 24] = [
+const SHORTCUTS: [(&str, &[&str]); 25] = [
     ("win.new", &["<Control>n", "<Control>t"]),
     ("win.new-window", &["<Control><Shift>n"]),
     ("app.quit", &["<Control>q"]),
@@ -51,6 +51,7 @@ const SHORTCUTS: [(&str, &[&str]); 24] = [
     ("win.fullscreen", &["F11"]),
     ("deck.undo", &["<Control>z"]),
     ("deck.redo", &["<Control><Shift>z", "<Control>y"]),
+    ("deck.repeat", &["F4"]),
     ("deck.slide-new", &["<Control>m"]),
     ("deck.group", &["<Control>g"]),
     ("deck.ungroup", &["<Control><Shift>g"]),
@@ -700,6 +701,7 @@ fn shortcuts(window: &adw::ApplicationWindow) {
     let edit = [
         (t!("Undo"), "<Control>z"),
         (t!("Redo"), "<Control><Shift>z"),
+        (t!("Repeat Formatting"), "F4"),
         (t!("Search"), "<Control>f"),
         (t!("Replace"), "<Control>h"),
         (t!("Duplicate"), "<Control>d"),

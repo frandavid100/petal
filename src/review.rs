@@ -163,6 +163,12 @@ impl Reviewer {
             places.insert(card.id.clone(), place);
             cards.push(card);
         };
+        let all = [
+            ("review.accept", t!("Restore All")),
+            ("review.reject", t!("Keep All")),
+        ];
+        let any = !found.changes.is_empty();
+        tab.panel.review.set_all(if any { &all } else { &[] });
         for (key, change) in &found.changes {
             let place = Place::Change(*key, change.slide);
             add(difference(change), place);
@@ -252,6 +258,11 @@ impl Reviewer {
                 });
                 return self.restart();
             }
+            Act::All(what) => {
+                keep_comments(tab.uid.get());
+                tab.command(what, json!({"all": true}));
+                return self.restart();
+            }
             Act::Go(ref id) | Act::Do(ref id, _) | Act::Reply(ref id, _) => id.clone(),
         };
         // Sin prestar la lista: ir al sitio puede acabar cambiándola.
@@ -295,28 +306,19 @@ impl Reviewer {
                 tab.alt_text();
             }
             (Act::Do(_, what), Place::Change(key, _)) => {
+                keep_comments(uid);
                 // El número de una diferencia cambia al aceptar otras: se busca la misma.
-                let index = engine::with(uid, |s| {
-                    let d = s.doc_mut().ok()?;
-                    let compared = d.compare.as_mut()?;
-                    let changes = compare::pending(&d.doc, compared);
+                let index = engine::read(uid, |d| {
+                    let changes = compare::pending(&d.doc, d.compare.as_ref()?);
                     let mut keys = changes.iter().map(|c| ChangeKey::of(&d.doc, c));
-                    let index = keys.position(|k| k == *key)?;
-                    // Se cambia la diapositiva entera: los comentarios de ahora se conservan.
-                    let change = &changes[index];
-                    if let (ChangeKind::Changed, Some(i)) = (change.kind, change.revised) {
-                        let other = Arc::make_mut(&mut compared.revised);
-                        let comments = d.doc.slides[change.slide].comments.clone();
-                        Arc::make_mut(&mut other.slides[i]).comments = comments;
-                    }
-                    Some(index)
+                    keys.position(|k| k == *key)
                 });
                 let command = if *what == "accept" {
                     "review.accept"
                 } else {
                     "review.reject"
                 };
-                if let Some(index) = index {
+                if let Some(index) = index.flatten() {
                     tab.command(command, json!({"index": index}));
                 }
                 self.restart();
@@ -325,6 +327,24 @@ impl Reviewer {
         }
         self.places.borrow_mut().entry(id).or_insert(place);
     }
+}
+
+/// Recuperar una diapositiva la cambia entera: se le ponen antes los comentarios de ahora, para no
+/// perderlos.
+fn keep_comments(uid: u64) {
+    engine::with(uid, |s| {
+        let Ok(d) = s.doc_mut() else { return };
+        let Some(compared) = d.compare.as_mut() else {
+            return;
+        };
+        for change in compare::pending(&d.doc, compared) {
+            if let (ChangeKind::Changed, Some(i)) = (change.kind, change.revised) {
+                let other = Arc::make_mut(&mut compared.revised);
+                let comments = d.doc.slides[change.slide].comments.clone();
+                Arc::make_mut(&mut other.slides[i]).comments = comments;
+            }
+        }
+    });
 }
 
 fn kinds(comparing: bool) -> Vec<Kind> {

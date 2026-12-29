@@ -14,7 +14,7 @@ use gtk::{gio, glib, prelude::*};
 use posy_ui::{ElementMenu, Group, Page, Palette, Placement, Tool, Toolbar as Bar, icons};
 use serde_json::{Value, json};
 
-use crate::{engine, sidebar, t, ui};
+use crate::{colors, engine, preferences, sidebar, t, ui};
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
 
@@ -123,7 +123,8 @@ pub struct Toolbar {
     transitions: RefCell<Vec<(String, gtk::Image)>>,
     spacings: RefCell<Vec<(f64, gtk::ToggleButton)>>,
     textbox: gtk::ToggleButton,
-    palettes: RefCell<Vec<Palette>>,
+    /// Cada paleta con la orden que da: así se sabe qué color marcar.
+    palettes: RefCell<Vec<(Palette, &'static str)>>,
 }
 
 impl Toolbar {
@@ -175,6 +176,9 @@ impl Toolbar {
             let run = run.clone();
             glib::idle_add_local_once(move || run("", Value::Null));
         });
+        bar.set_customizable(&preferences::read("toolbar"), |now| {
+            preferences::write("toolbar", now)
+        });
         let _ = this.bar.set(bar);
         this
     }
@@ -222,22 +226,23 @@ impl Toolbar {
     fn palette(
         self: &Rc<Self>,
         page: &Page,
+        command: &'static str,
         none: Option<&str>,
         pick: impl Fn(&Toolbar, Option<String>) + 'static,
     ) -> gtk::Box {
         let weak = Rc::downgrade(self);
         let palette = Palette::new(none, move |color| {
             if let Some(this) = weak.upgrade() {
-                pick(&this, ui::color_name(color));
+                pick(&this, colors::name(color));
             }
         });
         page.widget(&palette.root);
-        self.palettes.borrow_mut().push(palette.clone());
+        self.palettes.borrow_mut().push((palette.clone(), command));
         palette.root
     }
 
     fn colors(self: &Rc<Self>, page: &Page, command: &'static str, none: Option<&str>) {
-        let palette = self.palette(page, none, move |this, color| {
+        let palette = self.palette(page, command, none, move |this, color| {
             let params = match color {
                 Some(color) => json!({"color": color}),
                 // El resaltado se quita sin decir color; lo demás, diciendo que no lleva.
@@ -296,8 +301,15 @@ impl Toolbar {
         name.append(&gtk::Image::from_icon_name("pan-up-symbolic"));
         button.set_child(Some(&name));
         button.remove_css_class("flat");
-        let mut text =
-            vec![Tool::new("slide", "", slide.title(), &button).placed(Placement::Always)];
+        let mut text = vec![
+            Tool::new(
+                "slide",
+                "x-office-presentation-symbolic",
+                slide.title(),
+                &button,
+            )
+            .placed(Placement::Always),
+        ];
         for (key, icon, label, command) in [
             (
                 "bold",
@@ -465,6 +477,7 @@ impl Toolbar {
         let every = all.downgrade();
         self.palette(
             &page,
+            "design.background",
             Some(t!("Use Theme Background")),
             move |this, color| {
                 let mut params = json!({"all": every.upgrade().is_some_and(|c| c.is_active())});
@@ -957,10 +970,12 @@ impl Toolbar {
             engine::enabled(uid, command)
                 && (state.subject != Some("image") || !command.starts_with("format."))
         };
-        if let Some(theme) = engine::read(uid, ui::theme).flatten() {
-            for palette in self.palettes.borrow().iter() {
-                palette.set_theme(&theme);
+        let theme = engine::read(uid, colors::theme).flatten();
+        for (palette, command) in self.palettes.borrow().iter() {
+            if let Some(theme) = &theme {
+                palette.set_theme(theme);
             }
+            palette.set_current(engine::read(uid, |d| colors::current(d, command)).flatten());
         }
         self.syncing.set(true);
         for toggle in self.toggles.borrow().iter() {
