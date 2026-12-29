@@ -104,7 +104,11 @@ impl Pages {
                 stack.set_visible_child_full("home", gtk::StackTransitionType::None);
             }
         ));
-        Self { popover, home, stack }
+        Self {
+            popover,
+            home,
+            stack,
+        }
     }
 
     /// Añade a la página principal la entrada a un submenú y devuelve la caja de este.
@@ -156,7 +160,8 @@ const THEME: [(&str, usize); 10] = [
     ("accent6", 9),
 ];
 const STANDARD: [&str; 10] = [
-    "#C01C28", "#E66100", "#F5C211", "#2EC27E", "#1C71D8", "#1A5FB4", "#813D9C", "#865E3C", "#77767B", "#241F31",
+    "#C01C28", "#E66100", "#F5C211", "#2EC27E", "#1C71D8", "#1A5FB4", "#813D9C", "#865E3C",
+    "#77767B", "#241F31",
 ];
 
 fn swatch(paint: Rc<dyn Fn() -> gdk::RGBA>, label: &str) -> gtk::Button {
@@ -166,11 +171,22 @@ fn swatch(paint: Rc<dyn Fn() -> gdk::RGBA>, label: &str) -> gtk::Button {
     area.set_draw_func(move |area, cr, w, h| {
         let c = paint();
         let r = f64::from(w.min(h)) / 2.0;
-        cr.arc(f64::from(w) / 2.0, f64::from(h) / 2.0, r - 1.0, 0.0, std::f64::consts::TAU);
+        cr.arc(
+            f64::from(w) / 2.0,
+            f64::from(h) / 2.0,
+            r - 1.0,
+            0.0,
+            std::f64::consts::TAU,
+        );
         cr.set_source_rgb(c.red().into(), c.green().into(), c.blue().into());
         let _ = cr.fill_preserve();
         let edge = area.color();
-        cr.set_source_rgba(edge.red().into(), edge.green().into(), edge.blue().into(), 0.25);
+        cr.set_source_rgba(
+            edge.red().into(),
+            edge.green().into(),
+            edge.blue().into(),
+            0.25,
+        );
         cr.set_line_width(1.0);
         let _ = cr.stroke();
     });
@@ -211,7 +227,10 @@ pub fn palette(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Box {
     let more = row(t!("More Colors…"), None, false);
     more.connect_clicked(move |button| {
         let window = button.root().and_downcast::<gtk::Window>();
-        if let Some(popover) = button.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+        if let Some(popover) = button
+            .ancestor(gtk::Popover::static_type())
+            .and_downcast::<gtk::Popover>()
+        {
             popover.popdown();
         }
         let dialog = gtk::ColorDialog::builder().with_alpha(false).build();
@@ -219,7 +238,12 @@ pub fn palette(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Box {
         glib::spawn_future_local(async move {
             if let Ok(c) = dialog.choose_rgba_future(window.as_ref(), None).await {
                 let part = |v: f32| (v * 255.0).round() as u8;
-                pick(&format!("#{:02X}{:02X}{:02X}", part(c.red()), part(c.green()), part(c.blue())));
+                pick(&format!(
+                    "#{:02X}{:02X}{:02X}",
+                    part(c.red()),
+                    part(c.green()),
+                    part(c.blue())
+                ));
             }
         });
     });

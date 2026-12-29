@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.frandavid100.petal</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Petal</name>
+  <developer id="io.github.frandavid100">
+    <name>Petal contributors</name>
+  </developer>
+  <summary>Create and edit presentations in GNOME</summary>
+  <summary xml:lang="es">Crea y edita presentaciones en GNOME</summary>
+  <description>
+    <p>Petal opens and edits PowerPoint presentations with a simple, native GNOME interface.</p>
+    <p xml:lang="es">Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME.</p>
+    <p>This is a test version. It never writes over the file you open: it saves a copy.</p>
+    <p xml:lang="es">Es una versión de prueba. Nunca escribe sobre el archivo que abres: guarda una copia.</p>
+  </description>
+  <launchable type="desktop-id">io.github.frandavid100.petal.desktop</launchable>
+  <url type="homepage">https://github.com/frandavid100/petal</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-29" type="development"/>
+  </releases>
+</component>

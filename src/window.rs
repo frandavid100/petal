@@ -28,7 +28,10 @@ const SHORTCUTS: [(&str, &[&str]); 20] = [
     ("win.find", &["<Control>f"]),
     ("win.present", &["F5"]),
     ("win.present-here", &["<Shift>F5"]),
-    ("win.zoom-in", &["<Control>plus", "<Control>equal", "<Control>KP_Add"]),
+    (
+        "win.zoom-in",
+        &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+    ),
     ("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
     ("win.zoom-fit", &["<Control>0", "<Control>KP_0"]),
     ("win.sidebar", &["F9"]),
@@ -55,7 +58,13 @@ impl Window {
             .content(&tabs)
             .build();
         let notes = gio::SimpleAction::new_stateful("notes", None, &false.to_variant());
-        let this = Rc::new(Self { window, tabs, open: RefCell::default(), notes, closing: Cell::new(false) });
+        let this = Rc::new(Self {
+            window,
+            tabs,
+            open: RefCell::default(),
+            notes,
+            closing: Cell::new(false),
+        });
         this.connect_actions();
         for (action, keys) in SHORTCUTS {
             app.set_accels_for_action(action, keys);
@@ -78,7 +87,12 @@ impl Window {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |tabs, page| {
-                let tab = this.open.borrow().iter().find(|t| t.page.get() == Some(page)).cloned();
+                let tab = this
+                    .open
+                    .borrow()
+                    .iter()
+                    .find(|t| t.page.get() == Some(page))
+                    .cloned();
                 let (tabs, page) = (tabs.clone(), page.clone());
                 glib::spawn_future_local(async move {
                     let ok = match &tab {
@@ -101,14 +115,22 @@ impl Window {
         // La ventana es dueña de su estado: se libera al cerrarse.
         let keep = RefCell::new(Some(this.clone()));
         this.window.connect_close_request(move |window| {
-            let Some(this) = keep.borrow().clone() else { return glib::Propagation::Proceed };
+            let Some(this) = keep.borrow().clone() else {
+                return glib::Propagation::Proceed;
+            };
             if this.closing.get() || !this.open.borrow().iter().any(|t| t.is_dirty()) {
                 keep.take();
                 return glib::Propagation::Proceed;
             }
             let window = window.clone();
             glib::spawn_future_local(async move {
-                let dirty: Vec<Rc<Tab>> = this.open.borrow().iter().filter(|t| t.is_dirty()).cloned().collect();
+                let dirty: Vec<Rc<Tab>> = this
+                    .open
+                    .borrow()
+                    .iter()
+                    .filter(|t| t.is_dirty())
+                    .cloned()
+                    .collect();
                 for tab in dirty {
                     if let Some(page) = tab.page.get() {
                         this.tabs.set_selected_page(page);
@@ -175,7 +197,9 @@ impl Window {
                 t.split.set_show_sidebar(!t.split.shows_sidebar());
             }
         });
-        add("fullscreen", |w, _| w.window.set_fullscreened(!w.window.is_fullscreen()));
+        add("fullscreen", |w, _| {
+            w.window.set_fullscreened(!w.window.is_fullscreen())
+        });
         add("shortcuts", |w, _| shortcuts(&w.window));
         add("about", |w, _| about(&w.window));
         self.notes.connect_activate(glib::clone!(
@@ -198,12 +222,17 @@ impl Window {
 
     pub fn current(&self) -> Option<Rc<Tab>> {
         let page = self.tabs.selected_page()?;
-        self.open.borrow().iter().find(|t| t.page.get() == Some(&page)).cloned()
+        self.open
+            .borrow()
+            .iter()
+            .find(|t| t.page.get() == Some(&page))
+            .cloned()
     }
 
     pub fn retitle(&self) {
         if let Some(tab) = self.current() {
-            self.window.set_title(Some(&format!("{} — Petal", tab.name())));
+            self.window
+                .set_title(Some(&format!("{} — Petal", tab.name())));
         }
     }
 
@@ -231,10 +260,16 @@ impl Window {
     fn choose(self: &Rc<Self>) {
         let this = self.clone();
         glib::spawn_future_local(async move {
-            let dialog =
-                gtk::FileDialog::builder().title(t!("Open Presentation")).filters(&files::presentations()).build();
+            let dialog = gtk::FileDialog::builder()
+                .title(t!("Open Presentation"))
+                .filters(&files::presentations())
+                .build();
             if let Ok(list) = dialog.open_multiple_future(Some(&this.window)).await {
-                let paths = list.iter::<gio::File>().flatten().filter_map(|f| f.path()).collect();
+                let paths = list
+                    .iter::<gio::File>()
+                    .flatten()
+                    .filter_map(|f| f.path())
+                    .collect();
                 this.open(paths);
             }
         });
@@ -281,8 +316,13 @@ impl Window {
             }
             Err(error) => {
                 eprintln!("petal: {}: {error}", path.display());
-                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let dialog = adw::AlertDialog::new(Some(t!("Could Not Open the File")), Some(&name));
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let dialog =
+                    adw::AlertDialog::new(Some(t!("Could Not Open the File")), Some(&name));
                 dialog.add_response("ok", t!("Close"));
                 dialog.present(Some(&self.window));
             }
@@ -290,7 +330,9 @@ impl Window {
     }
 
     fn save_action(self: &Rc<Self>, tab: Option<Rc<Tab>>, choose: bool) {
-        let (this, Some(tab)) = (self.clone(), tab) else { return };
+        let (this, Some(tab)) = (self.clone(), tab) else {
+            return;
+        };
         glib::spawn_future_local(async move {
             this.save(&tab, choose).await;
         });
@@ -300,7 +342,9 @@ impl Window {
     /// todavía pierde algunas cosas al guardar, así que la primera vez se hace una copia.
     async fn save(self: &Rc<Self>, tab: &Rc<Tab>, choose: bool) -> bool {
         let original = tab.original.borrow().clone();
-        let current = engine::read(tab.uid.get(), |d| d.path.clone()).flatten().filter(|_| original.is_none());
+        let current = engine::read(tab.uid.get(), |d| d.path.clone())
+            .flatten()
+            .filter(|_| original.is_none());
         let path = match current {
             Some(path) if !choose => PathBuf::from(path),
             current => {
@@ -312,14 +356,25 @@ impl Window {
                     None => format!("{}.pptx", tab.name()),
                 };
                 let dialog = gtk::FileDialog::builder()
-                    .title(if original.is_some() { t!("Save a Copy") } else { t!("Save Presentation") })
+                    .title(if original.is_some() {
+                        t!("Save a Copy")
+                    } else {
+                        t!("Save Presentation")
+                    })
                     .initial_name(name)
                     .filters(&files::presentations())
                     .build();
-                let folder = original.clone().or(current.map(PathBuf::from)).and_then(|p| p.parent().map(gio::File::for_path));
+                let folder = original
+                    .clone()
+                    .or(current.map(PathBuf::from))
+                    .and_then(|p| p.parent().map(gio::File::for_path));
                 dialog.set_initial_folder(folder.as_ref());
-                let Ok(file) = dialog.save_future(Some(&self.window)).await else { return false };
-                let Some(path) = file.path() else { return false };
+                let Ok(file) = dialog.save_future(Some(&self.window)).await else {
+                    return false;
+                };
+                let Some(path) = file.path() else {
+                    return false;
+                };
                 files::with_extension(path, "pptx", &files::WRITABLE)
             }
         };
@@ -338,7 +393,9 @@ impl Window {
                 eprintln!("petal: {error}");
                 let dialog = adw::AlertDialog::new(
                     Some(t!("Could Not Save")),
-                    Some(t!("Your changes are still open. Try another folder or name.")),
+                    Some(t!(
+                        "Your changes are still open. Try another folder or name."
+                    )),
                 );
                 dialog.add_response("ok", t!("Close"));
                 dialog.present(Some(&self.window));
@@ -350,7 +407,9 @@ impl Window {
     async fn explain_copy(&self) -> bool {
         let dialog = adw::AlertDialog::new(
             Some(t!("Save a Copy")),
-            Some(t!("This test version can still lose some content when saving, such as certain SmartArt graphics or chart data. Petal keeps your original as it is and saves a copy.")),
+            Some(t!(
+                "This test version can still lose some content when saving, such as certain SmartArt graphics or chart data. Petal keeps your original as it is and saves a copy."
+            )),
         );
         dialog.add_responses(&[("cancel", t!("Cancel")), ("copy", t!("Save a Copy…"))]);
         dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
@@ -368,7 +427,11 @@ impl Window {
             Some(t!("Save Changes?")),
             Some(t!("Changes that aren’t saved will be permanently lost.")),
         );
-        dialog.add_responses(&[("cancel", t!("Cancel")), ("discard", t!("Discard")), ("save", t!("Save"))]);
+        dialog.add_responses(&[
+            ("cancel", t!("Cancel")),
+            ("discard", t!("Discard")),
+            ("save", t!("Save")),
+        ]);
         dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("save"));
@@ -381,14 +444,22 @@ impl Window {
     }
 
     fn export(self: &Rc<Self>, tab: Option<Rc<Tab>>) {
-        let (this, Some(tab)) = (self.clone(), tab) else { return };
+        let (this, Some(tab)) = (self.clone(), tab) else {
+            return;
+        };
         glib::spawn_future_local(async move {
             let dialog = gtk::FileDialog::builder()
                 .title(t!("Export as PDF"))
                 .initial_name(format!("{}.pdf", tab.name()))
                 .build();
-            let Ok(file) = dialog.save_future(Some(&this.window)).await else { return };
-            let (Some(path), Some(doc)) = (file.path(), engine::read(tab.uid.get(), |d| d.doc.clone())) else { return };
+            let Ok(file) = dialog.save_future(Some(&this.window)).await else {
+                return;
+            };
+            let (Some(path), Some(doc)) =
+                (file.path(), engine::read(tab.uid.get(), |d| d.doc.clone()))
+            else {
+                return;
+            };
             tab.toast(t!("Exporting…"));
             match files::export_pdf(doc, files::with_extension(path, "pdf", &["pdf"])).await {
                 Ok(()) => tab.toast(t!("PDF exported")),
@@ -402,7 +473,11 @@ impl Window {
 
     fn present(self: &Rc<Self>, tab: Option<Rc<Tab>>, here: bool) {
         let Some(tab) = tab else { return };
-        let Some((doc, slide)) = engine::read(tab.uid.get(), |d| (d.doc.clone(), d.selection.slide)) else { return };
+        let Some((doc, slide)) =
+            engine::read(tab.uid.get(), |d| (d.doc.clone(), d.selection.slide))
+        else {
+            return;
+        };
         let _ = engine::run(tab.uid.get(), "text.exit", json!({}));
         show::start(&self.window, doc, here.then_some(slide), move |last| {
             tab.command("slide.go", json!({"index": last}));
@@ -427,15 +502,23 @@ fn about(window: &adw::ApplicationWindow) {
         .version(env!("CARGO_PKG_VERSION"))
         .developer_name(t!("Petal contributors"))
         .license_type(gtk::License::Gpl30)
-        .comments(t!("Presentations for GNOME, powered by the DeckCraft engine."))
+        .comments(t!(
+            "Presentations for GNOME, powered by the DeckCraft engine."
+        ))
         .website("https://github.com/frandavid100/petal")
         .build();
     about.present(Some(window));
 }
 
 fn shortcuts(window: &adw::ApplicationWindow) {
-    let dialog = gtk::ShortcutsWindow::builder().transient_for(window).modal(true).build();
-    let section = gtk::ShortcutsSection::builder().section_name("petal").max_height(12).build();
+    let dialog = gtk::ShortcutsWindow::builder()
+        .transient_for(window)
+        .modal(true)
+        .build();
+    let section = gtk::ShortcutsSection::builder()
+        .section_name("petal")
+        .max_height(12)
+        .build();
     let groups: [(&str, &[(&str, &str)]); 4] = [
         (
             t!("Presentation"),
@@ -482,7 +565,12 @@ fn shortcuts(window: &adw::ApplicationWindow) {
     for (title, items) in groups {
         let group = gtk::ShortcutsGroup::builder().title(title).build();
         for (title, keys) in items {
-            group.add_shortcut(&gtk::ShortcutsShortcut::builder().title(*title).accelerator(*keys).build());
+            group.add_shortcut(
+                &gtk::ShortcutsShortcut::builder()
+                    .title(*title)
+                    .accelerator(*keys)
+                    .build(),
+            );
         }
         section.add_group(&group);
     }

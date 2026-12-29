@@ -38,7 +38,10 @@ fn lane(lane: Lane) -> &'static Sender<Job> {
 }
 
 /// Ejecuta `job` en el hilo de dibujo y devuelve su resultado.
-pub async fn run<T: Send + 'static>(to: Lane, job: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub async fn run<T: Send + 'static>(
+    to: Lane,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     let (sender, receiver) = async_channel::bounded(1);
     lane(to)
         .send(Box::new(move || {
@@ -74,10 +77,30 @@ pub fn texture(image: Image) -> Option<gdk::Texture> {
 
 pub fn thumbnail(doc: &Arc<Presentation>, index: usize, width: f64) -> Image {
     let scale = width / doc.slide_size.width.max(1.0);
-    render_slide(doc, index, &RenderOpts { scale, ..Default::default() })
+    render_slide(
+        doc,
+        index,
+        &RenderOpts {
+            scale,
+            ..Default::default()
+        },
+    )
 }
 
-pub fn layout_thumbnail(doc: &Arc<Presentation>, master: usize, layout: usize, width: f64) -> Image {
+pub fn layout_thumbnail(
+    doc: &Arc<Presentation>,
+    master: usize,
+    layout: usize,
+    width: f64,
+) -> Image {
     let scale = width / doc.slide_size.width.max(1.0);
-    render_layout(doc, master, Some(layout), &RenderOpts { scale, ..Default::default() })
+    render_layout(
+        doc,
+        master,
+        Some(layout),
+        &RenderOpts {
+            scale,
+            ..Default::default()
+        },
+    )
 }

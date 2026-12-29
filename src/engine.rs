@@ -2,7 +2,7 @@
 //! copiar de una presentación a otra. El documento, el historial y la selección son suyos.
 use std::cell::RefCell;
 
-use deckcraft_engine::{DocState, Session, UiRequest};
+use deckcraft_engine::{DocState, Session, UiRequest, model::ShapeKind};
 use serde_json::Value;
 
 thread_local! {
@@ -55,8 +55,25 @@ pub fn run(uid: u64, command: &str, params: Value) -> Result<Value, String> {
     result
 }
 
-/// ¿Se puede ejecutar ahora la orden?
+/// ¿Se puede ejecutar ahora la orden? El motor acepta las de tablas y de imágenes con cualquier
+/// objeto elegido y falla después; aquí se exige que lo elegido sea lo que dicen.
 pub fn enabled(uid: u64, command: &str) -> bool {
+    let kind = read(uid, |d| {
+        let mut kinds = d
+            .selection
+            .shapes
+            .iter()
+            .filter_map(|id| d.shape(*id))
+            .map(|s| &s.kind);
+        match command.split('.').next() {
+            Some("table") => kinds.any(|k| matches!(k, ShapeKind::Table(_))),
+            Some("picture") => kinds.any(|k| matches!(k, ShapeKind::Picture { .. })),
+            _ => true,
+        }
+    });
+    if kind != Some(true) {
+        return false;
+    }
     with(uid, |s| {
         deckcraft_engine::find_command(command).is_some_and(|c| (c.enabled)(s).is_ok())
     })

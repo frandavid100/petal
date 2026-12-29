@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Prepara un Flatpak de prueba con el ejecutable ya compilado, como hace Leaf.
+# Uso: packaging/build-bundle.sh target/release/petal
+set -euo pipefail
+id=io.github.frandavid100.petal
+runtime=49
+binary=${1:?Uso: build-bundle.sh EJECUTABLE}
+work=flatpak-build
+share=$work/files/share
+flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak --user install -y --noninteractive flathub "org.gnome.Platform//$runtime"
+flatpak build-init "$work" "$id" org.gnome.Platform org.gnome.Platform "$runtime"
+install -Dm0755 "$binary" "$work/files/bin/petal"
+install -Dm0644 "data/$id.desktop" "$share/applications/$id.desktop"
+install -Dm0644 "data/$id.metainfo.xml" "$share/metainfo/$id.metainfo.xml"
+mkdir -p "$share/icons"
+cp -R data/icons/hicolor "$share/icons/"
+install -Dm0644 LICENSE "$share/licenses/$id/LICENSE"
+# Los tipos de letra con las medidas de los de Office, y el de las presentaciones nuevas.
+# Todos son libres (OFL o Apache); su licencia va con ellos.
+for package in fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter; do
+  while read -r font; do
+    case $font in *InterDisplay*) continue ;; esac
+    install -Dm0644 "$font" "$share/fonts/petal/$(basename "$font")"
+  done < <(dpkg -L "$package" | grep -E '\.(ttf|otf)$')
+  install -Dm0644 "/usr/share/doc/$package/copyright" "$share/licenses/$id/$package.txt"
+done
+# Los archivos llegan de uno en uno por el portal: no pide acceso a carpetas ni a la red.
+flatpak build-finish --command=petal --share=ipc --socket=wayland --socket=fallback-x11 --device=dri "$work"
+flatpak build-export flatpak-repo "$work" test
+mkdir -p dist
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+  flatpak-repo "dist/Petal-prueba-$(uname -m).flatpak" "$id" test

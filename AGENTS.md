@@ -1,0 +1,19 @@
+# Notas para trabajar en Petal
+
+- Leaf es la referencia de diseño: antes de decidir algo de la interfaz, mira cómo lo resolvió.
+- Pocas opciones. Cada elemento tiene un solo menú: arriba se cambia el elegido y abajo se añade otro. Lo que no se puede usar se ve en gris. No repitas en un menú lo que ya hace otra herramienta.
+- El documento, el historial y la selección son del motor. La interfaz manda órdenes (`engine::run`) y se redibuja con lo que el motor dice.
+- Nunca se escribe sobre un archivo abierto mientras el motor pierda contenido al guardar (`Window::save`).
+- Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
+- Una sola sesión del motor para todas las pestañas (`engine.rs`). Dibujo fuera del hilo de la interfaz (`drawing.rs`).
+- `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG.
+- No publiques versiones sin el visto bueno de David.
+
+| Archivo | Qué hace |
+| --- | --- |
+| `window.rs`, `tab.rs` | Ventana, pestañas, cabecera, notas, búsqueda, portapapeles |
+| `canvas.rs` | Lienzo: dibujo, ratón, teclado |
+| `sidebar.rs` | Diapositivas y diseños |
+| `toolbar.rs`, `ui.rs` | Barra inferior y piezas de los menús |
+| `show.rs` | Presentar a pantalla completa |
+| `files.rs` | Abrir, guardar, PDF |

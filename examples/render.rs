@@ -10,7 +10,17 @@ fn main() {
         s.execute("file.open", &json!({"path": args[0]})).unwrap();
     }
     let doc = s.active().unwrap().doc.clone();
-    println!("{:?} masters {:?}", doc.slide_size, doc.masters.iter().map(|m| (m.name.clone(), m.layouts.iter().map(|l| l.name.clone()).collect::<Vec<_>>())).collect::<Vec<_>>());
+    println!(
+        "{:?} masters {:?}",
+        doc.slide_size,
+        doc.masters
+            .iter()
+            .map(|m| (
+                m.name.clone(),
+                m.layouts.iter().map(|l| l.name.clone()).collect::<Vec<_>>()
+            ))
+            .collect::<Vec<_>>()
+    );
     for i in 0..doc.slides.len() {
         let t = std::time::Instant::now();
         let (png, ..) = render_png(&doc, i, 1.0, true);

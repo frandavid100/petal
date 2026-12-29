@@ -58,7 +58,9 @@ impl Sidebar {
             #[weak]
             this,
             move |_, row| {
-                let Some(row) = row.filter(|_| !this.syncing.get()) else { return };
+                let Some(row) = row.filter(|_| !this.syncing.get()) else {
+                    return;
+                };
                 let _ = engine::run(this.uid.get(), "slide.go", json!({"index": row.index()}));
                 (this.changed)();
             }
@@ -74,7 +76,9 @@ impl Sidebar {
                 let command = match key {
                     gdk::Key::Delete | gdk::Key::BackSpace => "slide.delete",
                     gdk::Key::Return | gdk::Key::KP_Enter => "slide.new",
-                    gdk::Key::d if state.contains(gdk::ModifierType::CONTROL_MASK) => "slide.duplicate",
+                    gdk::Key::d if state.contains(gdk::ModifierType::CONTROL_MASK) => {
+                        "slide.duplicate"
+                    }
                     _ => return glib::Propagation::Proceed,
                 };
                 let _ = engine::run(this.uid.get(), command, json!({}));
@@ -99,13 +103,16 @@ impl Sidebar {
 
     /// Iguala la lista con el documento y pide solo las miniaturas que han cambiado.
     pub fn sync(self: &Rc<Self>) {
-        let Some((doc, current)) = engine::read(self.uid.get(), |d| (d.doc.clone(), d.selection.slide)) else {
+        let Some((doc, current)) =
+            engine::read(self.uid.get(), |d| (d.doc.clone(), d.selection.slide))
+        else {
             return;
         };
         self.syncing.set(true);
         let same = {
             let rows = self.rows.borrow();
-            rows.len() == doc.slides.len() && rows.iter().zip(&doc.slides).all(|(r, s)| r.id == s.id)
+            rows.len() == doc.slides.len()
+                && rows.iter().zip(&doc.slides).all(|(r, s)| r.id == s.id)
         };
         if !same {
             let mut old = self.rows.take();
@@ -126,11 +133,18 @@ impl Sidebar {
         let ratio = doc.slide_size.height / doc.slide_size.width.max(1.0);
         for (i, (row, slide)) in self.rows.borrow().iter().zip(&doc.slides).enumerate() {
             row.number.set_label(&(i + 1).to_string());
-            row.picture.set_size_request(WIDTH as i32, (WIDTH * ratio) as i32);
-            row.picture.set_opacity(if slide.hidden { 0.35 } else { 1.0 });
-            row.row.set_tooltip_text(slide.hidden.then_some(t!("Hidden: skipped when presenting")));
+            row.picture
+                .set_size_request(WIDTH as i32, (WIDTH * ratio) as i32);
+            row.picture
+                .set_opacity(if slide.hidden { 0.35 } else { 1.0 });
+            row.row.set_tooltip_text(
+                slide
+                    .hidden
+                    .then_some(t!("Hidden: skipped when presenting")),
+            );
             let name = format!("{} {}", t!("Slide"), i + 1);
-            row.row.update_property(&[gtk::accessible::Property::Label(&name)]);
+            row.row
+                .update_property(&[gtk::accessible::Property::Label(&name)]);
         }
         let selected = self.rows.borrow().get(current).map(|r| r.row.clone());
         if let Some(row) = selected
@@ -147,10 +161,16 @@ impl Sidebar {
         let list = self.list.downgrade();
         let row = row.downgrade();
         glib::idle_add_local_once(move || {
-            let (Some(list), Some(row)) = (list.upgrade(), row.upgrade()) else { return };
-            let scroll = list.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
+            let (Some(list), Some(row)) = (list.upgrade(), row.upgrade()) else {
+                return;
+            };
+            let scroll = list
+                .ancestor(gtk::ScrolledWindow::static_type())
+                .and_downcast::<gtk::ScrolledWindow>();
             if let (Some(scroll), Some(at)) = (scroll, row.compute_bounds(&list)) {
-                scroll.vadjustment().clamp_page(f64::from(at.y()), f64::from(at.y() + at.height()));
+                scroll
+                    .vadjustment()
+                    .clamp_page(f64::from(at.y()), f64::from(at.y() + at.height()));
             }
         });
     }
@@ -164,16 +184,24 @@ impl Sidebar {
         let next = {
             let rows = self.rows.borrow();
             let stale = |i: &usize| {
-                let (Some(row), Some(slide)) = (rows.get(*i), doc.slides.get(*i)) else { return false };
+                let (Some(row), Some(slide)) = (rows.get(*i), doc.slides.get(*i)) else {
+                    return false;
+                };
                 !row.drawn.borrow().as_ref().is_some_and(|d| {
                     d.index == *i
                         && Arc::ptr_eq(&d.slide, slide)
                         && d.masters.len() == doc.masters.len()
-                        && d.masters.iter().zip(&doc.masters).all(|(a, b)| Arc::ptr_eq(a, b))
+                        && d.masters
+                            .iter()
+                            .zip(&doc.masters)
+                            .all(|(a, b)| Arc::ptr_eq(a, b))
                 })
             };
             let n = doc.slides.len();
-            (current..n).chain(0..current.min(n)).find(stale).map(|i| (i, rows[i].clone()))
+            (current..n)
+                .chain(0..current.min(n))
+                .find(stale)
+                .map(|i| (i, rows[i].clone()))
         };
         let Some((index, row)) = next else { return };
         self.drawing.set(true);
@@ -181,11 +209,18 @@ impl Sidebar {
         let scale = f64::from(self.list.scale_factor());
         glib::spawn_future_local(async move {
             let job = doc.clone();
-            let image = drawing::run(Lane::Thumbnails, move || drawing::thumbnail(&job, index, WIDTH * scale)).await;
+            let image = drawing::run(Lane::Thumbnails, move || {
+                drawing::thumbnail(&job, index, WIDTH * scale)
+            })
+            .await;
             if let Some(texture) = image.and_then(drawing::texture) {
                 row.picture.set_paintable(Some(&texture));
             }
-            row.drawn.replace(Some(Drawn { slide: doc.slides[index].clone(), masters: doc.masters.clone(), index }));
+            row.drawn.replace(Some(Drawn {
+                slide: doc.slides[index].clone(),
+                masters: doc.masters.clone(),
+                index,
+            }));
             if let Some(this) = this.upgrade() {
                 this.drawing.set(false);
                 if let Some(doc) = engine::read(this.uid.get(), |d| d.doc.clone()) {
@@ -218,7 +253,9 @@ impl Sidebar {
         let drag = gtk::DragSource::new();
         drag.set_actions(gdk::DragAction::MOVE);
         let value = id.0;
-        drag.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&value.to_value())));
+        drag.connect_prepare(move |_, _, _| {
+            Some(gdk::ContentProvider::for_value(&value.to_value()))
+        });
         drag.connect_drag_begin(glib::clone!(
             #[weak]
             picture,
@@ -263,13 +300,20 @@ impl Sidebar {
             false,
             move |_, value, _, y| {
                 mark(&row, None);
-                let Ok(moved) = value.get::<u32>() else { return false };
+                let Ok(moved) = value.get::<u32>() else {
+                    return false;
+                };
                 let at = row.index() as usize + usize::from(below(&row, y));
                 let from = this.rows.borrow().iter().position(|r| r.id.0 == moved);
                 let Some(from) = from else { return false };
                 // El motor cuenta el destino sin la diapositiva que se mueve.
                 let to = if from < at { at - 1 } else { at };
-                let ok = engine::run(this.uid.get(), "slide.move", json!({"from": from, "to": to})).is_ok();
+                let ok = engine::run(
+                    this.uid.get(),
+                    "slide.move",
+                    json!({"from": from, "to": to}),
+                )
+                .is_ok();
                 (this.changed)();
                 ok
             }
@@ -299,7 +343,13 @@ impl Sidebar {
         ));
         row.add_controller(click);
 
-        Rc::new(Row { id, row, picture, number, drawn: RefCell::new(None) })
+        Rc::new(Row {
+            id,
+            row,
+            picture,
+            number,
+            drawn: RefCell::new(None),
+        })
     }
 }
 
@@ -324,7 +374,10 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
     flow.set_max_children_per_line(2);
     flow.set_homogeneous(true);
     let Some((doc, current)) = engine::read(uid, |d| {
-        (d.doc.clone(), d.doc.slides.get(d.selection.slide).map(|s| s.layout))
+        (
+            d.doc.clone(),
+            d.doc.slides.get(d.selection.slide).map(|s| s.layout),
+        )
     }) else {
         return flow.upcast();
     };
@@ -334,7 +387,14 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
         .position(|m| current.is_some_and(|id| m.layout(id).is_some()))
         .unwrap_or(0);
     let ratio = doc.slide_size.height / doc.slide_size.width.max(1.0);
-    for (i, layout) in doc.masters.get(master).map(|m| m.layouts.as_slice()).unwrap_or_default().iter().enumerate() {
+    for (i, layout) in doc
+        .masters
+        .get(master)
+        .map(|m| m.layouts.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
         let picture = gtk::Picture::new();
         picture.set_size_request(120, (120.0 * ratio) as i32);
         picture.set_content_fit(gtk::ContentFit::Fill);
@@ -356,7 +416,10 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
         }
         let (name, pick) = (layout.name.clone(), pick.clone());
         button.connect_clicked(move |button| {
-            if let Some(popover) = button.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+            if let Some(popover) = button
+                .ancestor(gtk::Popover::static_type())
+                .and_downcast::<gtk::Popover>()
+            {
                 popover.popdown();
             }
             pick(&name);
@@ -366,7 +429,10 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
         let scale = f64::from(picture.scale_factor());
         glib::spawn_future_local(async move {
             let job = move || drawing::layout_thumbnail(&doc, master, i, 120.0 * scale);
-            if let Some(texture) = drawing::run(Lane::Thumbnails, job).await.and_then(drawing::texture) {
+            if let Some(texture) = drawing::run(Lane::Thumbnails, job)
+                .await
+                .and_then(drawing::texture)
+            {
                 picture.set_paintable(Some(&texture));
             }
         });

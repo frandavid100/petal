@@ -12,7 +12,7 @@ use deckcraft_engine::{
     DocState, Mods, PointerEvent, PointerKind, ToolKind,
     cmd::{self, text},
     geom::{Affine, Point, Rect, Vec2},
-    model::{Presentation, ShapeId},
+    model::{Presentation, ShapeId, ShapeKind},
     render::{RenderOpts, render_slide},
     tools::{Hit, box_handles},
 };
@@ -107,7 +107,11 @@ impl WidgetImpl for Inner {
             return (0, 0, -1, -1);
         };
         let (w, h) = self.obj().slide_size();
-        let side = if orientation == gtk::Orientation::Horizontal { w } else { h };
+        let side = if orientation == gtk::Orientation::Horizontal {
+            w
+        } else {
+            h
+        };
         let size = (side * zoom * ACTUAL + 2.0 * MARGIN).ceil() as i32;
         (size, size, -1, -1)
     }
@@ -145,6 +149,9 @@ impl Canvas {
     pub fn set_document(&self, uid: u64) {
         self.imp().uid.set(uid);
         self.imp().drawn.take();
+        self.queue_resize();
+        // La presentación nueva puede tener otra proporción.
+        self.place();
         self.refresh();
     }
 
@@ -176,8 +183,10 @@ impl Canvas {
     }
 
     fn slide_size(&self) -> (f64, f64) {
-        engine::read(self.imp().uid.get(), |d| (d.doc.slide_size.width, d.doc.slide_size.height))
-            .unwrap_or((960.0, 540.0))
+        engine::read(self.imp().uid.get(), |d| {
+            (d.doc.slide_size.width, d.doc.slide_size.height)
+        })
+        .unwrap_or((960.0, 540.0))
     }
 
     // --- Zoom -----------------------------------------------------------------------------
@@ -215,7 +224,9 @@ impl Canvas {
         }
         let scale = match imp.zoom.get() {
             Some(zoom) => zoom * ACTUAL,
-            None => ((aw - 2.0 * MARGIN) / w).min((ah - 2.0 * MARGIN) / h).max(0.05),
+            None => ((aw - 2.0 * MARGIN) / w)
+                .min((ah - 2.0 * MARGIN) / h)
+                .max(0.05),
         };
         imp.scale.set(scale);
         let center = |side: f64, slide: f64| ((side - slide * scale) / 2.0).max(MARGIN).round();
@@ -246,7 +257,12 @@ impl Canvas {
         let Some(frame) = engine::read(imp.uid.get(), |d| Frame {
             doc: d.doc.clone(),
             slide: d.selection.slide,
-            editing: d.selection.text.as_ref().filter(|t| !t.notes).map(|t| t.shape),
+            editing: d
+                .selection
+                .text
+                .as_ref()
+                .filter(|t| !t.notes)
+                .map(|t| t.shape),
             scale: device,
         }) else {
             return;
@@ -255,7 +271,12 @@ impl Canvas {
             imp.drawn.take();
             return;
         }
-        if imp.drawn.borrow().as_ref().is_some_and(|(drawn, _)| drawn.same(&frame)) {
+        if imp
+            .drawn
+            .borrow()
+            .as_ref()
+            .is_some_and(|(drawn, _)| drawn.same(&frame))
+        {
             return;
         }
         imp.busy.set(true);
@@ -283,7 +304,9 @@ impl Canvas {
                 )
             })
             .await;
-            let Some(canvas) = canvas.upgrade() else { return };
+            let Some(canvas) = canvas.upgrade() else {
+                return;
+            };
             let imp = canvas.imp();
             imp.busy.set(false);
             if let Some(texture) = image.and_then(drawing::texture) {
@@ -323,7 +346,10 @@ impl Canvas {
         let accent = adw::StyleManager::default().accent();
         engine::session(|s| {
             let tool = s.tool.clone();
-            let points = s.active().filter(|d| d.uid == imp.uid.get()).and_then(|d| tool.editing_points(d));
+            let points = s
+                .active()
+                .filter(|d| d.uid == imp.uid.get())
+                .and_then(|d| tool.editing_points(d));
             if let Some(state) = s.documents().iter().find(|d| d.uid == imp.uid.get()) {
                 self.draw_selection(&cr, state, &accent, points);
                 self.draw_text_edit(&cr, state, &accent);
@@ -332,13 +358,23 @@ impl Canvas {
         });
     }
 
-    fn draw_selection(&self, cr: &gtk::cairo::Context, st: &DocState, accent: &gdk::RGBA, points: Option<ShapeId>) {
+    fn draw_selection(
+        &self,
+        cr: &gtk::cairo::Context,
+        st: &DocState,
+        accent: &gdk::RGBA,
+        points: Option<ShapeId>,
+    ) {
         let view = self.to_widget();
         for id in &st.selection.shapes {
             let Some(shape) = st.shape(*id) else { continue };
             let x = cmd::xfrm_of(&st.doc, &st.selection, shape);
             let a = view * x.affine();
-            let editing = st.selection.text.as_ref().is_some_and(|t| t.shape == *id && !t.notes);
+            let editing = st
+                .selection
+                .text
+                .as_ref()
+                .is_some_and(|t| t.shape == *id && !t.notes);
             if points == Some(*id) {
                 for path in cmd::points::slide_vertices(&st.doc, &st.selection, shape) {
                     for vertex in path {
@@ -352,7 +388,11 @@ impl Canvas {
                 handle(cr, a * Point::new(x.w, x.h), accent, false);
                 continue;
             }
-            polygon(cr, [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)].map(|(px, py)| a * Point::new(px, py)));
+            polygon(
+                cr,
+                [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)]
+                    .map(|(px, py)| a * Point::new(px, py)),
+            );
             color(cr, accent, 1.0);
             cr.set_line_width(if editing { 1.0 } else { 1.5 });
             if editing {
@@ -389,7 +429,9 @@ impl Canvas {
         {
             let typing = st.selection.text.is_some();
             for (r, c, rect) in &frame.cells {
-                if (a.0.min(b.0)..=a.0.max(b.0)).contains(r) && (a.1.min(b.1)..=a.1.max(b.1)).contains(c) {
+                if (a.0.min(b.0)..=a.0.max(b.0)).contains(r)
+                    && (a.1.min(b.1)..=a.1.max(b.1)).contains(c)
+                {
                     polygon(cr, quad(*rect).map(|p| view * frame.affine * p));
                     color(cr, accent, if typing { 1.0 } else { 0.25 });
                     cr.set_line_width(2.0);
@@ -400,7 +442,9 @@ impl Canvas {
     }
 
     fn draw_text_edit(&self, cr: &gtk::cairo::Context, st: &DocState, accent: &gdk::RGBA) {
-        let Some(target) = st.selection.text.as_ref().filter(|t| !t.notes) else { return };
+        let Some(target) = st.selection.text.as_ref().filter(|t| !t.notes) else {
+            return;
+        };
         let view = self.to_widget();
         if target.is_range() {
             if let Some((layout, transform)) = text::text_frame(st, target) {
@@ -428,14 +472,25 @@ impl Canvas {
         }
     }
 
-    fn draw_gesture(&self, cr: &gtk::cairo::Context, tool: &deckcraft_engine::tools::ToolState, accent: &gdk::RGBA) {
+    fn draw_gesture(
+        &self,
+        cr: &gtk::cairo::Context,
+        tool: &deckcraft_engine::tools::ToolState,
+        accent: &gdk::RGBA,
+    ) {
         let view = self.to_widget();
         cr.set_line_width(1.0);
         for guide in &tool.guides {
             let (a, b) = if guide.vertical {
-                (Point::new(guide.pos, guide.from), Point::new(guide.pos, guide.to))
+                (
+                    Point::new(guide.pos, guide.from),
+                    Point::new(guide.pos, guide.to),
+                )
             } else {
-                (Point::new(guide.from, guide.pos), Point::new(guide.to, guide.pos))
+                (
+                    Point::new(guide.from, guide.pos),
+                    Point::new(guide.to, guide.pos),
+                )
             };
             let (a, b) = (view * a, view * b);
             color(cr, accent, 0.9);
@@ -459,7 +514,11 @@ impl Canvas {
                 cr.move_to(from.x, from.y);
                 cr.line_to(to.x, to.y);
             } else {
-                polygon(cr, [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)].map(|(px, py)| a * Point::new(px, py)));
+                polygon(
+                    cr,
+                    [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)]
+                        .map(|(px, py)| a * Point::new(px, py)),
+                );
             }
             let _ = cr.stroke();
         }
@@ -482,7 +541,12 @@ impl Canvas {
         };
         let result = engine::with(self.imp().uid.get(), |s| {
             s.ui_requests.clear();
-            s.pointer(event).map_err(|e| e.to_string())
+            let drawing = kind == PointerKind::Up && matches!(s.tool.kind, ToolKind::Shape { .. });
+            let result = s.pointer(event).map_err(|e| e.to_string());
+            if drawing && result.is_ok() {
+                center_new_shape(s);
+            }
+            result
         });
         if let Err(error) = result {
             self.fail(&error);
@@ -502,7 +566,11 @@ impl Canvas {
                 let (last, lx, ly, count) = imp.click.get();
                 let limit = canvas.settings().gtk_double_click_time() as u32;
                 let near = (x - lx).hypot(y - ly) < 6.0;
-                let count = if near && time.wrapping_sub(last) < limit { count % 3 + 1 } else { 1 };
+                let count = if near && time.wrapping_sub(last) < limit {
+                    count % 3 + 1
+                } else {
+                    1
+                };
                 imp.click.set((time, x, y, count));
                 canvas.send(PointerKind::Down, x, y, gesture.current_event_state());
                 canvas.wake_caret();
@@ -513,8 +581,15 @@ impl Canvas {
             #[weak(rename_to = canvas)]
             self,
             move |gesture, dx, dy| {
-                let Some((x, y)) = gesture.start_point() else { return };
-                canvas.send(PointerKind::Drag, x + dx, y + dy, gesture.current_event_state());
+                let Some((x, y)) = gesture.start_point() else {
+                    return;
+                };
+                canvas.send(
+                    PointerKind::Drag,
+                    x + dx,
+                    y + dy,
+                    gesture.current_event_state(),
+                );
                 canvas.refresh();
             }
         ));
@@ -522,7 +597,9 @@ impl Canvas {
             #[weak(rename_to = canvas)]
             self,
             move |gesture, dx, dy| {
-                let Some((x, y)) = gesture.start_point() else { return };
+                let Some((x, y)) = gesture.start_point() else {
+                    return;
+                };
                 let state = gesture.current_event_state();
                 canvas.send(PointerKind::Up, x + dx, y + dy, state);
                 match canvas.imp().click.get().3 {
@@ -551,7 +628,12 @@ impl Canvas {
             move |gesture, _, x, y| {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 canvas.grab_focus();
-                canvas.send(PointerKind::ContextClick, x, y, gesture.current_event_state());
+                canvas.send(
+                    PointerKind::ContextClick,
+                    x,
+                    y,
+                    gesture.current_event_state(),
+                );
                 canvas.notify_changed();
                 let context = canvas.imp().context.borrow().clone();
                 if let Some(f) = context {
@@ -589,7 +671,10 @@ impl Canvas {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |controller, _, dy| {
-                if !controller.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+                if !controller
+                    .current_event_state()
+                    .contains(gdk::ModifierType::CONTROL_MASK)
+                {
                     return glib::Propagation::Proceed;
                 }
                 let total = carry.get() + dy;
@@ -613,7 +698,10 @@ impl Canvas {
             (_, Some(Hit::Resize { id, handle })) => {
                 let turn = s
                     .active()
-                    .and_then(|d| d.shape(*id).map(|sh| cmd::xfrm_of(&d.doc, &d.selection, sh).rot))
+                    .and_then(|d| {
+                        d.shape(*id)
+                            .map(|sh| cmd::xfrm_of(&d.doc, &d.selection, sh).rot)
+                    })
                     .unwrap_or(0.0);
                 let step = (turn / 45.0).round() as i64;
                 ["nwse-resize", "ns-resize", "nesw-resize", "ew-resize"]
@@ -640,8 +728,24 @@ impl Canvas {
             self,
             move |_, text| {
                 let result = engine::with(canvas.imp().uid.get(), |s| {
+                    let table = s
+                        .active()
+                        .filter(|d| d.selection.text.is_none())
+                        .and_then(|d| {
+                            let id = *d.selection.shapes.first()?;
+                            matches!(d.shape(id)?.kind, ShapeKind::Table(_)).then_some(id)
+                        });
+                    if let Some(id) = table {
+                        let _ =
+                            s.execute("text.edit", &serde_json::json!({"id": id, "cell": [0, 0]}));
+                    }
                     let composing = s.active().is_some_and(|d| d.composition.is_some());
-                    if composing { s.commit_text(text) } else { s.type_text(text) }.map_err(|e| e.to_string())
+                    if composing {
+                        s.commit_text(text)
+                    } else {
+                        s.type_text(text)
+                    }
+                    .map_err(|e| e.to_string())
                 });
                 if let Err(error) = result {
                     canvas.fail(&error);
@@ -742,12 +846,15 @@ impl Canvas {
         // los de texto y objetos, no los que abren sus propios diálogos.
         if (mods.cmd || mods.alt) && name.chars().count() == 1 {
             let token = deckcraft_engine::keys::key_token(&name);
-            let found = deckcraft_engine::command_specs()
-                .iter()
-                .find(|c| c.shortcut.is_some_and(|s| deckcraft_engine::keys::shortcut_matches(s, &token, mods)));
+            let found = deckcraft_engine::command_specs().iter().find(|c| {
+                c.shortcut
+                    .is_some_and(|s| deckcraft_engine::keys::shortcut_matches(s, &token, mods))
+            });
             let known = ["format.", "arrange.", "edit."];
             let excluded = ["format.fontDialog", "format.painter", "format.painterApply"];
-            if !found.is_some_and(|c| known.iter().any(|k| c.id.starts_with(k)) && !excluded.contains(&c.id)) {
+            if !found.is_some_and(|c| {
+                known.iter().any(|k| c.id.starts_with(k)) && !excluded.contains(&c.id)
+            }) {
                 return glib::Propagation::Proceed;
             }
         }
@@ -786,7 +893,8 @@ impl Canvas {
         if !self.settings().is_gtk_cursor_blink() {
             return;
         }
-        let half = Duration::from_millis(self.settings().gtk_cursor_blink_time().max(200) as u64 / 2);
+        let half =
+            Duration::from_millis(self.settings().gtk_cursor_blink_time().max(200) as u64 / 2);
         let canvas = self.downgrade();
         let source = glib::timeout_add_local(half, move || {
             let Some(canvas) = canvas.upgrade() else {
@@ -819,6 +927,27 @@ impl Canvas {
                 (bottom.y - top.y).max(1.0) as i32,
             ));
         }
+    }
+}
+
+/// Las formas nuevas llevan el texto centrado, como en PowerPoint. El motor solo lo hace si la
+/// forma nace con texto. Se quita el paso de historial de más: deshacer quita la forma entera.
+fn center_new_shape(s: &mut deckcraft_engine::Session) {
+    let steps = |s: &deckcraft_engine::Session| s.active().map_or(0, |d| d.history.undo.len());
+    let before = steps(s);
+    let new = s.active().is_some_and(|d| {
+        d.selection.shapes.len() == 1
+            && d.shape(d.selection.shapes[0])
+                .and_then(|sh| sh.text.as_ref())
+                .is_some_and(|t| t.text().is_empty())
+    });
+    if new
+        && s.execute("format.align", &serde_json::json!({"align": "center"}))
+            .is_ok()
+        && steps(s) == before + 1
+        && let Ok(doc) = s.doc_mut()
+    {
+        doc.history.undo.pop();
     }
 }
 

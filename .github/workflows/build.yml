@@ -1,0 +1,58 @@
+# Compila, prueba y prepara un Flatpak de prueba. No publica nada: el paquete queda como
+# artefacto de la ejecución.
+name: Petal
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: petal-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libadwaita-1-dev libasound2-dev \
+            flatpak desktop-file-utils appstream xvfb xauth dbus-x11 imagemagick x11-apps \
+            fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter
+      - name: Compilar
+        run: cargo build --release --locked
+      - name: Pruebas
+        run: cargo test --release --locked
+      - name: Metadatos
+        run: |
+          desktop-file-validate data/*.desktop
+          appstreamcli validate --no-net data/*.metainfo.xml
+      - name: Flatpak
+        run: bash packaging/build-bundle.sh target/release/petal
+      - name: Arrancar el Flatpak
+        run: |
+          flatpak --user install -y --noninteractive dist/*.flatpak
+          cat > arrancar.sh <<'FIN'
+          flatpak run --env=LANGUAGE=es --env=GSK_RENDERER=cairo io.github.frandavid100.petal &
+          sleep 15
+          import -window root dist-captura.png
+          flatpak ps --columns=application | grep -q petal
+          flatpak kill io.github.frandavid100.petal
+          FIN
+          xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash arrancar.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: petal-flatpak
+          path: dist/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captura
+          path: dist-captura.png
+          if-no-files-found: ignore

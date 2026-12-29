@@ -7,13 +7,15 @@ use std::{
 };
 
 use adw::subclass::prelude::*;
-use deckcraft_anim::{Layer, LinkJump, ShowAction, ShowState, Source, Timeline, transition_frame, uses_slide_parts};
+use deckcraft_anim::{
+    Layer, LinkJump, ShowAction, ShowState, Source, Timeline, transition_frame, uses_slide_parts,
+};
 use deckcraft_engine::{
     geom::Point,
     model::{Presentation, ShapeId},
     render::{
-        Image, ParaState, PlacedLink, RenderOpts, ShapeState, SlidePart, SlideParts, composite_transition, place_slide,
-        render_slide, render_slide_part, render_transition,
+        Image, ParaState, PlacedLink, RenderOpts, ShapeState, SlidePart, SlideParts,
+        composite_transition, place_slide, render_slide, render_slide_part, render_transition,
     },
 };
 use gtk::{gdk, glib, graphene, prelude::*};
@@ -91,7 +93,10 @@ impl WidgetImpl for Inner {
                     match texture {
                         Some(texture) => {
                             let (u, v) = (layer.uv[0], layer.uv[2]);
-                            let (uw, uh) = ((v[0] - u[0]).max(1e-6) as f32, (v[1] - u[1]).max(1e-6) as f32);
+                            let (uw, uh) = (
+                                (v[0] - u[0]).max(1e-6) as f32,
+                                (v[1] - u[1]).max(1e-6) as f32,
+                            );
                             let (sw, sh) = (target.width() / uw, target.height() / uh);
                             snapshot.push_clip(&target);
                             snapshot.append_texture(
@@ -106,7 +111,11 @@ impl WidgetImpl for Inner {
                             snapshot.pop();
                         }
                         None => {
-                            let c = if layer.source == Source::White { gdk::RGBA::WHITE } else { gdk::RGBA::BLACK };
+                            let c = if layer.source == Source::White {
+                                gdk::RGBA::WHITE
+                            } else {
+                                gdk::RGBA::BLACK
+                            };
                             snapshot.append_color(&c, &target);
                         }
                     }
@@ -131,7 +140,12 @@ impl Stage {
         let ratio = self.imp().ratio.get().max(0.01);
         let width = w.min(h * ratio);
         let height = width / ratio;
-        graphene::Rect::new(((w - width) / 2.0) as f32, ((h - height) / 2.0) as f32, width as f32, height as f32)
+        graphene::Rect::new(
+            ((w - width) / 2.0) as f32,
+            ((h - height) / 2.0) as f32,
+            width as f32,
+            height as f32,
+        )
     }
 }
 
@@ -155,7 +169,12 @@ pub struct Show {
 }
 
 /// Empieza a presentar. `done` recibe la diapositiva en la que se terminó.
-pub fn start(parent: &impl IsA<gtk::Window>, doc: Arc<Presentation>, from: Option<usize>, done: impl Fn(usize) + 'static) {
+pub fn start(
+    parent: &impl IsA<gtk::Window>,
+    doc: Arc<Presentation>,
+    from: Option<usize>,
+    done: impl Fn(usize) + 'static,
+) {
     let state = match from {
         Some(i) => ShowState::start_at(&doc, i),
         None => ShowState::new(&doc),
@@ -165,7 +184,10 @@ pub fn start(parent: &impl IsA<gtk::Window>, doc: Arc<Presentation>, from: Optio
     }
     let stage: Stage = glib::Object::new();
     stage.set_focusable(true);
-    stage.imp().ratio.set(doc.slide_size.width / doc.slide_size.height.max(1.0));
+    stage
+        .imp()
+        .ratio
+        .set(doc.slide_size.width / doc.slide_size.height.max(1.0));
     let ending = gtk::Label::new(Some(t!("End of the presentation. Click to exit.")));
     ending.add_css_class("show-end");
     ending.set_valign(gtk::Align::Start);
@@ -199,9 +221,13 @@ pub fn start(parent: &impl IsA<gtk::Window>, doc: Arc<Presentation>, from: Optio
         last: Cell::new(None),
         moved: Cell::new((0.0, 0.0, 0.0)),
     });
-    let awake = parent.application().map(|app| {
-        let cookie = app.inhibit(Some(&window), gtk::ApplicationInhibitFlags::IDLE, Some(t!("Presentation")));
-        (app, cookie)
+    let awake = parent.application().and_then(|app| {
+        let cookie = app.inhibit(
+            Some(&window),
+            gtk::ApplicationInhibitFlags::IDLE,
+            Some(t!("Presentation")),
+        );
+        (cookie > 0).then_some((app, cookie))
     });
     show.connect_input();
     show.enter(show.state.borrow().slide, None, now());
@@ -232,12 +258,23 @@ impl Show {
         let keys = gtk::EventControllerKey::new();
         let show = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(show) = show.upgrade() else { return glib::Propagation::Proceed };
+            let Some(show) = show.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
             match key {
                 gdk::Key::Escape | gdk::Key::q => show.window.close(),
-                gdk::Key::Right | gdk::Key::Down | gdk::Key::Page_Down | gdk::Key::space | gdk::Key::Return
-                | gdk::Key::KP_Enter | gdk::Key::n => show.forward(),
-                gdk::Key::Left | gdk::Key::Up | gdk::Key::Page_Up | gdk::Key::BackSpace | gdk::Key::p => show.back(),
+                gdk::Key::Right
+                | gdk::Key::Down
+                | gdk::Key::Page_Down
+                | gdk::Key::space
+                | gdk::Key::Return
+                | gdk::Key::KP_Enter
+                | gdk::Key::n => show.forward(),
+                gdk::Key::Left
+                | gdk::Key::Up
+                | gdk::Key::Page_Up
+                | gdk::Key::BackSpace
+                | gdk::Key::p => show.back(),
                 gdk::Key::Home => show.jump(|s, d| s.first_index(d)),
                 gdk::Key::End => show.jump(|s, d| s.last_index(d)),
                 gdk::Key::b | gdk::Key::period => show.blank.set(!show.blank.get()),
@@ -268,7 +305,8 @@ impl Show {
             if (x - lx).hypot(y - ly) > 2.0 {
                 show.moved.set((x, y, now()));
                 let link = show.link_at(x, y).is_some();
-                show.stage.set_cursor_from_name(Some(if link { "pointer" } else { "default" }));
+                show.stage
+                    .set_cursor_from_name(Some(if link { "pointer" } else { "default" }));
             }
         });
         self.stage.add_controller(motion);
@@ -279,7 +317,11 @@ impl Show {
         let show = Rc::downgrade(self);
         wheel.connect_scroll(move |_, _, dy| {
             if let Some(show) = show.upgrade() {
-                if dy > 0.0 { show.forward() } else { show.back() }
+                if dy > 0.0 {
+                    show.forward()
+                } else {
+                    show.back()
+                }
             }
             glib::Propagation::Stop
         });
@@ -290,19 +332,33 @@ impl Show {
         let page = self.stage.page();
         let k = self.doc.slide_size.width / f64::from(page.width()).max(1.0);
         let p = Point::new((x - f64::from(page.x())) * k, (y - f64::from(page.y())) * k);
-        self.links.borrow().iter().rev().find(|l| l.rect.contains(p)).map(|l| l.link.clone())
+        self.links
+            .borrow()
+            .iter()
+            .rev()
+            .find(|l| l.rect.contains(p))
+            .map(|l| l.link.clone())
     }
 
     fn follow(self: &Rc<Self>, x: f64, y: f64) -> bool {
         if self.state.borrow().ended {
             return false;
         }
-        let Some(link) = self.link_at(x, y) else { return false };
+        let Some(link) = self.link_at(x, y) else {
+            return false;
+        };
         let from = self.state.borrow().slide;
-        let jump = self.state.borrow_mut().follow_link(&self.doc, &link, self.last.get());
+        let jump = self
+            .state
+            .borrow_mut()
+            .follow_link(&self.doc, &link, self.last.get());
         match jump {
             LinkJump::Show(action) => self.apply(action, from, true),
-            LinkJump::Open(url) => gtk::UriLauncher::new(&url).launch(Some(&self.window), None::<&gtk::gio::Cancellable>, |_| {}),
+            LinkJump::Open(url) => gtk::UriLauncher::new(&url).launch(
+                Some(&self.window),
+                None::<&gtk::gio::Cancellable>,
+                |_| {},
+            ),
             LinkJump::Exit => self.window.close(),
             LinkJump::None => return false,
         }
@@ -357,11 +413,22 @@ impl Show {
     fn enter(&self, slide: usize, from: Option<usize>, time: f64) {
         self.timeline.replace(ShowState::timeline(&self.doc, slide));
         self.links.replace(place_slide(&self.doc, slide).links);
-        let transition = self.doc.slides.get(slide).and_then(|s| s.transition.as_ref());
+        let transition = self
+            .doc
+            .slides
+            .get(slide)
+            .and_then(|s| s.transition.as_ref());
         self.transition.replace(
             transition
-                .filter(|t| from.is_some() && !matches!(t.kind.as_str(), "none" | "cut" | "") && t.duration_ms > 0)
-                .filter(|_| !self.doc.show.without_animation && self.stage.settings().is_gtk_enable_animations())
+                .filter(|t| {
+                    from.is_some()
+                        && !matches!(t.kind.as_str(), "none" | "cut" | "")
+                        && t.duration_ms > 0
+                })
+                .filter(|_| {
+                    !self.doc.show.without_animation
+                        && self.stage.settings().is_gtk_enable_animations()
+                })
                 .map(|t| Transition {
                     from,
                     kind: t.kind.clone(),
@@ -378,7 +445,9 @@ impl Show {
     }
 
     fn size(&self) -> u32 {
-        (f64::from(self.stage.page().width()) * f64::from(self.stage.scale_factor())).round().max(1.0) as u32
+        (f64::from(self.stage.page().width()) * f64::from(self.stage.scale_factor()))
+            .round()
+            .max(1.0) as u32
     }
 
     fn tick(self: &Rc<Self>, time: f64) {
@@ -422,7 +491,11 @@ impl Show {
                 self.idle_since.set(time);
                 self.apply(action, slide, true);
             }
-        } else if self.state.borrow().auto_advance_due(&self.doc, time - self.idle_since.get()) {
+        } else if self
+            .state
+            .borrow()
+            .auto_advance_due(&self.doc, time - self.idle_since.get())
+        {
             let action = self.state.borrow_mut().next(&self.doc);
             self.apply(action, slide, true);
         }
@@ -438,20 +511,45 @@ impl Show {
             let mut layers = vec![];
             layers.extend(self.backdrop(slide, width));
             let t = time - self.step_start.get();
-            let content = frame(&self.doc, slide, &self.timeline.borrow(), step, t, width, Some(SlidePart::Content));
+            let content = frame(
+                &self.doc,
+                slide,
+                &self.timeline.borrow(),
+                step,
+                t,
+                width,
+                Some(SlidePart::Content),
+            );
             layers.extend(drawing::texture(content));
             return Picture::Stack(layers);
         }
         let key = (slide, step, width);
-        let known = [&self.settled, &self.ready]
-            .into_iter()
-            .find_map(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone()));
+        let known = [&self.settled, &self.ready].into_iter().find_map(|c| {
+            c.borrow()
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, t)| t.clone())
+        });
         let texture = match known {
             Some(texture) => Some(texture),
-            None => drawing::texture(frame(&self.doc, slide, &self.timeline.borrow(), step, 0.0, width, None)),
+            None => drawing::texture(frame(
+                &self.doc,
+                slide,
+                &self.timeline.borrow(),
+                step,
+                0.0,
+                width,
+                None,
+            )),
         };
-        let Some(texture) = texture else { return Picture::Black };
-        let fresh = self.settled.borrow().as_ref().is_none_or(|(k, _)| *k != key);
+        let Some(texture) = texture else {
+            return Picture::Black;
+        };
+        let fresh = self
+            .settled
+            .borrow()
+            .as_ref()
+            .is_none_or(|(k, _)| *k != key);
         if fresh {
             self.settled.replace(Some((key, texture.clone())));
             self.prepare_next(width);
@@ -469,8 +567,20 @@ impl Show {
         }
         let (doc, show) = (self.doc.clone(), Rc::downgrade(self));
         glib::spawn_future_local(async move {
-            let job = move || frame(&doc, next, &ShowState::timeline(&doc, next), 0, 0.0, width, None);
-            let texture = drawing::run(Lane::Canvas, job).await.and_then(drawing::texture);
+            let job = move || {
+                frame(
+                    &doc,
+                    next,
+                    &ShowState::timeline(&doc, next),
+                    0,
+                    0.0,
+                    width,
+                    None,
+                )
+            };
+            let texture = drawing::run(Lane::Canvas, job)
+                .await
+                .and_then(drawing::texture);
             if let (Some(show), Some(texture)) = (show.upgrade(), texture) {
                 show.ready.replace(Some((key, texture)));
             }
@@ -483,8 +593,14 @@ impl Show {
         {
             return Some(texture.clone());
         }
-        let texture = drawing::texture(render_slide_part(&self.doc, slide, SlidePart::Backdrop, &options(&self.doc, width)))?;
-        self.backdrop.replace(Some(((slide, width), texture.clone())));
+        let texture = drawing::texture(render_slide_part(
+            &self.doc,
+            slide,
+            SlidePart::Backdrop,
+            &options(&self.doc, width),
+        ))?;
+        self.backdrop
+            .replace(Some(((slide, width), texture.clone())));
         Some(texture)
     }
 
@@ -501,7 +617,9 @@ impl Show {
         }
         let small = options(&self.doc, COMPOSED.min(f64::from(width)) as u32);
         let picture = if tr.kind == "morph" && tr.from.is_some_and(|f| f + 1 == to) {
-            Picture::Stack(vec![drawing::texture(render_transition(&self.doc, to, t, &small))?])
+            Picture::Stack(vec![drawing::texture(render_transition(
+                &self.doc, to, t, &small,
+            ))?])
         } else {
             let layers = transition_frame(&tr.kind, &tr.option, t, aspect);
             if layers.iter().all(plain) {
@@ -525,7 +643,13 @@ impl Show {
         Some(picture)
     }
 
-    fn layer_textures(&self, tr: &mut Transition, to: usize, width: u32, layers: Vec<Layer>) -> Vec<(Option<gdk::Texture>, Layer)> {
+    fn layer_textures(
+        &self,
+        tr: &mut Transition,
+        to: usize,
+        width: u32,
+        layers: Vec<Layer>,
+    ) -> Vec<(Option<gdk::Texture>, Layer)> {
         let opts = options(&self.doc, width);
         if tr.old.is_none() {
             // La que se va es la que ya estaba en pantalla, con sus animaciones terminadas.
@@ -539,13 +663,20 @@ impl Show {
         }
         let mut out = vec![];
         for layer in layers {
-            let part = |slide: usize, part| drawing::texture(render_slide_part(&self.doc, slide, part, &opts));
+            let part = |slide: usize, part| {
+                drawing::texture(render_slide_part(&self.doc, slide, part, &opts))
+            };
             let texture = match layer.source {
                 Source::Black | Source::White => None,
                 Source::Old => tr.old.clone(),
                 Source::New => {
                     let key = (to, 0, width);
-                    let ready = self.ready.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone());
+                    let ready = self
+                        .ready
+                        .borrow()
+                        .as_ref()
+                        .filter(|(k, _)| *k == key)
+                        .map(|(_, t)| t.clone());
                     match ready {
                         Some(texture) => Some(texture),
                         None => {
@@ -566,7 +697,11 @@ impl Show {
                     };
                     if tr.parts[slot].is_none() {
                         tr.parts[slot] = from.and_then(|i| {
-                            if slot == 3 { drawing::texture(entering(&self.doc, i, width, Some(which))) } else { part(i, which) }
+                            if slot == 3 {
+                                drawing::texture(entering(&self.doc, i, width, Some(which)))
+                            } else {
+                                part(i, which)
+                            }
                         });
                     }
                     tr.parts[slot].clone()
@@ -595,21 +730,44 @@ fn plain(layer: &Layer) -> bool {
             && q[2][0] >= q[0][0]
             && q[2][1] >= q[0][1]
     };
-    straight(&layer.quad) && straight(&layer.uv) && layer.fade.iter().all(|f| near(*f, layer.fade[0]))
+    straight(&layer.quad)
+        && straight(&layer.uv)
+        && layer.fade.iter().all(|f| near(*f, layer.fade[0]))
 }
 
 fn options(doc: &Presentation, width: u32) -> RenderOpts<'static> {
     let scale = f64::from(width) / doc.slide_size.width.max(1.0);
     let height = (doc.slide_size.height * scale).round().max(1.0) as u32;
-    RenderOpts { scale, size: Some((width, height)), threads: drawing::threads(), ..Default::default() }
+    RenderOpts {
+        scale,
+        size: Some((width, height)),
+        threads: drawing::threads(),
+        ..Default::default()
+    }
 }
 
 /// La diapositiva que entra, antes de su primer paso.
 fn entering(doc: &Presentation, slide: usize, width: u32, part: Option<SlidePart>) -> Image {
-    frame(doc, slide, &ShowState::timeline(doc, slide), 0, 0.0, width, part)
+    frame(
+        doc,
+        slide,
+        &ShowState::timeline(doc, slide),
+        0,
+        0.0,
+        width,
+        part,
+    )
 }
 
-fn frame(doc: &Presentation, slide: usize, timeline: &Timeline, step: usize, t: f64, width: u32, part: Option<SlidePart>) -> Image {
+fn frame(
+    doc: &Presentation,
+    slide: usize,
+    timeline: &Timeline,
+    step: usize,
+    t: f64,
+    width: u32,
+    part: Option<SlidePart>,
+) -> Image {
     let state = |id: ShapeId| ShapeState {
         paras: timeline
             .paragraph_targets(id)

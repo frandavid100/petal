@@ -6,7 +6,6 @@ use std::{
 };
 
 use adw::prelude::*;
-use deckcraft_engine::model::ShapeKind;
 use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
 
@@ -34,6 +33,7 @@ pub struct Tab {
     toolbar: Rc<Toolbar>,
     title: adw::WindowTitle,
     toasts: adw::ToastOverlay,
+    toast: RefCell<Option<adw::Toast>>,
     gates: Vec<(gio::SimpleAction, &'static str)>,
     image: gio::SimpleAction,
     alt: gio::SimpleAction,
@@ -205,7 +205,10 @@ impl Tab {
             side_header.set_show_end_title_buttons(false);
             side_header.set_title_widget(Some(&adw::WindowTitle::new(t!("Slides"), "")));
             let find = ui::icon_toggle("system-search-symbolic", t!("Search"));
-            find.bind_property("active", &search, "search-mode-enabled").bidirectional().sync_create().build();
+            find.bind_property("active", &search, "search-mode-enabled")
+                .bidirectional()
+                .sync_create()
+                .build();
             side_header.pack_start(&find);
             let main = gtk::MenuButton::builder()
                 .icon_name("open-menu-symbolic")
@@ -257,7 +260,11 @@ impl Tab {
             split.set_content(Some(&content));
             split.set_min_sidebar_width(240.0);
             split.set_max_sidebar_width(240.0);
-            split.bind_property("show-sidebar", &side, "active").bidirectional().sync_create().build();
+            split
+                .bind_property("show-sidebar", &side, "active")
+                .bidirectional()
+                .sync_create()
+                .build();
             let root = adw::BreakpointBin::new();
             root.set_size_request(360, 320);
             root.set_child(Some(&split));
@@ -310,6 +317,7 @@ impl Tab {
                 toolbar,
                 title,
                 toasts,
+                toast: RefCell::default(),
                 gates,
                 image,
                 alt,
@@ -347,17 +355,33 @@ impl Tab {
 
     pub fn name(&self) -> String {
         if let Some(original) = self.original.borrow().as_ref() {
-            return original.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            return original
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
         }
         let path = engine::read(self.uid.get(), |d| d.path.clone()).flatten();
         match path {
-            Some(path) => PathBuf::from(path).file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            Some(path) => PathBuf::from(path)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             None => t!("New Presentation").into(),
         }
     }
 
     pub fn toast(&self, text: &str) {
-        self.toasts.add_toast(adw::Toast::builder().title(text).use_markup(false).timeout(4).build());
+        let toast = adw::Toast::builder()
+            .title(text)
+            .use_markup(false)
+            .timeout(4)
+            .build();
+        if let Some(old) = self.toast.replace(Some(toast.clone())) {
+            old.dismiss();
+        }
+        self.toasts.add_toast(toast);
     }
 
     /// El motor contesta en inglés y con detalles suyos: van a la salida de errores.
@@ -367,10 +391,21 @@ impl Tab {
     }
 
     pub fn command(self: &Rc<Self>, command: &str, params: Value) {
-        if !command.is_empty()
-            && let Err(error) = engine::run(self.uid.get(), command, params)
-        {
-            self.refuse(&error);
+        if command.is_empty() {
+            self.canvas.grab_focus();
+        } else {
+            match engine::run(self.uid.get(), command, params) {
+                Err(error) => self.refuse(&error),
+                // Una tabla nueva queda lista para escribir en su primera celda.
+                Ok(new) if command == "insert.table" => {
+                    let _ = engine::run(
+                        self.uid.get(),
+                        "text.edit",
+                        json!({"id": new["id"], "cell": [0, 0]}),
+                    );
+                }
+                Ok(_) => {}
+            }
         }
         self.changed();
     }
@@ -398,20 +433,16 @@ impl Tab {
         for (action, command) in &self.gates {
             action.set_enabled(engine::enabled(uid, command));
         }
-        let (picture, one) = engine::read(uid, |d| {
-            let picture = d.selection.shapes.first().and_then(|id| d.shape(*id));
-            (picture.is_some_and(|s| matches!(s.kind, ShapeKind::Picture { .. })), d.selection.shapes.len() == 1)
-        })
-        .unwrap_or_default();
-        self.image.set_enabled(picture);
-        self.alt.set_enabled(one);
-        for (action, command) in &self.gates {
-            if *command == "picture.reset" {
-                action.set_enabled(picture);
-            }
-        }
+        self.image
+            .set_enabled(engine::enabled(uid, "picture.change"));
+        self.alt
+            .set_enabled(engine::read(uid, |d| d.selection.shapes.len() == 1) == Some(true));
         let (name, dirty) = (self.name(), self.is_dirty());
-        let shown = if dirty { format!("● {name}") } else { name.clone() };
+        let shown = if dirty {
+            format!("● {name}")
+        } else {
+            name.clone()
+        };
         self.title.set_title(&shown);
         if let Some(page) = self.page.get() {
             page.set_title(&shown);
@@ -419,16 +450,19 @@ impl Tab {
         if let Some(window) = self.window.upgrade() {
             window.retitle();
         }
-        let notes = engine::read(uid, |d| d.doc.slides.get(d.selection.slide).map(|s| s.notes_text()))
-            .flatten()
-            .unwrap_or_default();
+        let notes = engine::read(uid, |d| {
+            d.doc.slides.get(d.selection.slide).map(|s| s.notes_text())
+        })
+        .flatten()
+        .unwrap_or_default();
         let buffer = self.notes.buffer();
         if buffer.text(&buffer.start_iter(), &buffer.end_iter(), true) != notes {
             self.syncing.set(true);
             buffer.set_text(&notes);
             self.syncing.set(false);
         }
-        self.zoom.set_label(&format!("{:.0} %", self.canvas.zoom() * 100.0));
+        self.zoom
+            .set_label(&format!("{:.0} %", self.canvas.zoom() * 100.0));
     }
 
     // --- Zoom y notas ---------------------------------------------------------------------
@@ -452,7 +486,10 @@ impl Tab {
         }
         let buffer = self.notes.buffer();
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
-        self.command("slide.notes", json!({"text": text.as_str(), "coalesce": true}));
+        self.command(
+            "slide.notes",
+            json!({"text": text.as_str(), "coalesce": true}),
+        );
     }
 
     // --- Búsqueda -------------------------------------------------------------------------
@@ -472,7 +509,12 @@ impl Tab {
                 .and_then(|v| v.as_array().cloned())
                 .unwrap_or_default()
         };
-        self.count.set_label(if text.is_empty() || !hits.is_empty() { "" } else { t!("No results") });
+        self.count
+            .set_label(if text.is_empty() || !hits.is_empty() {
+                ""
+            } else {
+                t!("No results")
+            });
         let some = !hits.is_empty();
         self.found.replace((hits, 0));
         if some {
@@ -519,16 +561,30 @@ impl Tab {
     }
 
     fn copy_from(self: &Rc<Self>, cut: bool, slides: bool) {
-        let params = if slides { json!({"scope": "slides"}) } else { json!({}) };
-        match engine::run(self.uid.get(), if cut { "edit.cut" } else { "edit.copy" }, params) {
+        let params = if slides {
+            json!({"scope": "slides"})
+        } else {
+            json!({})
+        };
+        match engine::run(
+            self.uid.get(),
+            if cut { "edit.cut" } else { "edit.copy" },
+            params,
+        ) {
             Ok(copied) => {
                 let mut parts = vec![];
                 if let Some(html) = copied["html"].as_str().filter(|h| !h.is_empty()) {
-                    parts.push(gdk::ContentProvider::for_bytes("text/html", &glib::Bytes::from(html.as_bytes())));
+                    parts.push(gdk::ContentProvider::for_bytes(
+                        "text/html",
+                        &glib::Bytes::from(html.as_bytes()),
+                    ));
                 }
                 let text = copied["text"].as_str().unwrap_or_default();
                 parts.push(gdk::ContentProvider::for_value(&text.to_value()));
-                let _ = self.canvas.clipboard().set_content(Some(&gdk::ContentProvider::new_union(&parts)));
+                let _ = self
+                    .canvas
+                    .clipboard()
+                    .set_content(Some(&gdk::ContentProvider::new_union(&parts)));
             }
             Err(error) => self.refuse(&error),
         }
@@ -546,18 +602,27 @@ impl Tab {
         glib::spawn_future_local(async move {
             let formats = clipboard.formats();
             if formats.contains_type(glib::Type::STRING) {
-                let Ok(Some(text)) = clipboard.read_text_future().await else { return };
+                let Ok(Some(text)) = clipboard.read_text_future().await else {
+                    return;
+                };
                 let mut params = json!({"text": text.as_str()});
                 if formats.contain_mime_type("text/html")
-                    && let Ok((stream, _)) = clipboard.read_future(&["text/html"], glib::Priority::DEFAULT).await
-                    && let Ok(bytes) = stream.read_bytes_future(4 << 20, glib::Priority::DEFAULT).await
+                    && let Ok((stream, _)) = clipboard
+                        .read_future(&["text/html"], glib::Priority::DEFAULT)
+                        .await
+                    && let Ok(bytes) = stream
+                        .read_bytes_future(4 << 20, glib::Priority::DEFAULT)
+                        .await
                 {
                     params["html"] = String::from_utf8_lossy(&bytes).into();
                 }
                 tab.command("edit.paste", params);
             } else if let Ok(Some(texture)) = clipboard.read_texture_future().await {
                 let data = glib::base64_encode(&texture.save_to_png_bytes());
-                tab.command("insert.picture", json!({"data": data.as_str(), "name": "image.png"}));
+                tab.command(
+                    "insert.picture",
+                    json!({"data": data.as_str(), "name": "image.png"}),
+                );
             }
         });
     }
@@ -565,7 +630,10 @@ impl Tab {
     fn choose_image(self: &Rc<Self>, command: &'static str) {
         let tab = self.clone();
         glib::spawn_future_local(async move {
-            let dialog = gtk::FileDialog::builder().title(t!("Choose an Image")).filters(&files::images()).build();
+            let dialog = gtk::FileDialog::builder()
+                .title(t!("Choose an Image"))
+                .filters(&files::images())
+                .build();
             let window = tab.window.upgrade().map(|w| w.window.clone());
             if let Ok(file) = dialog.open_future(window.as_ref()).await
                 && let Some(path) = file.path()
@@ -578,7 +646,11 @@ impl Tab {
 
     fn alt_text(self: &Rc<Self>) {
         let old = engine::read(self.uid.get(), |d| {
-            d.selection.shapes.first().and_then(|id| d.shape(*id)).map(|s| s.descr.clone())
+            d.selection
+                .shapes
+                .first()
+                .and_then(|id| d.shape(*id))
+                .map(|s| s.descr.clone())
         })
         .flatten()
         .unwrap_or_default();
@@ -642,8 +714,13 @@ fn connect_clipboard_keys(tab: &std::rc::Weak<Tab>, widget: &gtk::Widget, slides
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let tab = tab.clone();
     keys.connect_key_pressed(move |_, key, _, state| {
-        let Some(tab) = tab.upgrade() else { return glib::Propagation::Proceed };
-        let held = state & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK);
+        let Some(tab) = tab.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        let held = state
+            & (gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::SHIFT_MASK
+                | gdk::ModifierType::ALT_MASK);
         if held != gdk::ModifierType::CONTROL_MASK {
             return glib::Propagation::Proceed;
         }
@@ -662,9 +739,12 @@ fn connect_drop(tab: &std::rc::Weak<Tab>, canvas: &Canvas) {
     let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
     let tab = tab.clone();
     drop.connect_drop(move |_, value, _, _| {
-        let (Some(tab), Ok(list)) = (tab.upgrade(), value.get::<gdk::FileList>()) else { return false };
+        let (Some(tab), Ok(list)) = (tab.upgrade(), value.get::<gdk::FileList>()) else {
+            return false;
+        };
         let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
-        let (decks, images): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| files::is_presentation(p));
+        let (decks, images): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(|p| files::is_presentation(p));
         for path in images {
             tab.command("insert.picture", json!({"path": path.to_string_lossy()}));
         }
@@ -698,7 +778,10 @@ fn document_menu() -> (gtk::MenuButton, gtk::Button) {
     menu.append_section(None, &view);
     let show = gio::Menu::new();
     show.append(Some(t!("Speaker Notes")), Some("win.notes"));
-    show.append(Some(t!("Present from This Slide")), Some("win.present-here"));
+    show.append(
+        Some(t!("Present from This Slide")),
+        Some("win.present-here"),
+    );
     menu.append_section(None, &show);
     let file = gio::Menu::new();
     file.append(Some(t!("Save")), Some("win.save"));

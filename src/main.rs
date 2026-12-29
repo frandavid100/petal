@@ -55,7 +55,9 @@ pub fn layout_name(name: &str) -> &str {
 
 /// Los iconos propios: junto al ejecutable si está instalado, o en el código al desarrollar.
 fn load_icons(display: &gdk::Display) {
-    let installed = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("share/icons")));
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("share/icons")));
     let source = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons"));
     let theme = gtk::IconTheme::for_display(display);
     for folder in installed.into_iter().chain([source]).filter(|p| p.is_dir()) {
@@ -65,13 +67,22 @@ fn load_icons(display: &gdk::Display) {
 
 fn main() -> glib::ExitCode {
     glib::set_application_name("Petal");
-    let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
     app.connect_startup(|_| {
-        let Some(display) = gdk::Display::default() else { return };
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
         load_icons(&display);
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("style.css"));
-        gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
         gtk::Window::set_default_icon_name(APP_ID);
     });
     let window: Rc<RefCell<Weak<window::Window>>> = Rc::default();
