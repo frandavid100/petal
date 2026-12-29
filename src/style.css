@@ -33,12 +33,6 @@ button.table-cell.marked { background: @accent_bg_color; }
 .show-window { background: black; }
 .show-end { color: white; }
 
-.search-panel { padding: 6px; }
-.search-panel .navigation-sidebar { padding: 0; }
-.search-panel .navigation-sidebar > row { padding: 0 8px; min-height: 32px; }
-.search-options > button { background: transparent; box-shadow: none; min-width: 26px; min-height: 26px; padding: 0; }
-entry.search-with-options { padding-right: 34px; }
-button.search-replace { min-width: 24px; min-height: 24px; padding: 0; }
 .unsaved-mark { padding: 0; }
 .document-title windowtitle .title, .document-title windowtitle .subtitle { padding: 0 6px; }
 button.shape-cell { padding: 2px; min-width: 0; min-height: 0; }

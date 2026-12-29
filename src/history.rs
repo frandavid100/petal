@@ -1,5 +1,104 @@
-//! Los nombres de los pasos que se pueden deshacer y rehacer. Los botones son de posy-ui.
+//! Los nombres de los pasos que se pueden deshacer y rehacer, y las órdenes que se pueden repetir.
+//! Los botones son de posy-ui.
+use std::cell::RefCell;
+
+use serde_json::{Value, json};
+
 use crate::{engine, t};
+
+/// Las órdenes de formato, que valen para cualquier texto u objeto. En las que quitan lo que ya
+/// está puesto, dónde dice el motor cómo han quedado: repetir negrita la pone, no la alterna.
+const REPEATABLE: [(&str, Option<&str>); 21] = [
+    ("format.bold", Some("bold")),
+    ("format.italic", Some("italic")),
+    ("format.underline", Some("underline")),
+    ("format.strikethrough", Some("strike")),
+    ("format.superscript", Some("superscript")),
+    ("format.subscript", Some("subscript")),
+    ("format.bullets", Some("bullets")),
+    ("format.numbering", Some("numbering")),
+    ("format.font", None),
+    ("format.size", None),
+    ("format.color", None),
+    ("format.highlight", None),
+    ("format.clear", None),
+    ("format.align", None),
+    ("format.anchor", None),
+    ("format.lineSpacing", None),
+    ("format.indent", None),
+    ("format.outdent", None),
+    ("shape.fill", None),
+    ("shape.line", None),
+    ("table.cellFill", None),
+];
+
+/// Más no se enseñan en la lista.
+const KEPT: usize = 20;
+
+/// Las últimas órdenes de formato de una pestaña.
+#[derive(Default)]
+pub struct Repeat {
+    orders: RefCell<Vec<(&'static str, Value)>>,
+}
+
+impl Repeat {
+    /// Apunta una orden que se acaba de hacer.
+    pub fn record(&self, uid: u64, command: &str, mut params: Value) {
+        let Some((command, state)) = REPEATABLE.iter().find(|(id, _)| *id == command) else {
+            return;
+        };
+        if let Some(key) = state {
+            let format = engine::run(uid, "format.state", json!({})).unwrap_or_default();
+            params["on"] = (format[key] == true).into();
+        }
+        let mut orders = self.orders.borrow_mut();
+        // Al cambiar el tamaño paso a paso solo cuenta el último.
+        if orders
+            .last()
+            .is_some_and(|last| last.0 == *command && (last.1 == params || last.0 == "format.size"))
+        {
+            orders.pop();
+        }
+        orders.push((command, params));
+        if orders.len() > KEPT {
+            orders.remove(0);
+        }
+    }
+
+    pub fn clear(&self) {
+        self.orders.borrow_mut().clear();
+    }
+
+    /// La última orden.
+    pub fn last(&self) -> Option<&'static str> {
+        self.orders.borrow().last().map(|(command, _)| *command)
+    }
+
+    /// Los nombres para la lista, con la más reciente primero.
+    pub fn names(&self) -> Vec<String> {
+        let orders = self.orders.borrow();
+        let label = |command: &str| {
+            deckcraft_engine::find_command(command).map_or("", |command| command.label)
+        };
+        orders
+            .iter()
+            .rev()
+            .map(|(command, _)| match *command {
+                "format.align" => t!("Align Text").into(),
+                command => description(label(command)).to_owned(),
+            })
+            .collect()
+    }
+
+    /// Repite las últimas `count`, en el orden en que se hicieron.
+    pub fn run(&self, uid: u64, count: usize) -> Result<(), String> {
+        let orders = self.orders.borrow().clone();
+        for (command, params) in &orders[orders.len().saturating_sub(count)..] {
+            engine::run(uid, command, params.clone())?;
+        }
+        Ok(())
+    }
+}
 
 /// El nombre de un paso. El motor los da en inglés, y algunos no dicen qué se hizo.
 fn description(label: &str) -> &str {
@@ -74,6 +173,12 @@ fn description(label: &str) -> &str {
         "Table Style Options" => t!("Table Design"),
         "Shading" => t!("Cell Fill"),
         "Replace" => t!("Replace"),
+        "New Comment" => t!("New Comment"),
+        "Delete Comment" => t!("Delete Comment"),
+        "Reply" => t!("Reply"),
+        "Resolve Thread" => t!("Resolve or Reopen Comment"),
+        "Change Spelling" => t!("Change Spelling"),
+        "Accept Revision" => t!("Restore Earlier Version"),
         "AutoCorrect" => t!("AutoCorrect"),
         other => other,
     }
@@ -97,4 +202,41 @@ pub fn steps(uid: u64, redo: bool) -> Vec<Option<String>> {
         names
     })
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeats_what_was_set() {
+        let uid = engine::session(|s| {
+            s.execute("file.new", &json!({})).unwrap();
+            s.active().unwrap().uid
+        });
+        let shapes: Vec<u32> =
+            engine::read(uid, |d| d.shapes().iter().map(|s| s.id.0).collect()).unwrap();
+        let select = |id: u32| engine::run(uid, "edit.select", json!({"ids": [id]})).unwrap();
+        let repeat = Repeat::default();
+        select(shapes[0]);
+        for size in [30, 32] {
+            let params = json!({"size": size});
+            engine::run(uid, "format.size", params.clone()).unwrap();
+            repeat.record(uid, "format.size", params);
+        }
+        engine::run(uid, "format.bold", json!({})).unwrap();
+        repeat.record(uid, "format.bold", json!({}));
+        repeat.record(uid, "edit.delete", json!({}));
+        assert_eq!(repeat.names().len(), 2);
+
+        // En un texto que ya está en negrita, repetirla no la quita.
+        select(shapes[1]);
+        engine::run(uid, "format.bold", json!({"on": true})).unwrap();
+        repeat.run(uid, 2).unwrap();
+        let format = engine::run(uid, "format.state", json!({})).unwrap();
+        assert_eq!(
+            (&format["bold"], &format["size"]),
+            (&json!(true), &json!(32.0))
+        );
+    }
 }

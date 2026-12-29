@@ -56,7 +56,7 @@ pub fn items(doc: &Presentation) -> Vec<Item> {
             let (icon, name, kind) = match &shape.kind {
                 ShapeKind::Table(_) => (icons::TABLE, t!("Table"), 1),
                 ShapeKind::Picture { .. } => (icons::IMAGE, t!("Image"), 2),
-                ShapeKind::Chart(_) => ("petal-chart-symbolic", t!("Chart"), 3),
+                ShapeKind::Chart(_) => (posy_ui::icons::CHART, t!("Chart"), 3),
                 _ => return,
             };
             // La descripción dice qué es; el nombre lo pone el programa: «Picture 4».

@@ -1,23 +1,13 @@
 //! El tema claro u oscuro: el selector del Editor de textos de GNOME, como en Leaf.
 use adw::prelude::*;
-use gtk::glib;
-use std::path::PathBuf;
 
-use crate::t;
-
-fn file() -> PathBuf {
-    glib::user_config_dir().join("petal/preferences.ini")
-}
+use crate::{preferences, t};
 
 /// Pone el tema elegido la última vez.
 pub fn restore() {
-    let saved = glib::KeyFile::new();
-    let mode = saved
-        .load_from_file(file(), glib::KeyFileFlags::NONE)
-        .and_then(|_| saved.string("interface", "theme"));
-    adw::StyleManager::default().set_color_scheme(match mode.as_deref() {
-        Ok("light") => adw::ColorScheme::ForceLight,
-        Ok("dark") => adw::ColorScheme::ForceDark,
+    adw::StyleManager::default().set_color_scheme(match preferences::read("theme").as_str() {
+        "light" => adw::ColorScheme::ForceLight,
+        "dark" => adw::ColorScheme::ForceDark,
         _ => adw::ColorScheme::Default,
     });
 }
@@ -29,16 +19,7 @@ fn choose(scheme: adw::ColorScheme) {
         adw::ColorScheme::ForceDark => "dark",
         _ => "system",
     };
-    let path = file();
-    let saved = glib::KeyFile::new();
-    let _ = saved.load_from_file(&path, glib::KeyFileFlags::KEEP_COMMENTS);
-    saved.set_string("interface", "theme", mode);
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    if let Err(error) = saved.save_to_file(&path) {
-        eprintln!("petal: {}: {error}", path.display());
-    }
+    preferences::write("theme", mode);
 }
 
 pub fn selector() -> gtk::Box {
