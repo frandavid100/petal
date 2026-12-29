@@ -17,6 +17,9 @@ deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "3af
 posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "37cb95a04b37aa37c1e94a06eadcee9f97ee4c13" }
 serde_json = "1"
 async-channel = "2"
+# Para comparar un archivo con lo que Petal escribiría en su lugar.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.41"
 gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.8", features = ["v1_5"] }
 

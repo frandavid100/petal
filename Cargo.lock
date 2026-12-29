@@ -2402,7 +2402,9 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "posy-ui",
+ "quick-xml",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

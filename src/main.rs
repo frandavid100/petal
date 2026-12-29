@@ -8,6 +8,7 @@ mod files;
 mod history;
 mod hits;
 mod i18n;
+mod losses;
 mod motion;
 mod pins;
 mod placeholder;

@@ -15,6 +15,7 @@
 | --- | --- |
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
+| `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
 | `recent.rs`, `theme.rs`, `preferences.rs` | Presentaciones recientes, tema claro u oscuro y lo que se recuerda |
 | `start.rs`, `recovery.rs` | Inicio: plantillas y copias de recuperación, que se guardan cada 30 segundos |
 | `structure.rs` | Estructura: secciones, títulos, tablas, imágenes y gráficos |

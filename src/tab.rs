@@ -12,6 +12,7 @@ use gtk::{gdk, gio, glib};
 use posy_ui::{
     History, Search, Sidebar as Panel, View, Zoom,
     history::Room,
+    losses::LossesButton,
     search::{Act, Query},
 };
 use serde_json::{Value, json};
@@ -20,7 +21,7 @@ use crate::{
     canvas::Canvas,
     engine, files,
     history::{self, Repeat},
-    placeholder, recent,
+    losses, placeholder, recent,
     review::{self, Reviewer},
     search,
     sidebar::{self, Sidebar},
@@ -37,8 +38,11 @@ pub struct Tab {
     pub page: OnceCell<adw::TabPage>,
     pub canvas: Canvas,
     pub group: gio::SimpleActionGroup,
-    /// El archivo del que viene, mientras no se haya guardado una copia. Nunca se escribe en él.
+    /// El archivo del que viene, mientras no se haya guardado.
     pub original: RefCell<Option<PathBuf>>,
+    /// Lo que se perdería al guardar encima de él. Nada mientras no se sepa.
+    lost: RefCell<Option<Vec<String>>>,
+    losses: LossesButton,
     pub panel: Rc<Panel>,
     pub reviewer: Reviewer,
     /// Aún enseña Inicio, porque no se ha escrito ni abierto nada.
@@ -274,6 +278,8 @@ impl Tab {
                 .dropdown_tooltip(t!("Presenting Options"))
                 .build();
             header.pack_end(&present);
+            let losses = LossesButton::new("win.save-as");
+            header.pack_end(&losses.root);
 
             let bars = ui::column(0);
             bars.append(&header);
@@ -464,6 +470,8 @@ impl Tab {
                 canvas,
                 group,
                 original: RefCell::new(None),
+                lost: RefCell::default(),
+                losses,
                 panel,
                 reviewer: Reviewer::new(weak.clone()),
                 starting: Cell::new(true),
@@ -552,6 +560,42 @@ impl Tab {
 
     pub fn is_dirty(&self) -> bool {
         engine::read(self.uid.get(), |d| d.is_dirty()) == Some(true)
+    }
+
+    /// El archivo que se acaba de abrir, y nada cuando ya se ha guardado. Mientras se trabaja se
+    /// mira qué perdería, para avisar solo si pierde algo.
+    pub fn set_original(self: &Rc<Self>, path: Option<PathBuf>) {
+        self.lost.take();
+        self.losses.hide();
+        let checking = path.is_some();
+        self.original.replace(path);
+        self.update();
+        if checking {
+            let tab = self.clone();
+            glib::spawn_future_local(async move {
+                tab.lost().await;
+            });
+        }
+    }
+
+    /// Lo que se perdería al guardar encima del archivo abierto.
+    pub async fn lost(&self) -> Vec<String> {
+        let Some(path) = self.original.borrow().clone() else {
+            return vec![];
+        };
+        let known = self.lost.borrow().clone();
+        if let Some(lost) = known {
+            return lost;
+        }
+        let lost = losses::lost(&path).await;
+        // Mientras tanto se ha podido guardar, o abrir otro.
+        if self.original.borrow().as_ref() == Some(&path) {
+            self.lost.replace(Some(lost.clone()));
+            if !lost.is_empty() {
+                self.losses.show(losses::reason(), &lost);
+            }
+        }
+        lost
     }
 
     /// El archivo de la presentación, sea el original o el que se guardó.

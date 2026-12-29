@@ -5,7 +5,7 @@ use std::{
 };
 
 use deckcraft_engine::{cmd::file, model::Presentation};
-use gtk::{gio, prelude::*};
+use gtk::{gio, glib, prelude::*};
 use serde_json::json;
 
 use crate::{engine, t};
@@ -64,10 +64,7 @@ pub fn new() -> Result<u64, String> {
 
 /// Añade `.pptx` si el nombre no trae una extensión que Petal sepa escribir.
 pub fn with_extension(path: PathBuf, extension: &str, known: &[&str]) -> PathBuf {
-    let ok = path
-        .extension()
-        .is_some_and(|e| known.iter().any(|k| e.eq_ignore_ascii_case(k)));
-    if ok {
+    if has_extension(&path, known) {
         return path;
     }
     let mut name = path.into_os_string();
@@ -109,19 +106,31 @@ async fn write(
 ) -> Result<(), String> {
     gio::spawn_blocking(move || {
         let bytes = make()?;
-        gio::File::for_path(path)
-            .replace_contents(
-                &bytes,
-                None,
-                false,
-                gio::FileCreateFlags::NONE,
-                gio::Cancellable::NONE,
-            )
-            .map(|_| ())
-            .map_err(|e| e.message().to_string())
+        // Se escribe en el archivo de verdad: a través de un enlace, GIO lo vacía antes de
+        // escribir y un fallo a medias lo estropearía.
+        let path = path.canonicalize().unwrap_or(path);
+        replace(&path, &bytes).map_err(|e| e.message().to_string())
     })
     .await
     .map_err(|_| "se interrumpió la escritura".to_string())?
+}
+
+/// Escribe en un archivo aparte, que ocupa el sitio del anterior solo si está completo.
+/// `replace_contents` no sirve: si falla a medias, pone el incompleto en lugar del bueno.
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), glib::Error> {
+    let file = gio::File::for_path(path);
+    let none = gio::Cancellable::NONE;
+    let stream = file.replace(None, false, gio::FileCreateFlags::NONE, none)?;
+    match stream.write_all(bytes, none) {
+        Ok((_, None)) => stream.close(none),
+        Ok((_, Some(error))) | Err(error) => {
+            // Cerrar con la operación cancelada descarta lo escrito.
+            let stop = gio::Cancellable::new();
+            stop.cancel();
+            let _ = stream.close(Some(&stop));
+            Err(error)
+        }
+    }
 }
 
 pub fn presentations() -> gio::ListStore {
@@ -157,6 +166,15 @@ pub fn is_presentation(path: &Path) -> bool {
         "pps",
         "deckcraft",
     ];
+    has_extension(path, &known)
+}
+
+/// ¿Sabe Petal escribir este tipo de archivo?
+pub fn is_writable(path: &Path) -> bool {
+    has_extension(path, &WRITABLE)
+}
+
+fn has_extension(path: &Path, known: &[&str]) -> bool {
     path.extension()
         .is_some_and(|e| known.iter().any(|k| e.eq_ignore_ascii_case(k)))
 }
