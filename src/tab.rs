@@ -145,6 +145,7 @@ impl Tab {
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
+            group.add_action(&toolbar.animations.paragraphs);
 
             // Contenido: lienzo y notas.
             let scroll = gtk::ScrolledWindow::new();

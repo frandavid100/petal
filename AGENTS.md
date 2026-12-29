@@ -25,7 +25,8 @@
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
-| `show.rs` | Presentar a pantalla completa |
+| `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |
+| `show.rs`, `hits.rs` | Presentar a pantalla completa, y qué hay debajo del puntero |
 | `show/presenter.rs` | Vista del orador en la segunda pantalla |
 | `files.rs` | Abrir, guardar, PDF |
 | `print.rs` | Imprimir con el diálogo del sistema |

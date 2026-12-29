@@ -900,6 +900,129 @@ msgstr "Recuperar la versión anterior"
 msgid "Presenting Options"
 msgstr "Opciones para presentar"
 
+msgid "Appear"
+msgstr "Aparecer"
+
+msgid "Fly In"
+msgstr "Volar"
+
+msgid "Float In"
+msgstr "Flotar"
+
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "Pulse"
+msgstr "Pulso"
+
+msgid "Spin"
+msgstr "Girar"
+
+msgid "Grow"
+msgstr "Crecer"
+
+msgid "Disappear"
+msgstr "Desaparecer"
+
+msgid "Fly Out"
+msgstr "Volar"
+
+msgid "Float Out"
+msgstr "Flotar"
+
+msgid "Entrance"
+msgstr "Entrada"
+
+msgid "Emphasis"
+msgstr "Énfasis"
+
+msgid "Exit"
+msgstr "Salida"
+
+msgid "Motion Path"
+msgstr "Trayectoria"
+
+msgid "Playback"
+msgstr "Reproducción"
+
+msgid "Pause"
+msgstr "Pausar"
+
+msgid "Stop"
+msgstr "Detener"
+
+msgid "Play"
+msgstr "Reproducir"
+
+msgid "Other Effect"
+msgstr "Otro efecto"
+
+msgid "Object"
+msgstr "Objeto"
+
+msgid "Animation"
+msgstr "Animación"
+
+msgid "Select an object to animate it."
+msgstr "Selecciona un objeto para animarlo."
+
+msgid "Animations on This Slide"
+msgstr "Animaciones de la diapositiva"
+
+msgid "Play Earlier"
+msgstr "Adelantar"
+
+msgid "Play Later"
+msgstr "Retrasar"
+
+msgid "Remove Animation"
+msgstr "Quitar animación"
+
+msgid "Effect"
+msgstr "Efecto"
+
+msgid "Upwards"
+msgstr "Hacia arriba"
+
+msgid "Downwards"
+msgstr "Hacia abajo"
+
+msgid "To the Left"
+msgstr "Hacia la izquierda"
+
+msgid "To the Right"
+msgstr "Hacia la derecha"
+
+msgid "Start and Duration"
+msgstr "Inicio y duración"
+
+msgid "On Click"
+msgstr "Al hacer clic"
+
+msgid "With Previous"
+msgstr "Con la anterior"
+
+msgid "After Previous"
+msgstr "Después de la anterior"
+
+msgid "Delay (s)"
+msgstr "Espera (s)"
+
+msgid "Duration (s)"
+msgstr "Duración (s)"
+
+msgid "One Paragraph at a Time"
+msgstr "Párrafo a párrafo"
+
+msgid "Add Animation"
+msgstr "Añadir animación"
+
+msgid "Click that starts it"
+msgstr "Clic en el que empieza"
+
+msgid "Nothing is animated on this slide."
+msgstr "No hay nada animado en esta diapositiva."
+
 msgid "Elapsed Time"
 msgstr "Tiempo transcurrido"
 
