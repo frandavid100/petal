@@ -388,3 +388,27 @@ fn slides_keep_the_ids_of_the_file_and_new_ones_get_their_own() {
     assert_eq!(slides[1..3], ["1301", "260"]);
     assert_eq!(slides.iter().collect::<std::collections::HashSet<_>>().len(), 5, "{slides:?}");
 }
+
+/// A diagram's drawing is written by a way of its own, which left out where the text sits.
+#[test]
+fn centred_text_in_a_diagram_stays_centred() {
+    let mut p = deck();
+    let at = Some(Xfrm::new(10.0, 10.0, 200.0, 100.0));
+    let text = |t: &str, anchor| {
+        let mut b = TextBody::from_text(t);
+        b.body.anchor = anchor;
+        Some(b)
+    };
+    let top = Some(craft_pptx::text::Anchor::Top);
+    let children = vec![
+        Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: at, text: text("Centred", None), ..Default::default() },
+        Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: at, text: text("At the top", top), ..Default::default() },
+    ];
+    let kind = ShapeKind::Group { children, child: at.unwrap() };
+    add(&mut p, Shape { xfrm: at, kind, diagram: Some(Default::default()), ..Default::default() });
+    let pptx = common::export(&p);
+    assert!(part(&pptx, "ppt/diagrams/drawing1.xml").contains("anchor=\"ctr\""));
+    let s = common::import(&pptx).slides[0].shapes[0].clone();
+    let anchors: Vec<_> = s.children().iter().map(|c| c.text.as_ref().unwrap().body.anchor).collect();
+    assert_eq!(anchors, [None, top]);
+}

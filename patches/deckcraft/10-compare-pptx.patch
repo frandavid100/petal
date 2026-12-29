@@ -1,4 +1,4 @@
-From f90166d7e76dda3d0491128a5a399886cc5237fe Mon Sep 17 00:00:00 2001
+From e68646691bc091398332115b280533872cf84247 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 29 Dec 2026 14:18:02 +0000
 Subject: [PATCH] Compare pairs the slides of a .pptx by what they hold
@@ -10,8 +10,8 @@ Claude-Session: https://claude.ai/code/session_01QHpqAz9YC7YQtBFYKZBR7r
  crates/engine/src/cmd/review.rs    |   5 +-
  crates/engine/src/compare.rs       |  54 +++++-
  crates/engine/src/compare/align.rs | 264 +++++++++++++++++++++++++++++
- crates/engine/src/compare/noise.rs | 184 ++++++++++++++++++++
- 5 files changed, 507 insertions(+), 4 deletions(-)
+ crates/engine/src/compare/noise.rs | 182 ++++++++++++++++++++
+ 5 files changed, 505 insertions(+), 4 deletions(-)
  create mode 100644 crates/engine/src/compare/align.rs
  create mode 100644 crates/engine/src/compare/noise.rs
 
@@ -405,10 +405,10 @@ index 00000000..fbcdf8b2
 +}
 diff --git a/crates/engine/src/compare/noise.rs b/crates/engine/src/compare/noise.rs
 new file mode 100644
-index 00000000..d583257f
+index 00000000..e158c587
 --- /dev/null
 +++ b/crates/engine/src/compare/noise.rs
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,182 @@
 +//! What saving a file may rewrite in an object without changing it: numbers are rounded, outlines
 +//! rescaled, angles turned a full circle, and the parts it keeps renumbered.
 +
@@ -455,8 +455,6 @@ index 00000000..d583257f
 +        (Value::String(x), Value::String(y)) if key == "style" => {
 +            [x, y].iter().all(|s| matches!(s.as_str(), "grid" | "{5940675A-B579-460E-94D1-54222C63F5DA}"))
 +        }
-+        // A box without an anchor of its own is written with the default one.
-+        (Value::Null, Value::String(s)) | (Value::String(s), Value::Null) => key == "anchor" && s == "top",
 +        (Value::Array(x), Value::Array(y)) => {
 +            // `parts` of a kept object: relationship id, type, content.
 +            let from = usize::from(key == "part" && x.len() == 3);

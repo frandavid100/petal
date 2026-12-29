@@ -4,7 +4,7 @@ DeckCraft lee y escribe los PPTX con `craft-pptx`, una pieza de
 [craft-libs](https://github.com/storytold/craft-libs). `vendor/craft-pptx` es su copia en la
 revisión `c7f3ca30` con los arreglos de esta tabla que van a craft-libs. Los que van a deckcraft
 están en la rama `petal` de [nuestra copia](https://github.com/frandavid100/deckcraft/tree/petal),
-que es la revisión `28d8cb94` de los autores más esos tres cambios; `Cargo.toml` apunta a ella.
+que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` apunta a ella.
 
 | Rama de la propuesta | Qué arregla | Se propone a |
 | --- | --- | --- |
@@ -18,6 +18,9 @@ que es la revisión `28d8cb94` de los autores más esos tres cambios; `Cargo.tom
 | `fix/pptx-slide-ids` | El número interno de cada diapositiva, que se renumeraba al guardar | craft-libs |
 | `fix/spelling-suggestions` | Las sugerencias de ortografía: de un segundo por falta a milésimas | deckcraft |
 | `fix/compare-pptx` | Comparar con otro .pptx: empareja por contenido, no por números internos | deckcraft |
+| sin rama aún | Las animaciones tal como estaban: sonidos, texto por letras, efectos sin nombre propio y ajustes de vídeo | craft-libs y deckcraft |
+| sin rama aún | Las animaciones nuevas como las escribe PowerPoint: barrido, pulso, zoom y salidas | craft-libs |
+| sin rama aún | El texto centrado de los SmartArt, que subía al guardar | craft-libs |
 
 Las diferencias de cada propuesta están en `craft-pptx/` y `deckcraft/`, sobre las ramas
 principales del 29/12/2026. `fix/theme-window-colour` toca una pieza que aquí no copiamos
@@ -41,7 +44,6 @@ todos aceptados, borra `vendor/craft-pptx` y su `[patch]` y vuelve a apuntar a s
 
 ## Lo que aún cambia al guardar
 
-- La duración de algunas animaciones de vídeo y el comienzo por párrafos de alguna animación.
 - Fondo y borde de algunas ecuaciones incrustadas (objetos OLE).
 - La posición del texto en el dibujo de algún SmartArt y el espaciado de algún texto que se ajusta solo.
 - Los marcadores de las páginas de notas.
