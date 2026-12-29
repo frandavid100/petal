@@ -1,0 +1,329 @@
+diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
+index f66411fe8..a05a3a142 100644
+--- a/crates/pptx/src/read.rs
++++ b/crates/pptx/src/read.rs
+@@ -199,20 +199,21 @@ pub(crate) fn is_model3d(rel: &craft_opc::Rel) -> bool {
+     !rel.external && (rel.kind() == "model3d" || rel.target.to_ascii_lowercase().ends_with(".glb"))
+ }
+ 
+-fn choice_has_model3d(el: &El, rels: &Rels) -> bool {
+-    fn rec(el: &El, rels: &Rels, depth: usize) -> bool {
++/// Does the choice hold a 3-D model, or any other content (`any`)?
++fn choice_has_content(el: &El, rels: &Rels, any: bool) -> bool {
++    fn rec(el: &El, rels: &Rels, any: bool, depth: usize) -> bool {
+         if depth > 16 {
+             return false;
+         }
+         if el.is(Local("contentPart"))
+             && let Some(id) = el.attr_local("r:id").filter(|s| !s.is_empty())
+-            && rels.by_id(id).is_some_and(is_model3d)
++            && rels.by_id(id).is_some_and(|r| any || is_model3d(r))
+         {
+             return true;
+         }
+-        el.elements().any(|c| rec(c, rels, depth + 1))
++        el.elements().any(|c| rec(c, rels, any, depth + 1))
+     }
+-    rec(el, rels, 0)
++    rec(el, rels, any, 0)
+ }
+ 
+ /// Bytes of tags one import copies into the model, every tags part and reference together: a
+@@ -359,9 +360,12 @@ fn kept_parts(pkg: &Package, pres_path: &str) -> Vec<crate::KeptPart> {
+ fn load(pkg: &Package, name: &str) -> Option<Doc> {
+     let mut d = pkg.xml(name)?;
+     let rels = pkg.rels(name);
+-    // A 3-D model choice stays (even when its `Requires` prefix is not otherwise understood), so
+-    // the shape reader can keep the model and its fallback picture.
+-    xmlx::resolve_mc_keeping(&mut d.root, &|ac| ac.children(Local("Choice")).any(|ch| choice_has_model3d(ch, &rels)));
++    // A 3-D model or ink choice stays (even when its `Requires` prefix is not otherwise
++    // understood), so the shape reader can keep it and its fallback picture.
++    xmlx::resolve_mc_keeping(&mut d.root, &|ac| {
++        let picture = ac.child(Local("Fallback")).is_some_and(|f| f.child(Local("pic")).is_some());
++        ac.children(Local("Choice")).any(|ch| choice_has_content(ch, &rels, picture))
++    });
+     Some(d)
+ }
+ 
+diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
+index 0029d2c9e..cbe8f384f 100644
+--- a/crates/pptx/src/read/shapes.rs
++++ b/crates/pptx/src/read/shapes.rs
+@@ -76,7 +76,7 @@ pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: us
+                 log::warn!("pptx: content part in {} not imported", part.name);
+                 None
+             }),
+-            "AlternateContent" => read_model_alternate(imp, part, ctx, e),
++            "AlternateContent" => ink(imp, part, ctx, e).or_else(|| read_model_alternate(imp, part, ctx, e)),
+             _ => None,
+         };
+         if let Some(s) = s {
+@@ -317,7 +317,23 @@ fn find_content_part(el: &El) -> Option<&El> {
+     rec(el, 0)
+ }
+ 
+-/// `p:contentPart` whose relationship is a 3-D model. Other content parts (ink) are left out.
++/// Ink drawn with a pen, which only comes with the picture of it for programs that don't know ink:
++/// the picture is shown, and the ink itself is kept with it.
++fn ink(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
++    let content = e.children(Local("Choice")).find_map(find_content_part)?;
++    if super::is_model3d(part.rels.by_id(content.attr_local("r:id")?)?) {
++        return None;
++    }
++    let mut s = pic(imp, part, ctx, e.child(Local("Fallback"))?.child(Local("pic"))?);
++    if let ShapeKind::Picture { fill } = &s.kind
++        && let Some(parts) = kept_parts(imp, part, e)
++    {
++        s.kind = ShapeKind::Opaque { xml: part.keep(e), preview: Some(fill.media), label: "Ink".into(), parts };
++    }
++    Some(s)
++}
++
++/// `p:contentPart` whose relationship is a 3-D model. Other content parts are left out.
+ fn content_part(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
+     let id = e.attr_local("r:id").filter(|s| !s.is_empty())?;
+     let rel = part.rels.by_id(id)?;
+@@ -502,9 +518,17 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
+     } else {
+         uri.rsplit('/').next().unwrap_or("Object").to_string()
+     };
+-    // Keep the parts it points to so a save writes it back whole. A part with relationships
+-    // of its own, or an external link, can't be carried: the save then falls back to the preview.
+-    let parts = xmlx::rel_refs(e)
++    // Keep the parts it points to so a save writes it back whole; without them it falls back to
++    // the preview.
++    let parts = kept_parts(imp, part, e).unwrap_or_default();
++    s.kind = ShapeKind::Opaque { xml: part.keep(e), preview, label, parts };
++    s
++}
++
++/// The parts `e` points to: (relationship id, type, the part). `None` when one can't be carried, as
++/// a part with relationships of its own or an external link.
++fn kept_parts(imp: &mut Imp, part: &Part, e: &El) -> Option<Vec<(String, String, crate::MediaId)>> {
++    xmlx::rel_refs(e)
+         .into_iter()
+         .map(|id| {
+             let rel = part.rels.by_id(&id).filter(|r| !r.external)?;
+@@ -516,10 +540,7 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
+             let media = if rel.kind() == "diagramData" { diagram_data(imp, &target) } else { imp.media_for(&target) };
+             Some((id, kind, media?))
+         })
+-        .collect::<Option<Vec<_>>>()
+-        .unwrap_or_default();
+-    s.kind = ShapeKind::Opaque { xml: part.keep(e), preview, label, parts };
+-    s
++        .collect()
+ }
+ 
+ /// The preview picture of an old-style embedded object (`p:oleObj spid` with no `p:pic`): the
+diff --git a/crates/pptx/src/write/shapes.rs b/crates/pptx/src/write/shapes.rs
+index 851323f7f..d52be2332 100644
+--- a/crates/pptx/src/write/shapes.rs
++++ b/crates/pptx/src/write/shapes.rs
+@@ -899,7 +899,7 @@ fn opaque(
+     // Kept XML is written back as it was when every part it references was kept too, with those
+     // parts re-added under this slide's relationship ids.
+     if let Ok(doc) = crate::package::parse(xml.as_bytes())
+-        && matches!(doc.root.local(), "graphicFrame" | "sp" | "grpSp" | "cxnSp")
++        && matches!(doc.root.local(), "graphicFrame" | "sp" | "grpSp" | "cxnSp" | "AlternateContent")
+     {
+         let mut part_map: std::collections::HashMap<&str, (&str, crate::MediaId)> = std::collections::HashMap::new();
+         for (id, kind, m) in parts {
+@@ -915,10 +915,17 @@ fn opaque(
+         {
+             let mut root = doc.root;
+             set_rel_ids(&mut root, &ids, 0);
+-            place(&mut root, s);
+-            ole_fallback(&mut root, x, o, preview);
+             let id = cx.id_for(s);
+-            set_cnvpr_id(&mut root, id);
++            if root.is(Local("AlternateContent")) {
++                place_ink(&mut root, s);
++                for form in root.elements_mut() {
++                    set_cnvpr_id(form, id);
++                }
++            } else {
++                place(&mut root, s);
++                ole_fallback(&mut root, x, o, preview);
++                set_cnvpr_id(&mut root, id);
++            }
+             w.raw(&root.to_xml());
+             return;
+         }
+@@ -973,19 +980,40 @@ fn shape_with_id(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Sha
+     }
+ }
+ 
++fn find<'a>(e: &'a mut craft_xml::El, names: &[&str]) -> Option<&'a mut craft_xml::El> {
++    match names {
++        [] => Some(e),
++        [first, rest @ ..] => find(e.elements_mut().find(|c| c.is(Local(first)))?, rest),
++    }
++}
++
++/// Ink and the picture of it: the shape has the place of the picture, which is a little larger than
++/// the ink, so the ink follows the picture.
++fn place_ink(root: &mut craft_xml::El, s: &Shape) {
++    let Some(picture) = find(root, &["Fallback", "pic"]) else { return };
++    let was = find(picture, &["spPr", "xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0);
++    place(picture, s);
++    let Some(ink) = find(root, &["Choice", "contentPart"]) else { return };
++    let mut moved = Shape { xfrm: None, ..s.clone() };
++    if let (Some(was), Some(now)) = (was.filter(|x| x.w > 0.0 && x.h > 0.0), s.xfrm)
++        && was != now
++        && let Some(at) = find(ink, &["xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0)
++    {
++        let (sx, sy) = (now.w / was.w, now.h / was.h);
++        moved.xfrm = Some(Xfrm { x: now.x + (at.x - was.x) * sx, y: now.y + (at.y - was.y) * sy, w: at.w * sx, h: at.h * sy, ..now });
++    }
++    place(ink, &moved);
++}
++
+ /// Kept XML has the place, name and alternative text the object had when it was read: give it the
+ /// ones it has now.
+ fn place(root: &mut craft_xml::El, s: &Shape) {
+-    fn find<'a>(e: &'a mut craft_xml::El, names: &[&str]) -> Option<&'a mut craft_xml::El> {
+-        match names {
+-            [] => Some(e),
+-            [first, rest @ ..] => find(e.elements_mut().find(|c| c.is(Local(first)))?, rest),
+-        }
+-    }
+     let nv = match root.local() {
+         "graphicFrame" => "nvGraphicFramePr",
+         "grpSp" => "nvGrpSpPr",
+         "cxnSp" => "nvCxnSpPr",
++        "pic" => "nvPicPr",
++        "contentPart" => "nvContentPartPr",
+         _ => "nvSpPr",
+     };
+     if let Some(p) = find(root, &[nv, "cNvPr"]) {
+@@ -999,7 +1027,7 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
+         }
+     }
+     let at: &[&str] = match root.local() {
+-        "graphicFrame" => &["xfrm"],
++        "graphicFrame" | "contentPart" => &["xfrm"],
+         "grpSp" => &["grpSpPr", "xfrm"],
+         _ => &["spPr", "xfrm"],
+     };
+diff --git a/crates/pptx/tests/it/ink.rs b/crates/pptx/tests/it/ink.rs
+new file mode 100644
+index 000000000..1bd410c28
+--- /dev/null
++++ b/crates/pptx/tests/it/ink.rs
+@@ -0,0 +1,103 @@
++//! Ink drawn with a pen, which PowerPoint saves next to a picture of it.
++
++use super::common;
++
++use common::{deck, export, import, part, rewrite};
++use craft_pptx::{Shape, ShapeKind, Xfrm};
++
++const OFF: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
++const XFRM: &str = r#"<a:xfrm><a:off x="1270000" y="1270000"/><a:ext cx="2540000" cy="1270000"/></a:xfrm>"#;
++
++/// A slide with `shapes`, `after` its shape tree, and parts: (relationship, type, name, content type, data).
++fn pptx(shapes: &str, after: &str, parts: &[(&str, &str, &str, &str, &str)]) -> Vec<u8> {
++    let rels: String = parts.iter().map(|(id, ty, name, ..)| format!(r#"<Relationship Id="{id}" Type="{OFF}/{ty}" Target="../{name}"/>"#)).collect();
++    let types: String = parts.iter().map(|(_, _, name, ct, _)| format!(r#"<Override PartName="/ppt/{name}" ContentType="{ct}"/>"#)).collect();
++    let extra: Vec<(String, &str)> = parts.iter().map(|(_, _, name, _, data)| (format!("ppt/{name}"), *data)).collect();
++    let extra: Vec<(&str, &str)> = extra.iter().map(|(name, data)| (name.as_str(), *data)).collect();
++    let mut p = deck();
++    if p.slides.is_empty() {
++        common::add_slide(&mut p);
++    }
++    rewrite(
++        &export(&p),
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            Some(match name {
++                "ppt/slides/slide1.xml" => s.replace("</p:spTree>", &format!("{shapes}</p:spTree>{after}")).into_bytes(),
++                "ppt/slides/_rels/slide1.xml.rels" => s.replace("</Relationships>", &format!("{rels}</Relationships>")).into_bytes(),
++                "[Content_Types].xml" => s.replace("</Types>", &format!("{types}</Types>")).into_bytes(),
++                _ => data.to_vec(),
++            })
++        },
++        &extra,
++    )
++}
++
++fn picture(id: u32, name: &str, nvpr: &str, sppr: &str) -> String {
++    format!(
++        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{name}"/><p:cNvPicPr/><p:nvPr>{nvpr}</p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="rIdPic"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{XFRM}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{sppr}</p:spPr></p:pic>"#
++    )
++}
++
++const PICTURE: (&str, &str, &str, &str, &str) = ("rIdPic", "image", "media/shown.png", "image/png", "a picture");
++
++fn last(p: &craft_pptx::Presentation) -> &Shape {
++    p.slides[0].shapes.last().unwrap()
++}
++
++/// The part of `pptx` the slide names as `rid`, as text, with its content type.
++fn target(pptx: &[u8], rid: &str) -> (String, String) {
++    let rels = part(pptx, "ppt/slides/_rels/slide1.xml.rels");
++    let rel = rels.split("<Relationship ").find(|r| r.contains(&format!("Id=\"{rid}\""))).unwrap();
++    let name = rel.split("Target=\"../").nth(1).unwrap().split('"').next().unwrap();
++    let pkg = craft_opc::Package::open(pptx, &craft_pptx::LIMITS).unwrap();
++    let types = String::from_utf8(pkg.get("[Content_Types].xml").unwrap().to_vec()).unwrap();
++    let ty = types.split("<Override ").find(|t| t.contains(&format!("\"/ppt/{name}\""))).unwrap_or_default().to_string();
++    (part(pptx, &format!("ppt/{name}")), ty)
++}
++
++/// The value of the first `attr` after `from` in `xml`.
++fn value<'a>(xml: &'a str, from: &str, attr: &str) -> &'a str {
++    let at = &xml[xml.find(from).unwrap_or_else(|| panic!("no {from} in {xml}"))..];
++    at.split(&format!("{attr}=\"")).nth(1).unwrap().split('"').next().unwrap()
++}
++
++/// Ink as PowerPoint writes it: the strokes in a part of their own, and a picture of them.
++fn ink() -> Vec<u8> {
++    let shape = format!(
++        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"><mc:Choice Requires="p14"><p:contentPart p14:bwMode="auto" r:id="rIdInk"><p14:nvContentPartPr><p14:cNvPr id="5" name="Ink 4"/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr><p14:xfrm><a:off x="1397000" y="1397000"/><a:ext cx="2286000" cy="1016000"/></p14:xfrm></p:contentPart></mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
++        picture(5, "Ink 4", "", "")
++    );
++    pptx(&shape, "", &[PICTURE, ("rIdInk", "customXml", "ink/ink1.xml", "application/inkml+xml", "<ink>strokes</ink>")])
++}
++
++#[test]
++fn ink_is_kept_with_its_picture() {
++    let p = import(&ink());
++    let ShapeKind::Opaque { preview, label, .. } = &last(&p).kind else { panic!("{:?}", last(&p).kind) };
++    assert_eq!(label, "Ink");
++    assert_eq!(p.media.iter().find(|m| Some(m.id) == *preview).unwrap().data.as_slice(), b"a picture");
++    let saved = export(&p);
++    let slide = part(&saved, "ppt/slides/slide1.xml");
++    let (strokes, ty) = target(&saved, value(&slide, "<p:contentPart", "r:id"));
++    assert_eq!(strokes, "<ink>strokes</ink>");
++    assert!(ty.contains("application/inkml+xml"), "{ty}");
++    assert_eq!(target(&saved, value(&slide, "<mc:Fallback", "r:embed")).0, "a picture");
++    // Both forms are the same object.
++    assert_eq!(value(&slide, "<p14:cNvPr", "id"), value(&slide, "<mc:Fallback", "id"));
++    let again = import(&saved);
++    assert_eq!((&last(&again).name, last(&again).xfrm), (&last(&p).name, last(&p).xfrm));
++    assert!(matches!(last(&again).kind, ShapeKind::Opaque { .. }));
++}
++
++#[test]
++fn moved_ink_takes_its_strokes_along() {
++    let mut p = import(&ink());
++    let slide = std::sync::Arc::make_mut(&mut p.slides[0]);
++    // From (100, 100) and 200 × 100 to twice the size, 100 further down.
++    slide.shapes.last_mut().unwrap().xfrm = Some(Xfrm::new(100.0, 200.0, 400.0, 200.0));
++    let slide = part(&export(&p), "ppt/slides/slide1.xml");
++    let at = |of: &str| ["x", "y", "cx", "cy"].map(|a| value(&slide, of, a).parse::<i64>().unwrap() / 12_700);
++    assert_eq!(at("<mc:Fallback"), [100, 200, 400, 200]);
++    assert_eq!(at("<p14:xfrm"), [120, 220, 360, 160]);
++}
+diff --git a/crates/pptx/tests/it/main.rs b/crates/pptx/tests/it/main.rs
+index 3c5df5eaf..d6dae05e0 100644
+--- a/crates/pptx/tests/it/main.rs
++++ b/crates/pptx/tests/it/main.rs
+@@ -5,6 +5,7 @@ mod common;
+ 
+ mod aspect_locks;
+ mod comments;
++mod ink;
+ mod notes;
+ mod read;
+ mod timing;
