@@ -5,6 +5,7 @@ La tienda firma gratis los paquetes MSIX, así que Windows no avisa al instalarl
 ## El paquete
 
 - `packaging/microsoft-store/package.ps1` envuelve, sin recompilar, el ZIP de una ejecución de `windows-mac.yml` que ha pasado. `test.ps1` lo instala con un certificado de prueba, pasa `--check-package` dentro, abre una presentación desde Windows, la cambia, guarda una copia, hace las capturas de la ficha y lo desinstala. `microsoft-store.yml` hace las dos cosas y pasa las pruebas de Microsoft. No envía nada.
+- Las capturas usan «Un jardín para las abejas» (`examples/`), la presentación de la [web de Posy](https://frandavid100.github.io/posy/petal-es.html), en el naranja de Petal.
 - `identity.json` tiene valores de prueba. Los buenos son los tres de **Product identity** en Partner Center y el nombre reservado, copiados tal cual.
 - Las versiones de la tienda son cuatro números que siempre suben: alpha.3-windows.1 es 1.0.31.0 y beta.1-windows.1, 1.0.10011.0. Falta la regla de la versión final.
 - Preferencias y copias de recuperación van a la carpeta del paquete (`%LOCALAPPDATA%\Packages\…\LocalCache`), y Windows las borra al desinstalar. Las presentaciones no se tocan.
@@ -55,7 +56,7 @@ Petal es un proyecto independiente, sin relación con Microsoft. PowerPoint es u
 1. Escribe directamente en la diapositiva
 2. Crea gráficos y edita los que ya trae un archivo
 3. Escribe en las tablas, con tema claro u oscuro
-4. Combina formas y texto
+4. Coloca las imágenes donde quieras
 
 ## Ficha en inglés
 
@@ -93,4 +94,4 @@ Petal is an independent project, not related to Microsoft. PowerPoint is a trade
 1. Write directly on the slide
 2. Create charts and edit the ones a file already has
 3. Write in tables, in light or dark style
-4. Combine shapes and text
+4. Place pictures wherever you want

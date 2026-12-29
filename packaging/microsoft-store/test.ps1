@@ -1,7 +1,7 @@
 # Instala el paquete de la tienda como lo haría Windows, usa Petal dentro, hace las capturas de la
 # ficha y lo desinstala. Solo para máquinas de usar y tirar: acepta un certificado de prueba y
 # escribe en el escritorio. Sale de tools/test_msix.ps1 de Leaf.
-# Uso: test.ps1 MUESTRAS (los vídeos y sonidos de packaging/samples.sh y las presentaciones de presentation.py)
+# Uso: test.ps1 MUESTRAS (los vídeos y sonidos de packaging/samples.sh y las presentaciones de examples)
 param([Parameter(Mandatory)][string]$Samples, [string]$Output = "$PSScriptRoot/../../dist/store")
 $ErrorActionPreference = 'Stop'
 $Output = (Resolve-Path $Output).Path
@@ -142,7 +142,8 @@ Get-Process petal | Select-Object Id, MainWindowTitle | Format-Table | Out-Strin
 # 3. Cambiar el título, esperar la copia de recuperación y guardar con el diálogo de Windows.
 [void][Shell]::SetForegroundWindow($window.MainWindowHandle)
 Start-Sleep 1
-Send '{TAB}'
+# Lo primero es el dibujo del fondo; lo segundo, el título.
+Send '{TAB}'; Send '{TAB}'
 Send 'Guardado ' 3
 Save-Screen '3-cambiada'
 [void](Wait-For { Get-ChildItem "$private\recovery\*.deckcraft" -ErrorAction SilentlyContinue } 'la copia de recuperación, en la carpeta del paquete' 60)
@@ -181,28 +182,28 @@ function Open-Example([string]$Language, [string]$Path, [string]$Theme) {
 }
 function Close-Example { Get-Process petal | Stop-Process -Force; Start-Sleep 2; Remove-Item "$private\recovery" -Recurse -Force -ErrorAction SilentlyContinue }
 foreach ($language in 'en', 'es') {
-    $name = @{ en = 'Greener streets'; es = 'Calles verdes' }[$language]
+    $name = @{ en = 'A garden for bees'; es = 'Un jardín para las abejas' }[$language]
     # Una carpeta corta: la ruta sale debajo del título.
     $folder = @{ en = 'C:\Presentations'; es = 'C:\Presentaciones' }[$language]
     New-Item $folder -ItemType Directory -Force | Out-Null
     $path = Join-Path $folder "$name.pptx"
     Copy-Item "$Samples\$language.pptx" $path
     Open-Example $language $path 'light'
-    [Shell]::Click(560, 390); Start-Sleep 1
+    [Shell]::Click(534, 326); Start-Sleep 1
     [Shell]::Move(1590, 450); Start-Sleep 2
     Save-Screen "ficha-$language-1"
     Send '{ESC}'; Send '{ESC}'; Send '{PGDN}'; Send '{PGDN}' 2
-    [Shell]::Click(920, 470); Start-Sleep 1
+    [Shell]::Click(714, 490); Start-Sleep 1
     [Shell]::Move(1590, 450); Start-Sleep 2
     Save-Screen "ficha-$language-2"
-    Send '{ESC}'; Send '{PGDN}'; Send '{PGDN}' 2
-    [Shell]::Click(480, 430); Start-Sleep 1
+    Send '{ESC}'; Send '{PGUP}' 2
+    [Shell]::Click(1293, 386); Start-Sleep 1
     [Shell]::Move(1590, 450); Start-Sleep 2
     Save-Screen "ficha-$language-4"
     Close-Example
     Open-Example $language $path 'dark'
     Send '{PGDN}'; Send '{PGDN}'; Send '{PGDN}' 2
-    [Shell]::Click(720, 400); Start-Sleep 1; [Shell]::Click(720, 400); Start-Sleep 1
+    [Shell]::Click(809, 377); Start-Sleep 1; [Shell]::Click(809, 377); Start-Sleep 1
     [Shell]::Move(1590, 450); Start-Sleep 2
     Save-Screen "ficha-$language-3"
     Close-Example
