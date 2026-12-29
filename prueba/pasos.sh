@@ -14,3 +14,17 @@ print('GUARDADO', [s.text_frame.text for s in p.slides[0].shapes])
 P
 abrir; foto reabierta
 find ~/.var/app/$id -type f | head -20
+# La protegida con contraseña.
+flatpak kill $id; sleep 3
+abrir protegida; foto contrasena
+xdotool type --delay 90 secreto; xdotool key Return; sleep 6; foto protegida
+xdotool mousemove 569 451; sleep .4; xdotool click --repeat 2 --delay 120 1; sleep 1.5
+xdotool key End; xdotool type --delay 90 ' editada'; sleep 1.5
+xdotool key Escape; xdotool key ctrl+s; sleep 5; xdotool key F5; sleep 4; foto presentada; xdotool key Escape; sleep 2
+python3 - <<'P'
+import os, io, msoffcrypto
+from pptx import Presentation
+f=msoffcrypto.OfficeFile(open(os.path.expanduser('~/Documentos/protegida.pptx'),'rb'))
+assert f.is_encrypted(); f.load_key(password='secreto'); b=io.BytesIO(); f.decrypt(b)
+print('GUARDADO CON CONTRASEÑA', [s.text_frame.text for s in Presentation(b).slides[0].shapes])
+P

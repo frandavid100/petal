@@ -7,3 +7,5 @@ p.save('sin.pptx')
 s=p.slides.add_slide(p.slide_layouts[5]); s.shapes.title.text='Vídeo'
 s.shapes.add_movie('v.mp4',I(2),I(2),I(6),I(3.4),mime_type='video/mp4')
 p.save('prueba.pptx')
+from msoffcrypto.format.ooxml import OOXMLFile
+OOXMLFile(open('prueba.pptx','rb')).encrypt('secreto', open('protegida.pptx','wb'))

@@ -22,7 +22,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends flatpak flatpak-builder libarchive-tools appstream bubblewrap xvfb \
             xauth dbus-x11 dbus-user-session imagemagick openbox xdotool librsvg2-common gnupg jq desktop-file-utils ostree ffmpeg
-          pip install --break-system-packages python-pptx
+          pip install --break-system-packages python-pptx msoffcrypto-tool
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       - name: Paquete
         run: |
@@ -42,7 +42,7 @@ jobs:
             ldd /app/extra/petal/bin/petal | grep "not found"; true'
           mkdir -p ~/Documentos trabajo; cd trabajo
           ffmpeg -v error -f lavfi -i testsrc=size=640x360:rate=15:duration=20 -f lavfi -i sine=duration=20 -c:v libx264 -c:a aac -pix_fmt yuv420p v.mp4
-          python3 ../prueba/deck.py; cp prueba.pptx ~/Documentos/
+          python3 ../prueba/deck.py; cp prueba.pptx protegida.pptx ~/Documentos/
           ls -A ~ > antes
           xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash ../prueba/usar.sh
           ls -A ~ > despues; diff antes despues || true
