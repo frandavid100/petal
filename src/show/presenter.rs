@@ -10,7 +10,7 @@ use deckcraft_anim::ShowState;
 use deckcraft_engine::model::{Presentation, TextBody, text::Bullet};
 use gtk::{gdk, glib, pango, prelude::*};
 
-use super::{Picture, Show, Stage, frame};
+use super::{Picture, Show, Stage, controls::Controls, frame};
 use crate::{
     drawing::{self, Lane},
     preferences, t, ui,
@@ -23,6 +23,7 @@ const NOTES_KEY: &str = "presenter-notes-size";
 pub struct Presenter {
     pub window: gtk::Window,
     stage: Stage,
+    controls: Rc<Controls>,
     ending: gtk::Label,
     next: Stage,
     next_ending: gtk::Label,
@@ -154,6 +155,7 @@ impl Presenter {
         let size = preferences::read(NOTES_KEY).parse().unwrap_or(NOTES.1);
         let this = Rc::new(Self {
             window,
+            controls: Controls::new(show, &stage),
             stage,
             ending,
             next,
@@ -221,6 +223,7 @@ impl Presenter {
     /// Pone la vista al día en cada fotograma. Lo que no ha cambiado no se toca.
     pub fn update(self: &Rc<Self>, show: &Show, picture: Picture, time: f64) {
         self.stage.set_picture(picture);
+        self.controls.update(show, time);
         self.black.set_active(show.blank.get());
         let second = (time - show.began.get()).max(0.0) as i64;
         if self.second.replace(second) != second {
@@ -334,7 +337,7 @@ fn slide(ratio: f64, ending: &str) -> (Stage, gtk::Label, gtk::AspectFrame) {
     (stage, label, shape)
 }
 
-fn duration(seconds: i64) -> String {
+pub fn duration(seconds: i64) -> String {
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
         format!("{hours}:{minutes:02}:{seconds:02}")

@@ -50,11 +50,17 @@ pub enum Pick {
 
 pub struct Under {
     pub shapes: Vec<HitShape>,
+    top: Option<usize>,
     shown: Vec<bool>,
     pub pick: Pick,
 }
 
 impl Under {
+    /// El objeto que está más arriba.
+    pub fn top(&self) -> Option<ShapeId> {
+        self.top.map(|i| self.shapes[i].id)
+    }
+
     pub fn shows(&self, id: ShapeId) -> bool {
         let at = self.shapes.iter().position(|h| h.id == id);
         at.is_none_or(|i| self.shown[i])
@@ -88,6 +94,7 @@ pub fn under(
     });
     let mut under = Under {
         shapes: shapes.collect(),
+        top: None,
         shown: states
             .iter()
             .zip(&placed.shapes)
@@ -133,6 +140,7 @@ pub fn under(
             }
         }
     };
+    under.top = top;
     under
 }
 

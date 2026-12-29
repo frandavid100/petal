@@ -1,11 +1,12 @@
 //! La presentación a pantalla completa. El orden, los pasos y las animaciones los lleva
 //! `deckcraft-anim`; aquí se dibuja cada fotograma y se atienden el teclado y el ratón.
+mod controls;
 mod media;
 mod presenter;
 mod stream;
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -13,6 +14,7 @@ use std::{
 };
 
 use adw::subclass::prelude::*;
+use controls::Controls;
 use deckcraft_anim::{
     AnimState, Click, Layer, ShowAction, ShowState, Source, Timeline, transition_frame,
     uses_slide_parts,
@@ -290,6 +292,7 @@ pub struct Show {
     ready: RefCell<Option<((usize, usize, u32), gdk::Texture)>>,
     backdrop: RefCell<Option<((usize, u32), gdk::Texture)>>,
     player: Rc<Player>,
+    controls: OnceCell<Rc<Controls>>,
     cues: RefCell<Cues>,
     /// Se ha entrado en una diapositiva y falta preparar sus vídeos y sonidos.
     entered: Cell<bool>,
@@ -348,6 +351,7 @@ pub fn start(
         stage,
         ending,
         player: Player::new(doc.clone(), folder),
+        controls: OnceCell::new(),
         cues: RefCell::new(Cues::new(&doc, &Timeline::default(), &state)),
         entered: Cell::new(false),
         unstarted: Cell::new(false),
@@ -380,6 +384,7 @@ pub fn start(
         (cookie > 0).then_some((app, cookie))
     });
     show.connect_input(&show.window, &show.stage);
+    let _ = show.controls.set(Controls::new(&show, &show.stage));
     show.enter(show.state.borrow().slide, None, now());
     // El reloj de los fotogramas es el dueño de la presentación mientras la ventana existe.
     let clock = show.clone();
@@ -562,6 +567,36 @@ impl Show {
         let page = stage.page();
         let k = self.doc.slide_size.width / f64::from(page.width()).max(1.0);
         Point::new((x - f64::from(page.x())) * k, (y - f64::from(page.y())) * k)
+    }
+
+    /// La diapositiva se ve y no está cambiando.
+    fn still(&self) -> bool {
+        !self.blank.get() && self.transition.borrow().is_none() && !self.state.borrow().ended
+    }
+
+    /// El vídeo o sonido que hay en ese punto y se puede reproducir.
+    fn clip_at(&self, at: Point) -> Option<ShapeId> {
+        self.player.full_screen().or_else(|| {
+            let top = self.under(at).top()?;
+            self.look.borrow().playable.contains(&top).then_some(top)
+        })
+    }
+
+    /// Lo que ocupa un vídeo o un sonido en `stage`.
+    fn area(&self, stage: &Stage, id: ShapeId) -> graphene::Rect {
+        let page = stage.page();
+        let placed = self.placed.borrow();
+        let shape = placed.shapes.iter().find(|s| s.id == id);
+        let Some(shape) = shape.filter(|_| self.player.full_screen() != Some(id)) else {
+            return page;
+        };
+        let k = f64::from(page.width()) / self.doc.slide_size.width.max(1.0);
+        graphene::Rect::new(
+            page.x() + (shape.rect.x0 * k) as f32,
+            page.y() + (shape.rect.y0 * k) as f32,
+            (shape.rect.width() * k) as f32,
+            (shape.rect.height() * k) as f32,
+        )
     }
 
     /// Lo que hay en ese punto de la diapositiva.
@@ -809,6 +844,9 @@ impl Show {
             presenter.update(self, own, time);
         }
         self.stage.set_picture(picture);
+        if let Some(controls) = self.controls.get() {
+            controls.update(self, time);
+        }
     }
 
     /// Empieza, pausa o detiene los vídeos y sonidos que toquen.

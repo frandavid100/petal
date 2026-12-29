@@ -283,6 +283,8 @@ struct Voice {
     over: Cell<bool>,
     missing: Cell<bool>,
     volume: Cell<f64>,
+    /// A dónde se ha llevado con los controles, desde el principio.
+    target: Cell<Option<f64>>,
     /// Por dónde iba y cuándo se movió por última vez.
     seen: Cell<(f64, f64)>,
 }
@@ -321,6 +323,11 @@ impl Voice {
             stream.seek(start);
             return;
         }
+        if let Some(target) = self.target.take() {
+            self.begun.set(true);
+            stream.seek(seconds(self.first() + target));
+            return;
+        }
         if self.wanted.get() != self.running.get() {
             self.running.set(self.wanted.get());
             if self.wanted.get() {
@@ -338,10 +345,7 @@ impl Voice {
             self.seen.set((at, time));
         }
         // Sin saber cuánto dura no se puede recortar el final.
-        let last = stream
-            .duration()
-            .map(|d| d.nseconds() as f64 / 1e9 - f64::from(self.clip.trim_end_ms) / 1000.0);
-        let last = last.filter(|last| *last > self.first());
+        let last = self.last(stream);
         let trimmed = self.clip.trim_end_ms > 0 && last.is_some_and(|last| at >= last);
         if stream.ended() || trimmed {
             if self.clip.loop_play {
@@ -357,6 +361,24 @@ impl Voice {
             }
         }
         self.loudness(gain(&self.clip, at - self.first(), last.map(|l| l - at)));
+    }
+
+    /// Dónde acaba, contando el recorte.
+    fn last(&self, stream: &Stream) -> Option<f64> {
+        let whole = stream.duration()?.nseconds() as f64 / 1e9;
+        Some(whole - f64::from(self.clip.trim_end_ms) / 1000.0).filter(|l| *l > self.first())
+    }
+
+    fn status(&self) -> Option<Status> {
+        let stream = self.stream.get().filter(|_| !self.broken())?;
+        let at = || Some(stream.position()?.nseconds() as f64 / 1e9 - self.first());
+        let length = self.last(stream).map_or(0.0, |last| last - self.first());
+        let at = self.target.get().or_else(at).unwrap_or(0.0);
+        Some(Status {
+            playing: self.wanted.get(),
+            at: at.clamp(0.0, length),
+            length,
+        })
     }
 
     fn loudness(&self, gain: f64) {
@@ -389,6 +411,13 @@ fn gain(clip: &MediaClip, done: f64, left: Option<f64>) -> f64 {
     };
     let out = left.map_or(1.0, |left| ramp(left, clip.fade_out_ms));
     clip.volume.clamp(0.0, 1.0) * ramp(done, clip.fade_in_ms) * out
+}
+
+/// Cómo va un vídeo o un sonido, en segundos y sin lo recortado.
+pub struct Status {
+    pub playing: bool,
+    pub at: f64,
+    pub length: f64,
 }
 
 /// Qué se ve de los vídeos y sonidos de la diapositiva.
@@ -528,6 +557,7 @@ impl Player {
             over: Cell::new(false),
             missing: Cell::new(false),
             volume: Cell::new(-1.0),
+            target: Cell::new(None),
             seen: Cell::new((0.0, 0.0)),
         });
         self.fetch(clip.media);
@@ -645,6 +675,17 @@ impl Player {
             }
             _ => None,
         })
+    }
+
+    pub fn status(&self, id: ShapeId) -> Option<Status> {
+        self.voice(id, Voice::status).flatten()
+    }
+
+    pub fn seek(&self, id: ShapeId, to: f64) {
+        self.voice(id, |v| {
+            v.over.set(false);
+            v.target.set(Some(to));
+        });
     }
 
     pub fn frame(&self, id: ShapeId) -> Option<gdk::Texture> {
