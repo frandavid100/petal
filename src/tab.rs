@@ -713,6 +713,7 @@ impl Tab {
         let uid = self.uid.get();
         self.canvas.refresh();
         self.canvas.show_pins();
+        self.canvas.update_reading();
         self.sidebar.sync();
         self.toolbar.sync();
         for (action, command) in &self.gates {

@@ -2406,6 +2406,7 @@ dependencies = [
  "quick-xml",
  "roxmltree",
  "serde_json",
+ "unicode-segmentation",
  "zip",
 ]
 

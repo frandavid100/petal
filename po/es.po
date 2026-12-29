@@ -1205,3 +1205,6 @@ msgstr "Detalles de algunos objetos"
 
 msgid "Petal leaves out or changes these parts of the presentation when saving it."
 msgstr "Petal omite o cambia estas partes de la presentación al guardarla."
+
+msgid "Title"
+msgstr "Título"
