@@ -142,11 +142,23 @@ async fn write(
         let bytes = make()?;
         // Se escribe en el archivo de verdad: a través de un enlace, GIO lo vacía antes de
         // escribir y un fallo a medias lo estropearía.
-        let path = path.canonicalize().unwrap_or(path);
+        let path = path.canonicalize().map_or(path, plain);
         replace(&path, &bytes, gio::FileCreateFlags::NONE).map_err(|e| e.message().to_string())
     })
     .await
     .map_err(|_| "se interrumpió la escritura".to_string())?
+}
+
+/// Windows da las rutas completas con un prefijo (`\\?\`) que GIO no entiende.
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_str().and_then(|p| p.strip_prefix(r"\\?\"));
+    match text {
+        Some(text) => match text.strip_prefix(r"UNC\") {
+            Some(shared) => format!(r"\\{shared}").into(),
+            None => text.into(),
+        },
+        None => path,
+    }
 }
 
 /// Escribe en un archivo aparte, que ocupa el sitio del anterior solo si está completo.
@@ -179,7 +191,16 @@ pub fn presentations() -> gio::ListStore {
 pub fn images() -> gio::ListStore {
     let filter = gtk::FileFilter::new();
     filter.set_name(Some(t!("Images")));
-    filter.add_mime_type("image/*");
+    if cfg!(any(windows, target_os = "macos")) {
+        // Sus diálogos eligen por la extensión.
+        for suffix in [
+            "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "svg", "emf", "wmf", "ico",
+        ] {
+            filter.add_suffix(suffix);
+        }
+    } else {
+        filter.add_mime_type("image/*");
+    }
     list(filter)
 }
 
@@ -259,6 +280,9 @@ pub fn folder_label(path: &Path) -> String {
     let Some(folder) = real.as_deref().and_then(Path::parent) else {
         return String::new();
     };
+    if cfg!(windows) {
+        return folder.display().to_string();
+    }
     match folder.strip_prefix(gtk::glib::home_dir()) {
         Ok(inside) if inside.as_os_str().is_empty() => "~".into(),
         Ok(inside) => format!("~/{}", inside.display()),
@@ -285,6 +309,14 @@ mod tests {
             PathBuf::from("/a/b.PPTX")
         );
         assert!(copy_name(Path::new("/a/Informe.ppt")).starts_with("Informe ("));
+    }
+
+    #[test]
+    fn windows_paths_lose_their_prefix() {
+        let plain = |path: &str| plain(path.into()).display().to_string();
+        assert_eq!(plain(r"\\?\C:\a\ñ.pptx"), r"C:\a\ñ.pptx");
+        assert_eq!(plain(r"\\?\UNC\casa\a.pptx"), r"\\casa\a.pptx");
+        assert_eq!(plain("/a/b.pptx"), "/a/b.pptx");
     }
 
     #[test]

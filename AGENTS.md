@@ -11,6 +11,7 @@
 - `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos.
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
+- Windows y Mac: versiones ocasionales y experimentales, como en Leaf. `windows-mac.yml` compila, empaqueta y prueba (a mano, o en las propuestas que tocan los paquetes); `publish-windows-mac.yml` publica una ejecución a mano de `main` que haya pasado. Si se repite para la misma versión, sube `SEQUENCE` en `packaging/package.py`.
 
 | Archivo | Qué hace |
 | --- | --- |
@@ -33,9 +34,12 @@
 | `show.rs`, `hits.rs` | Presentar a pantalla completa, y qué hay debajo del puntero |
 | `show/presenter.rs` | Vista del orador en la segunda pantalla |
 | `show/media.rs`, `show/stream.rs` | Vídeos y sonidos al presentar: cuándo suenan y cómo se ven, y su reproducción con GStreamer |
+| `show/loose.rs` | El archivo temporal de un vídeo |
 | `show/controls.rs` | Controles que salen al mover el puntero sobre un vídeo o un sonido |
 | `files.rs` | Abrir, guardar, PDF |
 | `passwords.rs` | Abrir, proteger y desproteger archivos con contraseña. Solo está en memoria (`Tab::password`); las copias de recuperación de un archivo protegido se escriben ya cifradas |
+| `platform.rs` | Lo que en Windows y en Mac va con el programa: idioma, tipos de letra, diccionarios y GStreamer |
+| `check.rs` | `petal --check-package`: prueba un paquete abriendo, editando, guardando y reproduciendo |
 | `print.rs` | Imprimir con el diálogo del sistema |
 
 ## De otras aplicaciones

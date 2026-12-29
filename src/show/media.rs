@@ -4,9 +4,6 @@
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
-    fs::File,
-    io::Write,
-    os::fd::AsRawFd,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -20,7 +17,7 @@ use deckcraft_engine::{
 };
 use gtk::{gdk, gio, glib};
 
-use super::stream::Stream;
+use super::{loose::Loose, stream::Stream};
 
 /// Lo que se espera a un vídeo o sonido que no avanza antes de seguir sin él, en segundos.
 const STALLED: f64 = 5.0;
@@ -235,27 +232,11 @@ fn linked(link: &str, folder: Option<&Path>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Un archivo sin nombre con esos datos: GStreamer solo abre archivos, y así no queda nada suelto
-/// aunque Petal se cierre de golpe.
-fn unnamed(data: &[u8]) -> std::io::Result<File> {
-    let folder = glib::user_cache_dir();
-    std::fs::create_dir_all(&folder)?;
-    let path = folder.join(format!("petal-media-{}", glib::uuid_string_random()));
-    let mut file = File::options()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    std::fs::remove_file(&path)?;
-    file.write_all(data)?;
-    Ok(file)
-}
-
 #[derive(Clone)]
 enum Source {
     Loading,
-    /// Se conserva abierto mientras dure la presentación: su ruta vale mientras lo esté.
-    Open(Rc<File>),
+    /// Se conserva mientras dure la presentación: su ruta vale hasta que se suelta.
+    Open(Rc<Loose>),
     Linked(PathBuf),
     Missing,
 }
@@ -432,8 +413,9 @@ pub struct Look {
 pub struct Player {
     doc: Arc<Presentation>,
     folder: Option<PathBuf>,
-    sources: RefCell<HashMap<MediaId, Source>>,
+    // Antes que los archivos: Windows no borra uno que se está reproduciendo.
     voices: RefCell<Vec<Voice>>,
+    sources: RefCell<HashMap<MediaId, Source>>,
     slide: Cell<Option<usize>>,
 }
 
@@ -579,7 +561,7 @@ impl Player {
             Some(item) if !item.data.is_empty() => {
                 let (data, this) = (item.data.clone(), Rc::downgrade(self));
                 glib::spawn_future_local(async move {
-                    let file = gio::spawn_blocking(move || unnamed(&data)).await;
+                    let file = gio::spawn_blocking(move || Loose::new(&data)).await;
                     let Some(this) = this.upgrade() else { return };
                     let source = match file {
                         Ok(Ok(file)) => Source::Open(Rc::new(file)),
@@ -608,9 +590,7 @@ impl Player {
     fn give(&self, media: MediaId, source: &Source) {
         let path = match source {
             Source::Loading => return,
-            Source::Open(file) => {
-                Some(PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())))
-            }
+            Source::Open(file) => Some(file.path()),
             Source::Linked(path) => Some(path.clone()),
             Source::Missing => None,
         };

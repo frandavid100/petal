@@ -21,6 +21,8 @@
 
 Download the `.flatpak` for x86_64 from [Releases](https://github.com/frandavid100/petal/releases) and open it with your software manager, or run `flatpak install --user` with the path of the file. It needs [Flathub](https://flathub.org/setup) for the GNOME runtime. To update, install the newer file.
 
+There are also occasional, experimental versions for Windows and for Macs with an Apple chip, on the same page. Only automatic checks have run on them: nobody has tried them by hand.
+
 ## Your files
 
 Petal is in alpha. It has opened, edited, saved and reopened 1,215 real presentations without crashing, but it does not keep everything PowerPoint can store: macros, for example.

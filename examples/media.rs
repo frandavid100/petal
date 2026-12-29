@@ -4,15 +4,13 @@
 #[path = "../src/show/stream.rs"]
 mod stream;
 
-use std::{path::Path, process::ExitCode, thread::sleep, time::Duration};
+use std::{process::ExitCode, thread::sleep, time::Duration};
 
 fn main() -> ExitCode {
     gtk::init().expect("hace falta una pantalla");
     let mut failed = false;
     for path in std::env::args().skip(1) {
-        let path = Path::new(&path)
-            .canonicalize()
-            .expect("no existe el archivo");
+        let path = std::path::absolute(&path).expect("no existe el archivo");
         let kind = path.extension().unwrap_or_default().to_string_lossy();
         let sound = ["mp3", "m4a", "wav", "wma", "ogg"].contains(&kind.as_ref());
         let stream = stream::Stream::open(&path, !sound);

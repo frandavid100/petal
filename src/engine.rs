@@ -88,7 +88,7 @@ pub fn close(uid: u64) {
     // Las imágenes sueltas de una presentación grande dejan cientos de MB sin devolver al sistema.
     // Se espera a que la pestaña haya desaparecido.
     gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(1), || {
-        #[cfg(target_env = "gnu")]
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
         std::thread::spawn(|| {
             unsafe extern "C" {
                 fn malloc_trim(pad: usize) -> i32;

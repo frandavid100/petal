@@ -2,5 +2,8 @@ target/
 flatpak-build/
 flatpak-repo/
 dist/
+common/
+ffmpeg-petal/
+__pycache__/
 vendor/*/Cargo.lock
 vendor/*/target/

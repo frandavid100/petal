@@ -1,7 +1,8 @@
 //! La presentación a pantalla completa. El orden, los pasos y las animaciones los lleva
 //! `deckcraft-anim`; aquí se dibuja cada fotograma y se atienden el teclado y el ratón.
 mod controls;
-mod media;
+mod loose;
+pub mod media;
 mod presenter;
 mod stream;
 
