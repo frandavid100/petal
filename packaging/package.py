@@ -153,8 +153,8 @@ def mac(common):
                 shutil.copy2(origin[name], libraries / name)
                 binaries.append(libraries / name)
             run("install_name_tool", "-change", path, f"@executable_path/../Frameworks/{name}", binary)
-        if binary.parent == libraries:
-            run("install_name_tool", "-id", f"@executable_path/../Frameworks/{binary.name}", binary)
+        if binary != binaries[0]:
+            run("install_name_tool", "-id", f"@loader_path/{binary.name}", binary)
     for binary in binaries:
         if re.search(r"/opt/homebrew|/usr/local|@rpath", run("otool", "-L", binary)):
             sys.exit(f"{binary.name} usa una biblioteca de fuera")
