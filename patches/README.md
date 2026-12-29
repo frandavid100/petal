@@ -27,6 +27,8 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/pptx-picture-fill` | La imagen que hay detrás de otra | craft-libs |
 | `fix/pptx-moved-objects` | El sitio, el nombre y el texto alternativo de un objeto incrustado, que al guardar volvían a los de antes | craft-libs |
 | `fix/pptx-diagram-layout` | Los SmartArt que el archivo trae sin dibujo (PowerPoint 2007), que salían en blanco: se dibujan con su diseño | craft-libs y deckcraft |
+| `fix/symbol-text` | Las letras y los signos de Symbol y Wingdings, que en Linux no están: el carácter equivalente | deckcraft |
+| espera a craft-libs 10534 | Las ecuaciones, con la imagen que guarda PowerPoint mientras no se editen | craft-libs y deckcraft |
 | `fix/new-table-style` | Las tablas nuevas, con la definición del estilo que trae el archivo | deckcraft |
 | `fix/placeholder-outline` | Los marcadores de una diapositiva nueva, con la forma que tienen en su diseño | deckcraft |
 | `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
