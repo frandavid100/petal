@@ -1,11 +1,12 @@
 //! Slide transitions (`p:transition`) and animations (`p:timing`).
 
 use crate::anim::{AnimClass, AnimStart, Animation, BuildRole, TextBuild, Transition, build_filled, paragraph_build_roles};
-use crate::{Shape, ShapeKind, TextBody, find_shape, find_shape_mut};
+use crate::{KeptTiming, Shape, ShapeId, ShapeKind, TextBody, find_shape, find_shape_mut};
 
 use super::shapes::IdCtx;
 use super::{Imp, Part, Src, dml};
 use crate::maps;
+use craft_drawingml::xmlx::rel_refs;
 use craft_xml::{El, Local, value};
 
 fn ms_attr(e: &El, name: &str) -> Option<u32> {
@@ -132,7 +133,7 @@ fn flat_starts(anims: &[&Animation]) -> Vec<u32> {
 /// a click group listed out of time order, whose flat reading disagrees with the file, is sorted by
 /// start time and its starts and delays rewritten to land every effect where PowerPoint plays it.
 /// Every other group is left untouched.
-fn place_by_parent_delays(out: &mut [(Animation, u32, String, bool)], at: &[(Option<u32>, usize, u32)]) {
+fn place_by_parent_delays(out: &mut [Effect], at: &[(Option<u32>, usize, u32)]) {
     let mut groups: Vec<Vec<usize>> = vec![];
     let mut slot: std::collections::HashMap<(Option<u32>, usize), usize> = std::collections::HashMap::new();
     for (i, &(t, g, _)) in at.iter().enumerate() {
@@ -144,27 +145,27 @@ fn place_by_parent_delays(out: &mut [(Animation, u32, String, bool)], at: &[(Opt
     }
     for idx in groups {
         // More than one click in a group means the tree isn't one click per group: leave it.
-        if idx.iter().skip(1).any(|&i| out[i].0.start == AnimStart::OnClick) {
+        if idx.iter().skip(1).any(|&i| out[i].anim.start == AnimStart::OnClick) {
             continue;
         }
-        let abs: Vec<u32> = idx.iter().map(|&i| at[i].2.saturating_add(out[i].0.delay_ms)).collect();
+        let abs: Vec<u32> = idx.iter().map(|&i| at[i].2.saturating_add(out[i].anim.delay_ms)).collect();
         // Only a file that lists effects out of time order needs this: files PowerPoint or DeckCraft
         // save are in order, and their reading stays exactly as before.
         if abs.is_sorted() {
             continue;
         }
-        let flat = flat_starts(&idx.iter().map(|&i| &out[i].0).collect::<Vec<_>>());
+        let flat = flat_starts(&idx.iter().map(|&i| &out[i].anim).collect::<Vec<_>>());
         if flat == abs {
             continue;
         }
         // The group's click stays on whichever effect now plays first.
-        let had_click = out[idx[0]].0.start == AnimStart::OnClick;
+        let had_click = out[idx[0]].anim.start == AnimStart::OnClick;
         let mut order: Vec<usize> = (0..idx.len()).collect();
         order.sort_by_key(|&k| abs[k]);
-        let mut sorted: Vec<(Animation, u32, String, bool)> = order.iter().map(|&k| out[idx[k]].clone()).collect();
+        let mut sorted: Vec<Effect> = order.iter().map(|&k| out[idx[k]].clone()).collect();
         let (mut begin, mut end) = (0u32, 0u32);
         for (n, (&k, item)) in order.iter().zip(sorted.iter_mut()).enumerate() {
-            let a = &mut item.0;
+            let a = &mut item.anim;
             let t = abs[k];
             if n == 0 && had_click {
                 a.start = AnimStart::OnClick;
@@ -237,12 +238,76 @@ pub fn media_settings(timing: &El, ctx: &IdCtx, shapes: &mut [Shape]) {
         if node.attr_local("fullScrn").and_then(value::to_bool) == Some(true) {
             clip.full_screen = true;
         }
+        if cm.child(Local("cTn")).and_then(|c| c.attr_local("fill")) == Some("remove") {
+            clip.rewind = true;
+        }
+        if cm.attr_local("numSld").and_then(value::to_u32_lossy).is_some_and(|n| n > 1) {
+            clip.play_across_slides = true;
+        }
     }
 }
 
+/// Most XML kept of one slide's timing.
+const MAX_KEPT: usize = 8 << 20;
+
+/// The timing tree for [`crate::Slide::timing`], or `None` when it uses something that can't be
+/// carried.
+pub fn keep(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El) -> Option<KeptTiming> {
+    let mut media = vec![];
+    for id in rel_refs(timing) {
+        let rel = part.rels.by_id(&id)?;
+        let item = if rel.external { imp.media_link(&rel.target) } else { imp.media_for(&rel.target)? };
+        media.push((id, rel.kind().to_string(), item));
+    }
+    let mut ids: Vec<u32> = timing
+        .find_all(Local("spTgt"))
+        .chain(timing.child(Local("bldLst")).into_iter().flat_map(|b| b.elements()))
+        .filter_map(|e| e.attr_local("spid").and_then(value::to_u32_lossy))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let shapes = ids.into_iter().filter_map(|i| ctx.lookup(i).map(|s| (i, s))).collect();
+    let xml = part.keep_inner(timing);
+    (xml.len() <= MAX_KEPT).then_some(KeptTiming { xml, shapes, media })
+}
+
+/// One effect of the timing tree.
+#[derive(Clone)]
+pub struct Effect<'a> {
+    pub anim: Animation,
+    /// The shape's id in the file.
+    pub spid: u32,
+    pub grp: String,
+    /// In a paragraph build (`bldP build="p"`).
+    build: bool,
+    /// The effect's time node.
+    pub ctn: &'a El,
+}
+
 /// Flatten the timing tree into the Animation Pane list.
-pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, shapes: &[Shape]) -> Vec<Animation> {
-    let _ = (imp, part);
+pub fn animations(ctx: &IdCtx, timing: &El, shapes: &[Shape]) -> Vec<Animation> {
+    let out = effects(&|id| ctx.lookup(id), timing);
+    // A paragraph build's effects, one per paragraph, become one by-paragraph animation only when
+    // the timeline plays that back exactly: PowerPoint lets each paragraph keep its own start and
+    // effect, and other shapes' effects can sit between them.
+    let same_build = |x: &Effect, y: &Effect| x.build && y.build && x.spid == y.spid && x.grp == y.grp && x.anim.trigger == y.anim.trigger;
+    let mut anims = Vec::with_capacity(out.len());
+    for run in out.chunk_by(same_build) {
+        let effects: Vec<&Animation> = run.iter().map(|e| &e.anim).collect();
+        let build = run.first().is_some_and(|r| r.build);
+        let text = effects.first().and_then(|a| find_shape(shapes, a.shape)).and_then(|s| s.text.as_ref());
+        match (effects.first(), text) {
+            (Some(first), Some(text)) if build && plays_as_build(&effects, text) => {
+                anims.push(Animation { text_build: TextBuild::ByParagraph, paragraph: None, ..(*first).clone() });
+            }
+            _ => anims.extend(effects.into_iter().cloned()),
+        }
+    }
+    anims
+}
+
+/// The effects of the timing tree on shapes `lookup` knows, in the order they play.
+pub fn effects<'a>(lookup: &dyn Fn(u32) -> Option<ShapeId>, timing: &'a El) -> Vec<Effect<'a>> {
     let Some(tn) = timing.child(Local("tnLst")) else { return vec![] };
     let mut found = vec![];
     collect(tn, At { trigger: None, group: 0, offset: 0 }, &mut 0, &mut found, 0);
@@ -256,7 +321,7 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, shapes: 
                 .collect()
         })
         .unwrap_or_default();
-    let mut out: Vec<(Animation, u32, String, bool)> = vec![];
+    let mut out: Vec<Effect> = vec![];
     let mut at: Vec<(Option<u32>, usize, u32)> = vec![];
     for f in found {
         let c = f.ctn;
@@ -265,7 +330,7 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, shapes: 
         let sub = c.attr_local("presetSubtype").and_then(value::to_u32_lossy).unwrap_or(0);
         let Some(tgt) = c.find(Local("spTgt")) else { continue };
         let Some(file_id) = tgt.attr_local("spid").and_then(value::to_u32_lossy) else { continue };
-        let Some(shape) = ctx.lookup(file_id) else { continue };
+        let Some(shape) = lookup(file_id) else { continue };
         let paragraph = tgt.path(&[Local("txEl"), Local("pRg")]).and_then(|p| p.attr_local("st").and_then(value::to_u32_lossy));
         let effect = maps::effect_for_preset(class, preset).unwrap_or_else(|| maps::fallback_effect(class));
         // PowerPoint writes Float Down as its own preset (47), not as Float with a direction.
@@ -288,7 +353,7 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, shapes: 
             duration_ms: max_dur(c, 0).unwrap_or(0),
             delay_ms: c.path(&[Local("stCondLst"), Local("cond")]).and_then(|d| ms_attr(d, "delay")).unwrap_or(0),
             paragraph,
-            trigger: f.trigger.and_then(|t| ctx.lookup(t)),
+            trigger: f.trigger.and_then(lookup),
             preset_id: Some(preset),
             preset_subtype: Some(sub),
             // PowerPoint's "Auto-reverse" is `autoRev` on the behaviour nodes (`p:cBhvr/p:cTn`); Color Pulse
@@ -298,7 +363,12 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, shapes: 
             rewind: c.attr_local("fill") == Some("remove"),
             smooth_start: c.attr_local("accel").and_then(value::to_f64).map(|v| v / 100_000.0).unwrap_or(0.0),
             smooth_end: c.attr_local("decel").and_then(value::to_f64).map(|v| v / 100_000.0).unwrap_or(0.0),
-            bounce_end: c.attr_local("bounceEnd").and_then(value::to_f64).map(|v| (v / 100_000.0).clamp(0.0, 1.0)).unwrap_or(0.0),
+            bounce_end: c
+                .attr_local("presetBounceEnd")
+                .or_else(|| c.attr_local("bounceEnd"))
+                .and_then(value::to_f64)
+                .map(|v| (v / 100_000.0).clamp(0.0, 1.0))
+                .unwrap_or(0.0),
             ..Default::default()
         };
         a.repeat = match c.attr_local("repeatCount") {
@@ -322,28 +392,11 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, shapes: 
         }
         let grp = c.attr_local("grpId").unwrap_or("0").to_string();
         let build = paragraph.is_some() && by_para.iter().any(|(s, g)| *s == file_id && *g == grp);
-        out.push((a, file_id, grp, build));
+        out.push(Effect { anim: a, spid: file_id, grp, build, ctn: c });
         at.push((f.trigger, f.group, f.offset));
     }
     place_by_parent_delays(&mut out, &at);
-    // A paragraph build's effects, one per paragraph, become one by-paragraph animation only when
-    // the timeline plays that back exactly: PowerPoint lets each paragraph keep its own start and
-    // effect, and other shapes' effects can sit between them.
-    let same_build =
-        |x: &(Animation, u32, String, bool), y: &(Animation, u32, String, bool)| x.3 && y.3 && x.1 == y.1 && x.2 == y.2 && x.0.trigger == y.0.trigger;
-    let mut anims = Vec::with_capacity(out.len());
-    for run in out.chunk_by(same_build) {
-        let effects: Vec<&Animation> = run.iter().map(|(a, ..)| a).collect();
-        let build = run.first().is_some_and(|r| r.3);
-        let text = effects.first().and_then(|a| find_shape(shapes, a.shape)).and_then(|s| s.text.as_ref());
-        match (effects.first(), text) {
-            (Some(first), Some(text)) if build && plays_as_build(&effects, text) => {
-                anims.push(Animation { text_build: TextBuild::ByParagraph, paragraph: None, ..(*first).clone() });
-            }
-            _ => anims.extend(effects.into_iter().cloned()),
-        }
-    }
-    anims
+    out
 }
 
 /// Are `effects` (paragraph effects of one shape, in file order) what a by-paragraph build of the

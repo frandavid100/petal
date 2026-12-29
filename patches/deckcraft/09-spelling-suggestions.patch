@@ -1,4 +1,4 @@
-From 624a5648dff33ebb581c63a8b895e716a879c9fb Mon Sep 17 00:00:00 2001
+From 3d023e5473ddbd3233dc762da0fee544d876341a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 29 Dec 2026 14:11:22 +0000
 Subject: [PATCH] Spelling suggestions no longer check every suffix of the
@@ -7,13 +7,22 @@ Subject: [PATCH] Spelling suggestions no longer check every suffix of the
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01QHpqAz9YC7YQtBFYKZBR7r
 ---
- crates/engine/src/spell.rs | 66 ++++++++++++++++++++++++++++++++------
- 1 file changed, 56 insertions(+), 10 deletions(-)
+ crates/engine/src/spell.rs | 100 +++++++++++++++++++++++++++++++++----
+ 1 file changed, 89 insertions(+), 11 deletions(-)
 
 diff --git a/crates/engine/src/spell.rs b/crates/engine/src/spell.rs
-index d32a3a0b..e9aaf3f7 100644
+index d32a3a0b..7b7b785b 100644
 --- a/crates/engine/src/spell.rs
 +++ b/crates/engine/src/spell.rs
+@@ -11,7 +11,7 @@
+ 
+ use std::collections::{HashMap, HashSet};
+ use std::path::{Path, PathBuf};
+-use std::sync::{Arc, Mutex, OnceLock};
++use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+ 
+ type Flag = u32;
+ 
 @@ -98,12 +98,39 @@ impl Affix {
      }
  }
@@ -56,7 +65,30 @@ index d32a3a0b..e9aaf3f7 100644
      try_chars: Vec<char>,
      rep: Vec<(String, String)>,
      word_chars: Vec<char>,
-@@ -279,7 +306,7 @@ impl Dictionary {
+@@ -120,8 +147,14 @@ pub struct Dictionary {
+     compound_permit: Option<Flag>,
+     compound_min: usize,
+     compound_max: usize,
++    /// Suggestions already worked out, by word and number asked for: a document is checked again
++    /// after every edit, and most of its words are the same.
++    suggested: Mutex<HashMap<(String, usize), Vec<String>>>,
+ }
+ 
++/// Words whose suggestions are remembered.
++const MAX_SUGGESTED: usize = 10_000;
++
+ fn decode(bytes: &[u8], latin1: bool) -> String {
+     if latin1 { bytes.iter().map(|b| char::from(*b)).collect() } else { String::from_utf8_lossy(bytes).into_owned() }
+ }
+@@ -238,6 +271,7 @@ impl Dictionary {
+ 
+     /// Add `word` (no flags), as a user's own dictionary entry.
+     pub fn add_word(&mut self, word: &str) {
++        self.suggested = Mutex::default();
+         self.words.entry(word.to_string()).or_default().push(vec![]);
+     }
+ 
+@@ -279,7 +313,7 @@ impl Dictionary {
      /// nothing more is already on the word, so a suffix that needs another affix has it
      /// (`work/US` with `SFX S 0 s/N` makes `unworks`, not `works`).
      fn suffixed(&self, w: &[char], extra: &[Flag], cross: bool, completed: bool) -> bool {
@@ -65,7 +97,7 @@ index d32a3a0b..e9aaf3f7 100644
              if (cross && !s.cross) || self.only_in_compound_affix(s) || (self.needs_another_affix(s) && !completed) {
                  continue;
              }
-@@ -294,8 +321,11 @@ impl Dictionary {
+@@ -294,8 +328,11 @@ impl Dictionary {
                  return true;
              }
              // A second suffix whose continuation allows this one (`walk/A` + `ing/B`…).
@@ -79,7 +111,7 @@ index d32a3a0b..e9aaf3f7 100644
                      continue;
                  }
                  let Some(stem2) = strip_end(&stem, &s2.add, &s2.strip) else { continue };
-@@ -341,7 +371,7 @@ impl Dictionary {
+@@ -341,7 +378,7 @@ impl Dictionary {
          };
          let suffixed = self
              .sfx
@@ -88,7 +120,7 @@ index d32a3a0b..e9aaf3f7 100644
              // At the end of a compound, Hunspell refuses a suffix that adds letters and may only be
              // used inside compounds; a zero-length one is accepted.
              .filter(|s| if pos == Pos::Last { s.add.is_empty() || !self.only_in_compound_affix(s) } else { permit(s) })
-@@ -349,7 +379,7 @@ impl Dictionary {
+@@ -349,7 +386,7 @@ impl Dictionary {
          suffixed
              || self
                  .pfx
@@ -97,7 +129,7 @@ index d32a3a0b..e9aaf3f7 100644
                  .filter(|p| pos == Pos::First || permit(p))
                  .any(|p| strip_start(w, &p.add, &p.strip).is_some_and(|stem| p.cond_ok(&stem, true) && fits(p, &stem, false)))
      }
-@@ -399,7 +429,7 @@ impl Dictionary {
+@@ -399,7 +436,7 @@ impl Dictionary {
          if self.suffixed(&w, &[], false, false) {
              return true;
          }
@@ -106,7 +138,29 @@ index d32a3a0b..e9aaf3f7 100644
              if self.only_in_compound_affix(p) {
                  continue;
              }
-@@ -498,7 +528,8 @@ impl Dictionary {
+@@ -491,6 +528,21 @@ impl Dictionary {
+         if word.chars().count() > MAX_SUGGEST_CHARS {
+             return vec![];
+         }
++        let key = (word.to_string(), n);
++        let known = self.suggested.lock().unwrap_or_else(PoisonError::into_inner).get(&key).cloned();
++        if let Some(v) = known {
++            return v;
++        }
++        let found = self.find_suggestions(word, n);
++        let mut all = self.suggested.lock().unwrap_or_else(PoisonError::into_inner);
++        if all.len() >= MAX_SUGGESTED {
++            all.clear();
++        }
++        all.insert(key, found.clone());
++        found
++    }
++
++    fn find_suggestions(&self, word: &str, n: usize) -> Vec<String> {
+         let cap = word.chars().next().is_some_and(char::is_uppercase);
+         let upper = word.chars().count() > 1 && word.chars().any(char::is_uppercase) && !word.chars().any(char::is_lowercase);
+         let lower = if upper || (cap && word.chars().skip(1).all(|c| !c.is_uppercase())) { word.to_lowercase() } else { word.to_string() };
+@@ -498,7 +550,8 @@ impl Dictionary {
          let mut out: Vec<String> = vec![];
          let mut seen = HashSet::new();
          let mut push = |s: String, out: &mut Vec<String>| {
@@ -116,7 +170,7 @@ index d32a3a0b..e9aaf3f7 100644
                  return;
              }
              // Checked in capitals, so a KEEPCASE entry ("NASA") is offered for an all-caps word.
-@@ -546,7 +577,6 @@ impl Dictionary {
+@@ -546,7 +599,6 @@ impl Dictionary {
          for i in 1..w.len() {
              push(format!("{} {}", s(&w[..i]), s(&w[i..])), &mut out);
          }
@@ -124,12 +178,22 @@ index d32a3a0b..e9aaf3f7 100644
          if cap && !upper {
              out = out.into_iter().map(|x| capitalise(&x)).collect();
          }
-@@ -1093,6 +1123,22 @@ SFX D Y 1\nSFX D 0 ed/S .\n";
+@@ -1093,6 +1145,32 @@ SFX D Y 1\nSFX D 0 ed/S .\n";
          assert!(d.suggest("workingslides", 5).contains(&"working slides".to_string()));
      }
  
 +    /// A Spanish dictionary has thousands of suffixes, and every variant of the word was checked
 +    /// against all of them: a second or more for each misspelling.
++    #[test]
++    fn a_word_added_later_is_suggested_too() {
++        let mut d = Dictionary::parse(b"SET UTF-8\nTRY abcrt\n", b"1\ncar\n");
++        assert_eq!(d.suggest("caz", 5), ["car"]);
++        assert_eq!(d.suggest("caz", 5), ["car"], "remembered");
++        d.add_word("cat");
++        let now = d.suggest("caz", 5);
++        assert!(now.contains(&"cat".to_string()) && now.contains(&"car".to_string()), "{now:?}");
++    }
++
 +    #[test]
 +    fn suggestions_are_quick_with_thousands_of_suffixes() {
 +        let mut aff = String::from("SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\nSFX A Y 400000\n");
