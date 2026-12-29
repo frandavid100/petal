@@ -67,12 +67,9 @@ fn directions(effect: &str) -> [Option<&'static str>; 4] {
     }
 }
 
-/// ¿Es de los que se ofrecen, tal como los escribe Petal? Solo a esos se les cambian los detalles:
-/// a los demás habría que escribirlos de nuevo y perderían lo que no conocemos.
+/// ¿Es de los que se ofrecen, tal como los escribe PowerPoint?
 fn known(a: &Animation) -> bool {
-    let info = anim::animation_info(&a.effect, a.class);
-    let same = |id| info.is_some_and(|i| i.3 == id) || (id == 47 && a.effect.starts_with("float"));
-    effects(a.class).iter().any(|(id, _)| *id == a.effect) && a.preset_id.is_none_or(same)
+    anim::animation_known(a) && effects(a.class).iter().any(|(id, _)| *id == a.effect)
 }
 
 fn class_name(class: AnimClass) -> &'static str {
@@ -644,7 +641,11 @@ impl Animations {
             check.set_visible(anim.is_some_and(|a| a.start == *start && a.trigger.is_none()));
         }
         let known = anim.filter(|a| known(a));
-        let timed = known.filter(|a| !matches!(a.effect.as_str(), "appear" | "disappear"));
+        // El motor estira cualquier efecto sin escribirlo de nuevo; aparecer es instantáneo.
+        let timed = anim.filter(|a| {
+            let instant = matches!(a.effect.as_str(), "appear" | "disappear");
+            a.class != AnimClass::Media && a.duration_ms > 0 && !instant
+        });
         self.duration.0.set_sensitive(timed.is_some());
         self.delay.0.set_sensitive(anim.is_some());
         let time = |ms: Option<u32>| f64::from(ms.unwrap_or(0)) / 1000.0;
