@@ -7,7 +7,7 @@ use std::{
 };
 
 use adw::prelude::*;
-use deckcraft_engine::model::Presentation;
+use deckcraft_engine::model::{PhType, Presentation, ShapeId};
 use gtk::{gdk, gio, glib};
 use posy_ui::{
     History, Search, Sidebar as Panel, View, Zoom,
@@ -20,7 +20,7 @@ use crate::{
     canvas::Canvas,
     engine, files,
     history::{self, Repeat},
-    recent,
+    placeholder, recent,
     review::{self, Reviewer},
     search,
     sidebar::{self, Sidebar},
@@ -608,7 +608,19 @@ impl Tab {
         if command.is_empty() {
             self.canvas.grab_focus();
         } else {
-            match engine::run(self.uid.get(), command, params.clone()) {
+            let uid = self.uid.get();
+            let kind = match command {
+                "insert.table" => Some(PhType::Table),
+                "insert.picture" => Some(PhType::Picture),
+                _ => None,
+            };
+            let spot = kind.and_then(|kind| placeholder::find(uid, kind));
+            let result = engine::run(uid, command, params.clone());
+            if let (Some(spot), Ok(new)) = (spot, &result) {
+                let id = new["id"].as_u64().unwrap_or(0) as u32;
+                placeholder::fill(uid, spot, ShapeId(id));
+            }
+            match result {
                 Err(error) => self.refuse(&error),
                 // Una tabla nueva queda lista para escribir en su primera celda.
                 Ok(new) if command == "insert.table" => {
