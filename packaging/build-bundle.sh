@@ -3,7 +3,7 @@
 # Uso: packaging/build-bundle.sh target/release/petal
 set -euo pipefail
 id=io.github.frandavid100.petal
-runtime=49
+runtime=50
 binary=${1:?Uso: build-bundle.sh EJECUTABLE}
 work=flatpak-build
 share=$work/files/share
