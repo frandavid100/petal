@@ -4,11 +4,21 @@
 
 **Presentations for GNOME.** Petal opens and edits PowerPoint files with a simple, native interface. It is the sister app of [Leaf](https://github.com/frandavid100/leaf), a word processor. [En español](#en-español).
 
+![Petal editing the title slide of a presentation about street trees, with the slide thumbnails on the left](docs/slides.png)
+
 - Slides with text, pictures, shapes, tables and charts, from their layouts or your own templates.
 - Transitions, animations and a presenter view with your notes on a second screen.
 - Comments, spelling, accessibility checks and comparison between two versions.
 - PDF export, printing, and recovery of unsaved work.
 - English and Spanish interface.
+
+![A bar chart selected on a slide, with its handles and the formatting bar below](docs/chart.png)
+
+![Writing in a table cell with Petal in dark style](docs/table-dark.png)
+
+## Install
+
+Download the `.flatpak` for x86_64 from [Releases](https://github.com/frandavid100/petal/releases) and open it with your software manager, or run `flatpak install --user` with the path of the file. It needs [Flathub](https://flathub.org/setup) for the GNOME runtime. To update, install the newer file.
 
 ## Your files
 
@@ -37,4 +47,4 @@ Petal is an independent project, not an official GNOME application. Free softwar
 
 ## En español
 
-Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase alfa: antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.
+Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase alfa: antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Para instalarla, descarga el `.flatpak` de [las versiones publicadas](https://github.com/frandavid100/petal/releases) y ábrelo con tu gestor de software. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.

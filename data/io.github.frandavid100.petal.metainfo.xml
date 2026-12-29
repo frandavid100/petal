@@ -31,12 +31,29 @@
   <url type="homepage">https://github.com/frandavid100/petal</url>
   <url type="bugtracker">https://github.com/frandavid100/petal/issues</url>
   <url type="vcs-browser">https://github.com/frandavid100/petal</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Edit slides directly, with their thumbnails beside them</caption>
+      <caption xml:lang="es">Edita las diapositivas directamente, con sus miniaturas al lado</caption>
+      <image type="source" width="1184" height="784">https://raw.githubusercontent.com/frandavid100/petal/0b89f105a8f43bdea367172214633bd8d09f7904/docs/slides.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Create charts and edit the ones a file already has</caption>
+      <caption xml:lang="es">Crea gráficos y edita los que ya trae un archivo</caption>
+      <image type="source" width="1184" height="784">https://raw.githubusercontent.com/frandavid100/petal/0b89f105a8f43bdea367172214633bd8d09f7904/docs/chart.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Write in tables, in light or dark style</caption>
+      <caption xml:lang="es">Escribe en las tablas, con estilo claro u oscuro</caption>
+      <image type="source" width="1184" height="784">https://raw.githubusercontent.com/frandavid100/petal/0b89f105a8f43bdea367172214633bd8d09f7904/docs/table-dark.png</image>
+    </screenshot>
+  </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="0.1.0-alpha.1" date="2026-12-29" type="development">
       <description>
-        <p>First version of Petal.</p>
-        <p xml:lang="es">Primera versión de Petal.</p>
+        <p>First public version of Petal. It opens, edits, presents and saves PowerPoint presentations.</p>
+        <p xml:lang="es">Primera versión pública de Petal. Abre, edita, presenta y guarda presentaciones de PowerPoint.</p>
       </description>
     </release>
   </releases>
