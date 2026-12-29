@@ -28,6 +28,7 @@ bar.append(&menu.button("stem-table-symbolic"));
   cuando no queda nada utilizable dentro.
 - `callback` hace una orden sin acción y `widget` mete cualquier otro control, como una paleta.
 - Los textos los pone la app, ya traducidos.
+- Un submenú se puede llenar en el `connect_show` del menú. Si cambia con el menú abierto, `refresh`.
 - Escape sale primero del submenú y después del menú.
 
 ## Barra inferior
@@ -53,27 +54,49 @@ bar.follow(Some("table")); // al cambiar la selección
 - `of` pone la herramienta delante cuando se selecciona su elemento; `only_of` la enseña solo entonces.
 - El segundo argumento de `Toolbar::new` va a la derecha, como el resumen de la selección de Stem.
 - `set_placement` cambia el sitio de una herramienta. Falta la ventana para que lo elija el usuario.
+- `connect_more_closed` avisa al cerrarse «Más opciones», para devolver el foco al documento.
 - La app guarda el `Toolbar` mientras exista la ventana.
 - Las herramientas en «Más opciones» necesitan icono y nombre.
 
 ## Paleta de colores
 
-Los diez colores del tema con sus tonos, una opción sin color y «Otro color…».
+El selector estándar de GTK, el mismo que usa Leaf, y debajo los diez colores del tema del documento.
 
 ```rust
 let palette = Palette::new("Sin relleno", |color| match color {
     Color::None => …,
-    Color::Theme { index, tint } => …, // ligado al tema del documento
-    Color::Custom(rgba) => …,
+    Color::Theme(index) => …, // ligado al tema del documento
+    Color::Fixed(rgba) => …,
 });
 menu.submenu("Color de celda").widget(&palette.root);
 palette.set_theme(&colors); // al abrir un documento o cambiar su tema
 ```
 
-- Orden de los colores: fondo 1, texto 1, fondo 2, texto 2 y los seis énfasis.
-- En GridCraft, `index` y `tint` se pasan tal cual: `{"theme": index, "tint": tint}`.
-- En DeckCraft son `{"scheme": nombre, "lumMod": (1 - |tint|) × 100000}` y, si `tint` es positivo,
-  además `"lumOff": tint × 100000`.
+- Orden de los colores del tema: fondo 1, texto 1, fondo 2, texto 2 y los seis énfasis.
+- En GridCraft, el índice se pasa tal cual en `theme`; en DeckCraft es el nombre: `bg1`, `tx1`,
+  `bg2`, `tx2`, `accent1`…
+
+## Deshacer y rehacer
+
+Dos botones en la cabecera, cada uno con la lista de sus pasos.
+
+```rust
+let history = History::new(
+    "win.undo", // o "win.undo(1)" si la acción lleva el número de pasos
+    "win.redo",
+    move |redo| steps(redo), // nombres ya traducidos, el más reciente primero
+    move |redo, count| { …; canvas.grab_focus(); },
+);
+header.pack_start(&history.root);
+document_menu.append_section(None, &history.menu);
+history.set_room_at(&narrow, Room::Buttons); // sin las listas
+history.set_room_at(&narrowest, Room::Menu); // en el menú del documento
+```
+
+- La app desactiva `win.undo` y `win.redo` cuando no hay pasos; las listas se ponen en gris con ellos.
+- Los pasos se piden al abrir la lista, y se enseñan hasta 20 filas.
+- Un `None` se junta con el paso que le sigue: así, lo escrito letra a letra sale en una sola fila.
+- Falta «Repetir la última acción», que Leaf ofrece en el botón de rehacer.
 
 ## Probar
 

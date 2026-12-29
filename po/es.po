@@ -480,12 +480,6 @@ msgstr "Desagrupar"
 msgid "Back"
 msgstr "Atrás"
 
-msgid "Theme color"
-msgstr "Color del tema"
-
-msgid "More Colors…"
-msgstr "Más colores…"
-
 msgid "Open Presentation"
 msgstr "Abrir presentación"
 
@@ -548,9 +542,6 @@ msgstr "No se ha podido imprimir"
 
 msgid "All the slides are hidden"
 msgstr "Todas las diapositivas están ocultas"
-
-msgid "Petal contributors"
-msgstr "Colaboradores de Petal"
 
 msgid "Presentations for GNOME, powered by the DeckCraft engine."
 msgstr "Presentaciones para GNOME, con el motor DeckCraft."
@@ -638,15 +629,6 @@ msgstr "Corrección automática"
 
 msgid "Replace"
 msgstr "Reemplazar"
-
-msgid "{action} ({count} steps)"
-msgstr "{action} ({count} pasos)"
-
-msgid "Undo History"
-msgstr "Historial de deshacer"
-
-msgid "Redo History"
-msgstr "Historial de rehacer"
 
 msgid "No Recent Presentations"
 msgstr "No hay presentaciones recientes"

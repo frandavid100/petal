@@ -7,6 +7,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
+use posy_ui::{History, history::Room};
 use serde_json::{Value, json};
 
 use crate::{
@@ -111,18 +112,6 @@ impl Tab {
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
-            let travel =
-                gio::SimpleAction::new("travel", Some(&<(bool, u32)>::static_variant_type()));
-            travel.connect_activate({
-                let weak = weak.clone();
-                move |_, value| {
-                    let value = value.and_then(|v| v.get::<(bool, u32)>());
-                    if let (Some(tab), Some((redo, steps))) = (weak.upgrade(), value) {
-                        tab.travel(redo, steps);
-                    }
-                }
-            });
-            group.add_action(&travel);
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
 
@@ -200,14 +189,29 @@ impl Tab {
             let compact_find = ui::icon_button("edit-find-symbolic", t!("Search"));
             compact_find.set_action_name(Some("win.find"));
             header.pack_start(&compact_find);
-            let (steps, arrows) = history::buttons({
-                let weak = weak.clone();
-                move || weak.upgrade().map_or(0, |tab| tab.uid.get())
-            });
-            header.pack_start(&steps);
+            let steps = History::new(
+                "deck.undo",
+                "deck.redo",
+                {
+                    let weak = weak.clone();
+                    move |redo| {
+                        let uid = weak.upgrade().map_or(0, |tab| tab.uid.get());
+                        history::steps(uid, redo)
+                    }
+                },
+                {
+                    let weak = weak.clone();
+                    move |redo, count| {
+                        if let Some(tab) = weak.upgrade() {
+                            tab.travel(redo, count);
+                        }
+                    }
+                },
+            );
+            header.pack_start(&steps.root);
             let compact_main = main_menu();
             header.pack_end(&compact_main);
-            let (menu, zoom, steps_menu, show_menu) = document_menu();
+            let (menu, zoom, show_menu) = document_menu(&steps.menu);
             header.pack_end(&menu);
             // Ajustado a la ventana, el zoom cambia con ella: se pone al día al abrir el menú.
             menu.connect_active_notify({
@@ -349,21 +353,11 @@ impl Tab {
                     adw::LengthUnit::Sp,
                 ));
                 point.add_setter(&split, "collapsed", Some(&true.to_value()));
-                if width <= 560.0 {
-                    for arrow in &arrows {
-                        point.add_setter(arrow, "visible", Some(&false.to_value()));
-                    }
-                }
                 // Lo que ya no cabe pasa al menú: primero deshacer y rehacer, y luego presentar.
                 if width <= 480.0 {
-                    point.add_setter(&steps, "visible", Some(&false.to_value()));
-                    let menu = steps_menu.clone();
-                    point.connect_apply(move |_| {
-                        menu.append(Some(t!("Undo")), Some("deck.undo"));
-                        menu.append(Some(t!("Redo")), Some("deck.redo"));
-                    });
-                    let menu = steps_menu.clone();
-                    point.connect_unapply(move |_| menu.remove_all());
+                    steps.set_room_at(&point, Room::Menu);
+                } else if width <= 560.0 {
+                    steps.set_room_at(&point, Room::Buttons);
                 }
                 if width <= 400.0 {
                     point.add_setter(&present, "visible", Some(&false.to_value()));
@@ -674,7 +668,7 @@ impl Tab {
     }
 
     /// Deshace o rehace varios pasos de una vez.
-    fn travel(self: &Rc<Self>, redo: bool, steps: u32) {
+    fn travel(self: &Rc<Self>, redo: bool, steps: usize) {
         let command = if redo { "edit.redo" } else { "edit.undo" };
         for _ in 0..steps {
             if let Err(error) = engine::run(self.uid.get(), command, json!({})) {
@@ -912,17 +906,16 @@ fn main_menu() -> gtk::MenuButton {
         .build()
 }
 
-/// El menú del documento, la etiqueta del zoom y las secciones que cambian con el ancho: la de
-/// deshacer, que está vacía mientras los botones quepan en la cabecera, y la de presentar.
-fn document_menu() -> (gtk::MenuButton, gtk::Label, gio::Menu, gio::Menu) {
+/// El menú del documento, la etiqueta del zoom y la sección de presentar, que cambia con el ancho.
+/// `steps` es la sección de deshacer, que está vacía mientras los botones quepan en la cabecera.
+fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, gtk::Label, gio::Menu) {
     let menu = gio::Menu::new();
     let zoom = gio::Menu::new();
     let item = gio::MenuItem::new(None, None);
     item.set_attribute_value("custom", Some(&"zoom".to_variant()));
     zoom.append_item(&item);
     menu.append_section(None, &zoom);
-    let steps = gio::Menu::new();
-    menu.append_section(None, &steps);
+    menu.append_section(None, steps);
     let file = gio::Menu::new();
     file.append(Some(t!("Save")), Some("win.save"));
     file.append(Some(t!("Save As…")), Some("win.save-as"));
@@ -944,7 +937,7 @@ fn document_menu() -> (gtk::MenuButton, gtk::Label, gio::Menu, gio::Menu) {
         .tooltip_text(t!("Document Menu"))
         .popover(&popover)
         .build();
-    (button, level, steps, show)
+    (button, level, show)
 }
 
 /// El zoom, con su nombre delante y todas las opciones en una lista, como en Leaf.
@@ -972,7 +965,7 @@ fn zoom_row() -> (gtk::Box, gtk::Label) {
     steps.append(&more);
     list.append(&steps);
     let add = |label: &str, percent: i32| {
-        let row = ui::row(label, None, false);
+        let row = ui::row(label);
         row.set_action_name(Some("win.zoom"));
         row.set_action_target_value(Some(&percent.to_variant()));
         let popover = popover.downgrade();

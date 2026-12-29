@@ -5,7 +5,7 @@
   <project_license>GPL-3.0-or-later</project_license>
   <name>Petal</name>
   <developer id="io.github.frandavid100">
-    <name>Petal contributors</name>
+    <name>David Prieto</name>
   </developer>
   <summary>Create and edit presentations in GNOME</summary>
   <summary xml:lang="es">Crea y edita presentaciones en GNOME</summary>

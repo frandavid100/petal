@@ -11,7 +11,7 @@ use deckcraft_engine::{
     model::ShapeKind,
 };
 use gtk::{gio, glib, prelude::*};
-use posy_ui::{ElementMenu, Group, Page, Placement, Tool, Toolbar as Bar};
+use posy_ui::{ElementMenu, Group, Page, Palette, Placement, Tool, Toolbar as Bar};
 use serde_json::{Value, json};
 
 use crate::{engine, sidebar, t, ui};
@@ -123,6 +123,7 @@ pub struct Toolbar {
     transitions: RefCell<Vec<(String, gtk::Image)>>,
     spacings: RefCell<Vec<(f64, gtk::ToggleButton)>>,
     textbox: gtk::ToggleButton,
+    palettes: RefCell<Vec<Palette>>,
 }
 
 impl Toolbar {
@@ -155,6 +156,7 @@ impl Toolbar {
             transitions: RefCell::default(),
             spacings: RefCell::default(),
             textbox: ui::icon_toggle("petal-textbox-symbolic", t!("Text Box")),
+            palettes: RefCell::default(),
         });
         for (action, key) in [(&this.header, "headerRow"), (&this.banded, "bandedRows")] {
             action.connect_activate(glib::clone!(
@@ -168,13 +170,11 @@ impl Toolbar {
         }
         let bar = Bar::new(this.groups(), None);
         // Al cerrar «Más opciones» también se sigue escribiendo donde se estaba.
-        let more = bar.root.first_child().and_then(|row| row.last_child());
-        if let Some(menu) = more
-            .and_downcast::<gtk::MenuButton>()
-            .and_then(|more| more.popover())
-        {
-            this.return_focus(&menu);
-        }
+        let run = this.run.clone();
+        bar.connect_more_closed(move || {
+            let run = run.clone();
+            glib::idle_add_local_once(move || run("", Value::Null));
+        });
         let _ = this.bar.set(bar);
         this
     }
@@ -218,33 +218,40 @@ impl Toolbar {
             .push((widget.clone().upcast(), command));
     }
 
-    /// Una paleta y, debajo, la opción de quitar el color.
-    fn colors(self: &Rc<Self>, menu: &ElementMenu, page: &Page, command: &'static str, none: &str) {
-        let (weak, uid) = (Rc::downgrade(self), Rc::downgrade(self));
-        let popover = menu.popover.downgrade();
-        let palette = ui::palette(
-            Rc::new(move || uid.upgrade().map_or(0, |this| this.uid.get())),
-            Rc::new(move |color| {
-                if let Some(popover) = popover.upgrade() {
-                    popover.popdown();
-                }
-                if let Some(this) = weak.upgrade() {
-                    this.send(command, json!({"color": color}));
-                }
-            }),
-        );
-        page.widget(&palette);
-        self.gate(&palette, command);
-        // El resaltado se quita sin decir color; lo demás, diciendo que no lleva.
-        let clear = if command == "format.highlight" {
-            json!({})
-        } else {
-            json!({"none": true})
-        };
-        if !none.is_empty() {
-            let row = self.order(page, none, move |this| this.send(command, clear.clone()));
-            self.gate(&row, command);
+    /// La paleta común. `none` es la opción sin color; vacío, no la hay.
+    fn palette(
+        self: &Rc<Self>,
+        page: &Page,
+        none: &str,
+        pick: impl Fn(&Toolbar, Option<String>) + 'static,
+    ) -> gtk::Box {
+        let weak = Rc::downgrade(self);
+        let palette = Palette::new(none, move |color| {
+            if let Some(this) = weak.upgrade() {
+                pick(&this, ui::color_name(color));
+            }
+        });
+        if none.is_empty()
+            && let Some(clear) = palette.root.last_child()
+        {
+            clear.set_visible(false);
         }
+        page.widget(&palette.root);
+        self.palettes.borrow_mut().push(palette.clone());
+        palette.root
+    }
+
+    fn colors(self: &Rc<Self>, page: &Page, command: &'static str, none: &str) {
+        let palette = self.palette(page, none, move |this, color| {
+            let params = match color {
+                Some(color) => json!({"color": color}),
+                // El resaltado se quita sin decir color; lo demás, diciendo que no lleva.
+                None if command == "format.highlight" => json!({}),
+                None => json!({"none": true}),
+            };
+            this.send(command, params);
+        });
+        self.gate(&palette, command);
     }
 
     fn order(
@@ -377,9 +384,9 @@ impl Toolbar {
             }
         ));
         let fill = ElementMenu::new(t!("Fill"));
-        self.colors(&fill, fill.home(), "shape.fill", t!("No Fill"));
+        self.colors(fill.home(), "shape.fill", t!("No Fill"));
         let cell = ElementMenu::new(t!("Cell Color"));
-        self.colors(&cell, cell.home(), "table.cellFill", t!("No Fill"));
+        self.colors(cell.home(), "table.cellFill", t!("No Fill"));
         let elements = vec![
             Tool::new(
                 "textbox",
@@ -458,32 +465,19 @@ impl Toolbar {
                     }
                 });
                 layout.append(&sidebar::layouts(this.uid.get(), pick));
-                // El menú ya miró qué submenús sirven, cuando este estaba vacío: que vuelva a mirar.
-                layout.set_sensitive(false);
-                layout.set_sensitive(true);
             }
         ));
 
         let page = menu.submenu(t!("Background"));
         let all = gtk::CheckButton::with_label(t!("On all slides"));
-        let (weak, uid) = (Rc::downgrade(self), Rc::downgrade(self));
-        let (popover, every) = (menu.popover.downgrade(), all.downgrade());
-        page.widget(&ui::palette(
-            Rc::new(move || uid.upgrade().map_or(0, |this| this.uid.get())),
-            Rc::new(move |color| {
-                let all = every.upgrade().is_some_and(|c| c.is_active());
-                if let Some(popover) = popover.upgrade() {
-                    popover.popdown();
-                }
-                if let Some(this) = weak.upgrade() {
-                    this.send("design.background", json!({"color": color, "all": all}));
-                }
-            }),
-        ));
         let every = all.downgrade();
-        self.order(&page, t!("Use Theme Background"), move |this| {
-            let all = every.upgrade().is_some_and(|c| c.is_active());
-            this.send("design.background", json!({"reset": true, "all": all}));
+        self.palette(&page, t!("Use Theme Background"), move |this, color| {
+            let mut params = json!({"all": every.upgrade().is_some_and(|c| c.is_active())});
+            match color {
+                Some(color) => params["color"] = color.into(),
+                None => params["reset"] = true.into(),
+            }
+            this.send("design.background", params);
         });
         page.widget(&all);
 
@@ -501,7 +495,7 @@ impl Toolbar {
 
         let page = menu.submenu(t!("Transition"));
         for (id, label) in transitions() {
-            let row = ui::row(label, None, false);
+            let row = ui::row(label);
             let check = gtk::Image::from_icon_name("object-select-symbolic");
             if let Some(content) = row.child().and_downcast::<gtk::Box>() {
                 content.append(&check);
@@ -580,9 +574,9 @@ impl Toolbar {
         }
         menu.home().widget(&flags);
         let page = menu.submenu(t!("Text Color"));
-        self.colors(&menu, &page, "format.color", "");
+        self.colors(&page, "format.color", "");
         let page = menu.submenu(t!("Highlight"));
-        self.colors(&menu, &page, "format.highlight", t!("No Highlight"));
+        self.colors(&page, "format.highlight", t!("No Highlight"));
         self.order(menu.home(), t!("Clear Formatting"), |this| {
             this.send("format.clear", json!({}))
         });
@@ -734,9 +728,9 @@ impl Toolbar {
     fn shape_menu(self: &Rc<Self>) -> ElementMenu {
         let menu = ElementMenu::new(t!("Shape"));
         let page = menu.submenu(t!("Fill"));
-        self.colors(&menu, &page, "shape.fill", t!("No Fill"));
+        self.colors(&page, "shape.fill", t!("No Fill"));
         let page = menu.submenu(t!("Outline"));
-        self.colors(&menu, &page, "shape.line", t!("No Outline"));
+        self.colors(&page, "shape.line", t!("No Outline"));
         let widths = even_row();
         for width in WIDTHS {
             let area = gtk::DrawingArea::new();
@@ -812,7 +806,7 @@ impl Toolbar {
             rows.command(text, action);
         }
         let page = menu.submenu(t!("Cell Color"));
-        self.colors(&menu, &page, "table.cellFill", t!("No Fill"));
+        self.colors(&page, "table.cellFill", t!("No Fill"));
         let home = menu.home();
         home.switch(t!("Header Row"), "deck.table-header");
         home.switch(t!("Alternating Rows"), "deck.table-banded");
@@ -967,6 +961,11 @@ impl Toolbar {
             engine::enabled(uid, command)
                 && (state.subject != Some("image") || !command.starts_with("format."))
         };
+        if let Some(theme) = engine::read(uid, ui::theme).flatten() {
+            for palette in self.palettes.borrow().iter() {
+                palette.set_theme(&theme);
+            }
+        }
         self.syncing.set(true);
         for toggle in self.toggles.borrow().iter() {
             let enabled = enabled(toggle.command);

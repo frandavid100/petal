@@ -20,7 +20,6 @@ petal-canvas:focus-visible { outline: none; }
 
 .petal-popover contents { padding: 6px; }
 button.menu-row { font-weight: normal; padding: 6px 10px; border-radius: 6px; }
-button.swatch { padding: 4px; min-width: 24px; min-height: 24px; border-radius: 99px; }
 button.current { background: alpha(@accent_bg_color, 0.18); }
 button.table-cell {
   min-width: 18px;

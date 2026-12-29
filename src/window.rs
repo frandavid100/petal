@@ -648,7 +648,7 @@ fn about(window: &adw::ApplicationWindow) {
         .application_name("Petal")
         .application_icon(APP_ID)
         .version(env!("CARGO_PKG_VERSION"))
-        .developer_name(t!("Petal contributors"))
+        .developer_name("David Prieto")
         .license_type(gtk::License::Gpl30)
         .comments(t!(
             "Presentations for GNOME, powered by the DeckCraft engine."

@@ -1,10 +1,5 @@
-//! Deshacer y rehacer, cada uno con la lista de sus pasos.
-use adw::prelude::*;
-use gtk::gio;
-
+//! Los nombres de los pasos que se pueden deshacer y rehacer. Los botones son de posy-ui.
 use crate::{engine, t};
-
-const SHOWN: usize = 20;
 
 /// El nombre de un paso. El motor los da en inglés, y algunos no dicen qué se hizo.
 fn description(label: &str) -> &str {
@@ -84,88 +79,22 @@ fn description(label: &str) -> &str {
     }
 }
 
-fn fill(menu: &gio::Menu, uid: u64, redo: bool) {
-    menu.remove_all();
-    let steps = engine::read(uid, |d| {
+/// Los pasos para la lista de deshacer o de rehacer, con el más reciente primero. Lo escrito de
+/// seguido se junta con el paso anterior, y así sale en una sola fila.
+pub fn steps(uid: u64, redo: bool) -> Vec<Option<String>> {
+    engine::read(uid, |d| {
         let steps = if redo {
             &d.history.redo
         } else {
             &d.history.undo
         };
-        let recent = steps.iter().rev().take(SHOWN);
-        recent.map(|e| e.label.clone()).collect::<Vec<_>>()
-    });
-    let steps = steps.unwrap_or_default();
-    for (i, label) in steps.iter().enumerate() {
-        // Lo escrito de seguido sale en una sola fila.
-        if label == "Type Text" && steps.get(i + 1) == Some(label) {
-            continue;
+        let mut steps = steps.iter().rev().map(|e| e.label.as_str()).peekable();
+        let mut names = vec![];
+        while let Some(label) = steps.next() {
+            let joined = label == "Type Text" && steps.peek() == Some(&label);
+            names.push((!joined).then(|| description(label).to_owned()));
         }
-        let mut text = description(label).replace('_', "__");
-        if i > 0 {
-            text = t!("{action} ({count} steps)")
-                .replace("{action}", &text)
-                .replace("{count}", &(i + 1).to_string());
-        }
-        let item = gio::MenuItem::new(Some(&text), None);
-        item.set_action_and_target_value(
-            Some("deck.travel"),
-            Some(&(redo, i as u32 + 1).to_variant()),
-        );
-        menu.append_item(&item);
-    }
-}
-
-/// Los dos botones y las piezas de sus flechas, que se esconden en ventanas estrechas.
-/// `uid` dice qué documento está en la pestaña cuando se abre la lista.
-pub fn buttons(uid: impl Fn() -> u64 + Clone + 'static) -> (gtk::Box, Vec<gtk::Widget>) {
-    let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let mut arrows = vec![];
-    for (redo, icon, action, name, list) in [
-        (
-            false,
-            "edit-undo-symbolic",
-            "deck.undo",
-            t!("Undo"),
-            t!("Undo History"),
-        ),
-        (
-            true,
-            "edit-redo-symbolic",
-            "deck.redo",
-            t!("Redo"),
-            t!("Redo History"),
-        ),
-    ] {
-        let menu = gio::Menu::new();
-        let popover = gtk::PopoverMenu::from_model(Some(&menu));
-        let uid = uid.clone();
-        let button = adw::SplitButton::builder()
-            .icon_name(icon)
-            .action_name(action)
-            .tooltip_text(name)
-            .dropdown_tooltip(list)
-            .popover(&popover)
-            .build();
-        button.add_css_class("flat");
-        root.append(&button);
-        let (Some(body), Some(arrow)) = (button.first_child(), button.last_child()) else {
-            continue;
-        };
-        body.update_property(&[gtk::accessible::Property::Label(name)]);
-        body.bind_property("sensitive", &arrow, "sensitive")
-            .sync_create()
-            .build();
-        // Se llena antes de abrirse, para que el desplegable nazca con su tamaño.
-        if let Some(arrow) = arrow.downcast_ref::<gtk::MenuButton>() {
-            arrow.connect_active_notify(move |b| {
-                if b.is_active() {
-                    fill(&menu, uid(), redo);
-                }
-            });
-        }
-        arrows.extend(arrow.prev_sibling());
-        arrows.push(arrow);
-    }
-    (root, arrows)
+        names
+    })
+    .unwrap_or_default()
 }
