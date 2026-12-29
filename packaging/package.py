@@ -129,7 +129,8 @@ def mac(common):
     tree(brew("adwaita-icon-theme") / "share/icons/Adwaita", share / "icons/Adwaita")
     tree(brew("hicolor-icon-theme") / "share/icons/hicolor", share / "icons/hicolor")
     for name in PLUGINS:
-        copy(brew("gstreamer") / f"lib/gstreamer-1.0/libgst{name}.dylib", resources / "lib/gstreamer-1.0")
+        prefix_of = FFMPEG if name == "libav" else brew("gstreamer")
+        copy(prefix_of / f"lib/gstreamer-1.0/libgst{name}.dylib", resources / "lib/gstreamer-1.0")
     shared(share, common)
 
     # Las bibliotecas que piden, y las que piden esas, con su ruta dentro de la aplicación.
