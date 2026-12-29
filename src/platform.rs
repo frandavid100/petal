@@ -122,3 +122,36 @@ pub fn translate() {
 
 #[cfg(not(target_os = "macos"))]
 pub fn translate() {}
+
+/// Si se maximiza desde fuera (menú de la barra de tareas, Alt+Espacio), GTK no lo apunta como
+/// pedido suyo y, al cambiar el contenido, devuelve a la ventana su tamaño normal.
+#[cfg(windows)]
+pub fn keep_maximized(window: &adw::ApplicationWindow) {
+    use adw::prelude::*;
+    use gtk::{gdk, glib};
+
+    window.connect_maximized_notify(|window| {
+        let window = window.downgrade();
+        // GTK avisa mientras Windows aún está cambiando la ventana.
+        glib::idle_add_local_once(move || {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let Some(surface) = window.surface().and_downcast::<gdk::Toplevel>() else {
+                return;
+            };
+            let busy = gdk::ToplevelState::MINIMIZED | gdk::ToplevelState::FULLSCREEN;
+            if surface.state().intersects(busy) {
+                return;
+            }
+            if window.is_maximized() {
+                window.maximize();
+            } else {
+                window.unmaximize();
+            }
+        });
+    });
+}
+
+#[cfg(not(windows))]
+pub fn keep_maximized(_: &adw::ApplicationWindow) {}

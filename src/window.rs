@@ -70,6 +70,7 @@ impl Window {
             .height_request(320)
             .content(&tabs)
             .build();
+        crate::platform::keep_maximized(&window);
         let notes = gio::SimpleAction::new_stateful("notes", None, &false.to_variant());
         let this = Rc::new(Self {
             window,
