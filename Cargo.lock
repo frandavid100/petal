@@ -2560,6 +2560,7 @@ name = "petal"
 version = "0.1.0-alpha.1"
 dependencies = [
  "async-channel",
+ "craft-font-catalog",
  "deckcraft-anim",
  "deckcraft-engine",
  "deckcraft-pptx",
@@ -2569,10 +2570,12 @@ dependencies = [
  "gstreamer-video",
  "gtk4",
  "libadwaita",
+ "pango",
  "posy-ui",
  "quick-xml",
  "roxmltree",
  "serde_json",
+ "sys-locale",
  "unicode-segmentation",
  "zip",
 ]

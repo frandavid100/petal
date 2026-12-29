@@ -1,7 +1,10 @@
 //! Petal: presentaciones para GNOME sobre el motor de DeckCraft.
+// En Windows, sin una ventana de terminal detrás.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod animations;
 mod canvas;
 mod chart;
+mod check;
 mod colors;
 mod drawing;
 mod engine;
@@ -13,6 +16,7 @@ mod losses;
 mod motion;
 mod pins;
 mod placeholder;
+mod platform;
 mod preferences;
 mod print;
 mod reader;
@@ -70,9 +74,7 @@ pub fn layout_name(name: &str) -> &str {
 
 /// Los iconos propios: junto al ejecutable si está instalado, o en el código al desarrollar.
 fn load_icons(display: &gdk::Display) {
-    let installed = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.parent()?.join("share/icons")));
+    let installed = platform::share().map(|share| share.join("icons"));
     let source = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons"));
     let theme = gtk::IconTheme::for_display(display);
     for folder in installed.into_iter().chain([source]).filter(|p| p.is_dir()) {
@@ -81,6 +83,7 @@ fn load_icons(display: &gdk::Display) {
 }
 
 fn main() -> glib::ExitCode {
+    platform::prepare();
     glib::set_application_name("Petal");
     let app = adw::Application::builder()
         .application_id(APP_ID)
@@ -91,6 +94,7 @@ fn main() -> glib::ExitCode {
             return;
         };
         load_icons(&display);
+        platform::translate();
         let css = gtk::CssProvider::new();
         css.load_from_string(concat!(
             include_str!("style.css"),
@@ -116,6 +120,14 @@ fn main() -> glib::ExitCode {
         window.window.present();
         window.open(list.iter().filter_map(|f| f.path()).collect());
     });
+    // Lo usan las pruebas de los paquetes.
+    let args: Vec<_> = std::env::args_os().collect();
+    if let [_, flag, folder, media @ ..] = args.as_slice()
+        && flag == "--check-package"
+    {
+        let media = media.iter().map(PathBuf::from).collect();
+        return check::run(&app, folder.into(), media);
+    }
     let code = app.run();
     recovery::finish();
     code

@@ -1,0 +1,186 @@
+# Compila, empaqueta y prueba Petal para Windows y Mac. No publica nada: eso es
+# publish-windows-mac.yml. Es ocasional, como en Leaf: se lanza a mano, y solo se repite solo en
+# las propuestas que cambian los paquetes.
+name: Petal para Windows y Mac
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/windows-mac.yml
+      - packaging/ffmpeg.sh
+      - packaging/package.py
+      - packaging/test-package.py
+      - packaging/windows/**
+      - src/check.rs
+      - src/platform.rs
+permissions:
+  contents: read
+concurrency:
+  group: windows-mac-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # Para ver la ventana sin bajar el artefacto.
+  VER_CAPTURA: ${{ github.event_name == 'pull_request' && '1' || '' }}
+jobs:
+  common:
+    name: Tipos de letra y muestras
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg \
+            fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter
+          bash packaging/fonts.sh common/fonts common/licenses
+          bash packaging/samples.sh common/samples
+      - uses: actions/upload-artifact@v4
+        with:
+          name: common
+          path: common/
+          retention-days: 5
+
+  windows:
+    needs: common
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      MSYS2_PATH_TYPE: inherit
+      PYTHONUTF8: '1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            git make diffutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libadwaita
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-plugins-ugly
+            mingw-w64-ucrt-x86_64-gst-libav
+      - name: Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-gnu
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: common
+          path: common
+      - name: FFmpeg
+        run: bash packaging/ffmpeg.sh "$PWD/ffmpeg-petal"
+      - name: Compilar
+        run: cargo build --release --locked --bin petal
+      - name: Empaquetar
+        run: python packaging/package.py common ffmpeg-petal
+      - name: Instalador
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup --yes --no-progress }
+          & $compiler /Qp "/DVersion=$(Get-Content dist/VERSION)" packaging/windows/petal.iss
+          if ($LASTEXITCODE -ne 0) { throw 'No se ha podido crear el instalador' }
+      - name: Probar el ZIP
+        shell: pwsh
+        run: |
+          $version = Get-Content dist/VERSION
+          $folder = "$env:RUNNER_TEMP\zip ñ con espacios"
+          Expand-Archive "dist/Petal-$version-x86_64-portable.zip" $folder
+          python packaging/test-package.py "$folder\Petal-$version-x86_64\bin\petal.exe" common/samples
+          if ($LASTEXITCODE -ne 0) { throw 'El paquete no funciona' }
+      - name: Probar el instalador
+        shell: pwsh
+        run: |
+          $env:VER_CAPTURA = $null
+          $folder = "$env:RUNNER_TEMP\instalada ñ"
+          $options = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          $setup = Start-Process "dist/Petal-$(Get-Content dist/VERSION)-x86_64-setup.exe" ($options + "/DIR=`"$folder`"") -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "El instalador da $($setup.ExitCode)" }
+          python packaging/test-package.py "$folder\bin\petal.exe" common/samples
+          if ($LASTEXITCODE -ne 0) { throw 'La aplicación instalada no funciona' }
+          $remove = Start-Process "$folder\unins000.exe" $options -PassThru -Wait
+          if ($remove.ExitCode -ne 0 -or (Test-Path "$folder\bin\petal.exe")) { throw 'No se desinstala' }
+      - name: Pruebas
+        run: cargo test --release --locked
+      - name: Sumas
+        run: cd dist && sha256sum *.zip *.exe > SHA256SUMS && ls -l && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: petal-windows
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/SHA256SUMS
+            dist/VERSION
+
+  mac:
+    needs: common
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias
+        run: |
+          brew update --quiet
+          brew install --quiet pkgconf gettext gtk4 libadwaita adwaita-icon-theme hicolor-icon-theme librsvg gstreamer
+          echo "LIBRARY_PATH=$(brew --prefix gettext)/lib" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-L native=$(brew --prefix gettext)/lib -C link-arg=-Wl,-headerpad_max_install_names" >> "$GITHUB_ENV"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: mac
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: common
+          path: common
+      - name: FFmpeg
+        run: PATH="$(brew --prefix ffmpeg)/bin:$PATH" bash packaging/ffmpeg.sh "$PWD/ffmpeg-petal"
+      - name: Compilar
+        run: cargo build --release --locked --bin petal
+      - name: Empaquetar
+        run: python3 packaging/package.py common ffmpeg-petal
+      - name: Probar la aplicación
+        run: |
+          mkdir "$RUNNER_TEMP/disco"
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/disco" dist/*.dmg
+          ditto "$RUNNER_TEMP/disco/Petal.app" "$RUNNER_TEMP/prueba ñ con espacios/Petal.app"
+          hdiutil detach "$RUNNER_TEMP/disco"
+          python3 packaging/test-package.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app/Contents/MacOS/petal" common/samples
+      - name: Pruebas
+        run: cargo test --release --locked
+      - name: Sumas
+        run: cd dist && shasum -a 256 *.zip *.dmg > SHA256SUMS && ls -l && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: petal-mac
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/SHA256SUMS
+            dist/VERSION

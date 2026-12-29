@@ -628,9 +628,9 @@ impl Toolbar {
             move |_| {
                 if this.fonts.n_items() < 2 {
                     this.syncing.set(true);
-                    let mut names: Vec<String> = this
-                        .font
-                        .pango_context()
+                    let context = this.font.pango_context();
+                    crate::platform::add_fonts(&context);
+                    let mut names: Vec<String> = context
                         .list_families()
                         .iter()
                         .map(|f| f.name().to_string())

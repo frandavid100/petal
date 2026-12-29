@@ -20,15 +20,7 @@ install -Dm0644 LICENSE "$share/licenses/$id/LICENSE"
 # craft-drawingml, también en vendor/, tiene las mismas.
 install -Dm0644 vendor/craft-pptx/LICENSE-MIT "$share/licenses/$id/craft-pptx-MIT.txt"
 install -Dm0644 vendor/craft-pptx/LICENSE-APACHE "$share/licenses/$id/craft-pptx-APACHE.txt"
-# Los tipos de letra con las medidas de los de Office, y el de las presentaciones nuevas.
-# Todos son libres (OFL o Apache); su licencia va con ellos.
-for package in fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter; do
-  while read -r font; do
-    case $font in *InterDisplay*) continue ;; esac
-    install -Dm0644 "$font" "$share/fonts/petal/$(basename "$font")"
-  done < <(dpkg -L "$package" | grep -E '\.(ttf|otf)$')
-  install -Dm0644 "/usr/share/doc/$package/copyright" "$share/licenses/$id/$package.txt"
-done
+bash packaging/fonts.sh "$share/fonts/petal" "$share/licenses/$id"
 # Los diccionarios de español, los mismos que lleva Leaf.
 install -Dm0644 -t "$share/hunspell" data/dictionaries/*.aff data/dictionaries/*.dic
 install -Dm0644 -t "$share/licenses/$id/dictionaries" data/dictionaries/*.md data/dictionaries/*.txt data/dictionaries/SHA256SUMS
