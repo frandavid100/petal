@@ -118,6 +118,14 @@ impl WidgetImpl for Inner {
 
     fn size_allocate(&self, _width: i32, _height: i32, _baseline: i32) {
         self.obj().place();
+        // El menú contextual cuelga del lienzo: GTK deja su colocación en manos de este.
+        let mut child = self.obj().first_child();
+        while let Some(widget) = child {
+            if let Some(popover) = widget.downcast_ref::<gtk::Popover>() {
+                popover.present();
+            }
+            child = widget.next_sibling();
+        }
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
