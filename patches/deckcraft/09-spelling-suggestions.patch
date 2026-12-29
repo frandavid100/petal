@@ -1,0 +1,152 @@
+From 624a5648dff33ebb581c63a8b895e716a879c9fb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 14:11:22 +0000
+Subject: [PATCH] Spelling suggestions no longer check every suffix of the
+ dictionary
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAz9YC7YQtBFYKZBR7r
+---
+ crates/engine/src/spell.rs | 66 ++++++++++++++++++++++++++++++++------
+ 1 file changed, 56 insertions(+), 10 deletions(-)
+
+diff --git a/crates/engine/src/spell.rs b/crates/engine/src/spell.rs
+index d32a3a0b..e9aaf3f7 100644
+--- a/crates/engine/src/spell.rs
++++ b/crates/engine/src/spell.rs
+@@ -98,12 +98,39 @@ impl Affix {
+     }
+ }
+ 
++/// The prefixes or the suffixes of a dictionary, by the letters each one adds. A Spanish dictionary
++/// has thousands, and a word can only carry those that match its own start or end.
++#[derive(Debug, Default)]
++struct Affixes {
++    by_letters: HashMap<Vec<char>, Vec<Affix>>,
++    /// The letters of the longest one.
++    longest: usize,
++}
++
++impl Affixes {
++    fn push(&mut self, a: Affix) {
++        let letters: Vec<char> = a.add.chars().collect();
++        self.longest = self.longest.max(letters.len());
++        self.by_letters.entry(letters).or_default().push(a);
++    }
++
++    /// The prefixes `w` starts with, those that add nothing included.
++    fn starting<'a>(&'a self, w: &'a [char]) -> impl Iterator<Item = &'a Affix> {
++        (0..=self.longest.min(w.len())).filter_map(|n| self.by_letters.get(w.get(..n)?)).flatten()
++    }
++
++    /// The suffixes `w` ends with, those that add nothing included.
++    fn ending<'a>(&'a self, w: &'a [char]) -> impl Iterator<Item = &'a Affix> {
++        (0..=self.longest.min(w.len())).filter_map(|n| self.by_letters.get(w.get(w.len() - n..)?)).flatten()
++    }
++}
++
+ /// A loaded dictionary.
+ #[derive(Debug, Default)]
+ pub struct Dictionary {
+     words: HashMap<String, Vec<Vec<Flag>>>,
+-    pfx: Vec<Affix>,
+-    sfx: Vec<Affix>,
++    pfx: Affixes,
++    sfx: Affixes,
+     try_chars: Vec<char>,
+     rep: Vec<(String, String)>,
+     word_chars: Vec<char>,
+@@ -279,7 +306,7 @@ impl Dictionary {
+     /// nothing more is already on the word, so a suffix that needs another affix has it
+     /// (`work/US` with `SFX S 0 s/N` makes `unworks`, not `works`).
+     fn suffixed(&self, w: &[char], extra: &[Flag], cross: bool, completed: bool) -> bool {
+-        for s in &self.sfx {
++        for s in self.sfx.ending(w) {
+             if (cross && !s.cross) || self.only_in_compound_affix(s) || (self.needs_another_affix(s) && !completed) {
+                 continue;
+             }
+@@ -294,8 +321,11 @@ impl Dictionary {
+                 return true;
+             }
+             // A second suffix whose continuation allows this one (`walk/A` + `ing/B`…).
+-            for s2 in &self.sfx {
+-                if !s.cont.is_empty() || !s2.cont.contains(&s.flag) || self.only_in_compound_affix(s2) {
++            if !s.cont.is_empty() {
++                continue;
++            }
++            for s2 in self.sfx.ending(&stem) {
++                if !s2.cont.contains(&s.flag) || self.only_in_compound_affix(s2) {
+                     continue;
+                 }
+                 let Some(stem2) = strip_end(&stem, &s2.add, &s2.strip) else { continue };
+@@ -341,7 +371,7 @@ impl Dictionary {
+         };
+         let suffixed = self
+             .sfx
+-            .iter()
++            .ending(w)
+             // At the end of a compound, Hunspell refuses a suffix that adds letters and may only be
+             // used inside compounds; a zero-length one is accepted.
+             .filter(|s| if pos == Pos::Last { s.add.is_empty() || !self.only_in_compound_affix(s) } else { permit(s) })
+@@ -349,7 +379,7 @@ impl Dictionary {
+         suffixed
+             || self
+                 .pfx
+-                .iter()
++                .starting(w)
+                 .filter(|p| pos == Pos::First || permit(p))
+                 .any(|p| strip_start(w, &p.add, &p.strip).is_some_and(|stem| p.cond_ok(&stem, true) && fits(p, &stem, false)))
+     }
+@@ -399,7 +429,7 @@ impl Dictionary {
+         if self.suffixed(&w, &[], false, false) {
+             return true;
+         }
+-        for p in &self.pfx {
++        for p in self.pfx.starting(&w) {
+             if self.only_in_compound_affix(p) {
+                 continue;
+             }
+@@ -498,7 +528,8 @@ impl Dictionary {
+         let mut out: Vec<String> = vec![];
+         let mut seen = HashSet::new();
+         let mut push = |s: String, out: &mut Vec<String>| {
+-            if s == lower {
++            // The best `n` are found: the rest of the variants need no check.
++            if out.len() >= n || s == lower {
+                 return;
+             }
+             // Checked in capitals, so a KEEPCASE entry ("NASA") is offered for an all-caps word.
+@@ -546,7 +577,6 @@ impl Dictionary {
+         for i in 1..w.len() {
+             push(format!("{} {}", s(&w[..i]), s(&w[i..])), &mut out);
+         }
+-        out.truncate(n);
+         if cap && !upper {
+             out = out.into_iter().map(|x| capitalise(&x)).collect();
+         }
+@@ -1093,6 +1123,22 @@ SFX D Y 1\nSFX D 0 ed/S .\n";
+         assert!(d.suggest("workingslides", 5).contains(&"working slides".to_string()));
+     }
+ 
++    /// A Spanish dictionary has thousands of suffixes, and every variant of the word was checked
++    /// against all of them: a second or more for each misspelling.
++    #[test]
++    fn suggestions_are_quick_with_thousands_of_suffixes() {
++        let mut aff = String::from("SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\nSFX A Y 400000\n");
++        for i in 0..400_000u32 {
++            let end: String = (0..4).map(|k| char::from(b'a' + u8::try_from(i / 26u32.pow(k) % 26).unwrap())).collect();
++            aff.push_str(&format!("SFX A 0 {end} .\n"));
++        }
++        let d = Dictionary::parse(aff.as_bytes(), b"1\npresentation/A\n");
++        let start = std::time::Instant::now();
++        assert_eq!(d.suggest("presentatoin", 5), ["presentation"]);
++        assert_eq!(d.suggest("presentatoinbaaa", 5), ["presentationbaaa"]);
++        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
++    }
++
+     /// An affix header can claim billions of records; parsing stops where the file does.
+     #[test]
+     fn a_header_count_past_the_records_ends_with_them() {
+-- 
+2.43.0
+

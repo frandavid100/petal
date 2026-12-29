@@ -1084,6 +1084,27 @@ fn slide_ext_list(w: &mut Writer, raw: Option<&str>, comment_rel: Option<&str>) 
     w.close();
 }
 
+/// The `p:sldId` of each slide: its own id, or a new one where that is taken or outside the
+/// format's range (256 up to 2^31), as in a new presentation.
+fn slide_ids(p: &Presentation) -> Vec<u32> {
+    const VALID: std::ops::Range<u32> = 256..1 << 31;
+    let mut used: std::collections::HashSet<u32> = p.slides.iter().map(|s| s.id.0).filter(|id| VALID.contains(id)).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut next = VALID.start;
+    p.slides
+        .iter()
+        .map(|s| {
+            if VALID.contains(&s.id.0) && seen.insert(s.id.0) {
+                return s.id.0;
+            }
+            while !used.insert(next) {
+                next += 1;
+            }
+            next
+        })
+        .collect()
+}
+
 /// Sections with every slide in exactly one section, in slide order.
 fn section_slides(p: &Presentation) -> Vec<(String, Vec<usize>)> {
     let mut out: Vec<(String, Vec<usize>)> = p.sections.iter().map(|s| (s.name.clone(), vec![])).collect();
@@ -1201,6 +1222,7 @@ fn write_embedded_fonts(x: &mut Exp, o: &mut Out) -> Vec<WrittenFont> {
 fn presentation_xml(x: &mut Exp, o: &mut Out, masters: &[(u64, String)], notes: Option<&str>, handout: Option<&str>, slides: &[String]) -> Vec<u8> {
     let fonts = write_embedded_fonts(x, o);
     let p = x.p;
+    let ids = slide_ids(p);
     let mut w = Writer::document();
     let first = (p.first_slide_number != 1).then_some(p.first_slide_number.min(9999));
     root_open(
@@ -1225,8 +1247,8 @@ fn presentation_xml(x: &mut Exp, o: &mut Out, masters: &[(u64, String)], notes: 
     }
     if !slides.is_empty() {
         w.open("p:sldIdLst", &[]);
-        for (i, rid) in slides.iter().enumerate() {
-            w.tag("p:sldId").attr("id", 256 + i).attr("r:id", rid).empty();
+        for (id, rid) in ids.iter().zip(slides) {
+            w.tag("p:sldId").attr("id", *id).attr("r:id", rid).empty();
         }
         w.close();
     }
@@ -1282,7 +1304,9 @@ fn presentation_xml(x: &mut Exp, o: &mut Out, masters: &[(u64, String)], notes: 
                 inner.tag("p14:section").attr("name", name).attr("id", craft_drawingml::table::styles::guid(&format!("section:{i}:{name}"))).open();
                 inner.open("p14:sldIdLst", &[]);
                 for si in list {
-                    inner.tag("p14:sldId").attr("id", 256 + si).empty();
+                    if let Some(id) = ids.get(*si) {
+                        inner.tag("p14:sldId").attr("id", *id).empty();
+                    }
                 }
                 inner.close();
                 inner.close();

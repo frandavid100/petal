@@ -344,3 +344,47 @@ fn templates_and_shows_differ_in_the_main_content_type() {
         assert_eq!(craft_pptx::import(&bytes, &Plain).unwrap().slides.len(), 1);
     }
 }
+
+/// Later copies of a file go by the ids of its slides, and so do links other programs keep to one.
+#[test]
+fn slides_keep_the_ids_of_the_file_and_new_ones_get_their_own() {
+    let ids = |pptx: &[u8]| {
+        let xml = part(pptx, "ppt/presentation.xml");
+        let find = |tag: &str| xml.split(&format!("<{tag} id=\"")).skip(1).map(|s| s.split('"').next().unwrap().to_string()).collect::<Vec<_>>();
+        (find("p:sldId"), find("p14:sldId"))
+    };
+    let mut p = deck();
+    let slide = p.slides[0].clone();
+    for id in [90_001, 90_002] {
+        p.slides.push(Arc::new(Slide { id: SlideId(id), ..(*slide).clone() }));
+    }
+    p.sections = vec![craft_pptx::Section { name: "All".into(), slides: p.slides.iter().map(|s| s.id).collect() }];
+    // As PowerPoint leaves them after moving and deleting slides, the last one past the kept range.
+    let (first, _) = ids(&common::export(&p));
+    let pptx = common::rewrite(
+        &common::export(&p),
+        |n, d| {
+            Some(if n == "ppt/presentation.xml" {
+                let mut s = String::from_utf8_lossy(d).into_owned();
+                for (from, to) in first.iter().zip(["1301", "260", "2147483000"]) {
+                    s = s.replace(&format!("Id id=\"{from}\""), &format!("Id id=\"{to}\""));
+                }
+                s.into_bytes()
+            } else {
+                d.to_vec()
+            })
+        },
+        &[],
+    );
+    let mut p = common::import(&pptx);
+    let (slides, in_section) = ids(&common::export(&p));
+    assert_eq!(slides[..2], ["1301", "260"]);
+    assert_eq!(slides, in_section);
+    // A duplicate and a slide without an id of its own.
+    let copy = p.slides[0].clone();
+    p.slides.insert(0, Arc::new(Slide { id: SlideId(0), ..(*copy).clone() }));
+    p.slides.push(copy);
+    let (slides, _) = ids(&common::export(&p));
+    assert_eq!(slides[1..3], ["1301", "260"]);
+    assert_eq!(slides.iter().collect::<std::collections::HashSet<_>>().len(), 5, "{slides:?}");
+}

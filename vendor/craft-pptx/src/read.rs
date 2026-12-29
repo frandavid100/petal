@@ -559,13 +559,18 @@ fn register_slides(
     lost_slides: &mut Vec<String>,
 ) -> Vec<(u32, String, SlideId)> {
     let mut slide_ids: Vec<(u32, String, SlideId)> = vec![];
+    // A slide goes by the file's own id where it can: later copies of the file have it in common,
+    // and content kept as written may name it. New ids start past the kept ones.
+    let keep = |id: u32| (256..shapes::MAX_KEPT_ID).contains(&id);
+    let mut kept = HashSet::new();
+    imp.next = slide_entries.iter().map(|(id, _)| *id).filter(|id| keep(*id)).fold(imp.next, u32::max);
     for (file_id, path) in slide_entries {
         if !docs.contains_key(&craft_opc::normalize(path)) {
             log::warn!("pptx: slide {path} is missing or unreadable; skipped");
             lost_slides.push(path.clone());
             continue;
         }
-        let id = SlideId(imp.alloc());
+        let id = SlideId(if keep(*file_id) && kept.insert(*file_id) { *file_id } else { imp.alloc() });
         imp.slide_by_part.insert(craft_opc::normalize(path), id);
         slide_ids.push((*file_id, path.clone(), id));
     }

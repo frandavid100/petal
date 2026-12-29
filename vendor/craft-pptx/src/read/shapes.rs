@@ -15,7 +15,7 @@ use craft_xml::{El, Local, value};
 
 use super::{Imp, Part, Src, dml};
 
-/// File shape ids at or above this are reassigned.
+/// File shape and slide ids at or above this are reassigned.
 pub const MAX_KEPT_ID: u32 = 1 << 30;
 const MAX_TREE_DEPTH: usize = 32;
 const MAX_SHAPES: usize = 20_000;
