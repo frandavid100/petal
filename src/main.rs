@@ -7,6 +7,7 @@ mod drawing;
 mod engine;
 mod files;
 mod history;
+mod hits;
 mod i18n;
 mod motion;
 mod preferences;

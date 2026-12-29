@@ -8,13 +8,13 @@ use std::{
 
 use adw::subclass::prelude::*;
 use deckcraft_anim::{
-    Layer, LinkJump, ShowAction, ShowState, Source, Timeline, transition_frame, uses_slide_parts,
+    Click, Layer, ShowAction, ShowState, Source, Timeline, transition_frame, uses_slide_parts,
 };
 use deckcraft_engine::{
     geom::Point,
     model::{Presentation, ShapeId},
     render::{
-        Image, ParaState, PlacedLink, RenderOpts, ShapeState, SlidePart, SlideParts,
+        Image, ParaState, Placed, RenderOpts, ShapeState, SlidePart, SlideParts,
         composite_transition, place_slide, render_slide, render_slide_part, render_transition,
     },
 };
@@ -22,6 +22,7 @@ use gtk::{gdk, glib, graphene, prelude::*};
 
 use crate::{
     drawing::{self, Lane},
+    hits::{self, Pick, Triggers},
     t,
 };
 
@@ -158,7 +159,7 @@ pub struct Show {
     doc: Arc<Presentation>,
     state: RefCell<ShowState>,
     timeline: RefCell<Timeline>,
-    links: RefCell<Vec<PlacedLink>>,
+    placed: RefCell<Placed>,
     transition: RefCell<Option<Transition>>,
     settled: RefCell<Option<((usize, usize, u32), gdk::Texture)>>,
     ready: RefCell<Option<((usize, usize, u32), gdk::Texture)>>,
@@ -212,7 +213,7 @@ pub fn start(
         doc,
         state: RefCell::new(state),
         timeline: RefCell::default(),
-        links: RefCell::default(),
+        placed: RefCell::default(),
         transition: RefCell::default(),
         settled: RefCell::default(),
         ready: RefCell::default(),
@@ -293,8 +294,7 @@ impl Show {
             let Some(show) = show.upgrade() else { return };
             match gesture.current_button() {
                 gdk::BUTTON_SECONDARY => show.back(),
-                _ if show.follow(x, y) => {}
-                _ => show.forward(),
+                _ => show.click(show.place(x, y)),
             }
         });
         self.stage.add_controller(click);
@@ -306,7 +306,7 @@ impl Show {
             let (lx, ly, _) = show.moved.get();
             if (x - lx).hypot(y - ly) > 2.0 {
                 show.moved.set((x, y, now()));
-                let link = show.link_at(x, y).is_some();
+                let link = !matches!(show.under(show.place(x, y)).pick, Pick::Nothing);
                 show.stage
                     .set_cursor_from_name(Some(if link { "pointer" } else { "default" }));
             }
@@ -330,41 +330,87 @@ impl Show {
         self.stage.add_controller(wheel);
     }
 
-    fn link_at(&self, x: f64, y: f64) -> Option<deckcraft_engine::model::text::Hyperlink> {
+    /// Un punto del lienzo, en puntos de la diapositiva.
+    fn place(&self, x: f64, y: f64) -> Point {
         let page = self.stage.page();
         let k = self.doc.slide_size.width / f64::from(page.width()).max(1.0);
-        let p = Point::new((x - f64::from(page.x())) * k, (y - f64::from(page.y())) * k);
-        self.links
-            .borrow()
-            .iter()
-            .rev()
-            .find(|l| l.rect.contains(p))
-            .map(|l| l.link.clone())
+        Point::new((x - f64::from(page.x())) * k, (y - f64::from(page.y())) * k)
     }
 
-    fn follow(self: &Rc<Self>, x: f64, y: f64) -> bool {
-        if self.state.borrow().ended {
-            return false;
-        }
-        let Some(link) = self.link_at(x, y) else {
-            return false;
+    /// Lo que hay en ese punto de la diapositiva.
+    fn under(&self, at: Point) -> hits::Under {
+        let state = self.state.borrow();
+        let t = if state.playing {
+            now() - self.step_start.get()
+        } else {
+            0.0
         };
+        let (placed, timeline) = (self.placed.borrow(), self.timeline.borrow());
+        hits::under(&self.doc, &placed, &timeline, &state, t, at)
+    }
+
+    /// Un clic en la diapositiva: sigue un enlace, empieza la animación del objeto o avanza.
+    fn click(self: &Rc<Self>, at: Point) {
+        let still = self.blank.get() || self.transition.borrow().is_some();
+        if still || self.state.borrow().ended {
+            return self.forward();
+        }
+        let under = self.under(at);
+        if matches!(under.pick, Pick::Nothing) {
+            return self.forward();
+        }
+        self.keep();
         let from = self.state.borrow().slide;
-        let jump = self
-            .state
-            .borrow_mut()
-            .follow_link(&self.doc, &link, self.last.get());
-        match jump {
-            LinkJump::Show(action) => self.apply(action, from, true),
-            LinkJump::Open(url) => gtk::UriLauncher::new(&url).launch(
+        let click = match &under.pick {
+            Pick::Link(link) => {
+                let mut state = self.state.borrow_mut();
+                state.follow_link(&self.doc, link, self.last.get()).into()
+            }
+            _ => self.state.borrow_mut().click(
+                &self.doc,
+                &self.timeline.borrow(),
+                &under.shapes,
+                &|id| under.shows(id),
+                now(),
+                self.last.get(),
+            ),
+        };
+        match click {
+            Click::Animated => {
+                self.settled.take();
+                self.idle_since.set(now());
+            }
+            Click::Show(action) => self.apply(action, from, true),
+            Click::Open(url) => gtk::UriLauncher::new(&url).launch(
                 Some(&self.window),
                 None::<&gtk::gio::Cancellable>,
                 |_| {},
             ),
-            LinkJump::Exit => self.window.close(),
-            LinkJump::None => return false,
+            Click::Exit => self.window.close(),
+            Click::None => {}
         }
-        true
+    }
+
+    /// Guarda cómo está la diapositiva si se deja a mitad de una animación de las que empiezan al
+    /// pulsar un objeto: la transición parte de ahí.
+    fn keep(&self) {
+        let state = self.state.borrow();
+        if !state.trigger_playing() {
+            return;
+        }
+        let width = self.size();
+        let image = frame_with(
+            &self.doc,
+            state.slide,
+            &self.timeline.borrow(),
+            (state.step, 0.0),
+            &Triggers::of(&state),
+            width,
+            None,
+        );
+        let key = (state.slide, state.step, width);
+        self.settled
+            .replace(drawing::texture(image).map(|texture| (key, texture)));
     }
 
     fn forward(self: &Rc<Self>) {
@@ -376,6 +422,7 @@ impl Show {
             self.idle_since.set(now());
             return;
         }
+        self.keep();
         let from = self.state.borrow().slide;
         let action = self.state.borrow_mut().next(&self.doc);
         self.apply(action, from, true);
@@ -385,6 +432,7 @@ impl Show {
         self.blank.set(false);
         // Retroceder durante una transición no espera a otra: así se puede ir atrás deprisa.
         let animate = self.transition.take().is_none();
+        self.keep();
         let from = self.state.borrow().slide;
         let action = self.state.borrow_mut().prev(&self.doc);
         self.apply(action, from, animate);
@@ -416,7 +464,11 @@ impl Show {
 
     fn enter(&self, slide: usize, from: Option<usize>, time: f64) {
         self.timeline.replace(ShowState::timeline(&self.doc, slide));
-        self.links.replace(place_slide(&self.doc, slide).links);
+        self.placed.replace(place_slide(&self.doc, slide));
+        // Si se vuelve a ella, puede que ya no esté como se preparó.
+        if !self.state.borrow().trigger_plays().is_empty() {
+            self.ready.take();
+        }
         let reverse = self.state.borrow().backward && from.is_some_and(|f| f != slide);
         let transition = self
             .doc
@@ -479,6 +531,11 @@ impl Show {
             }
         } else {
             self.advance(time);
+            let click = self.state.borrow_mut().tick(&self.timeline.borrow(), time);
+            if click == Click::Animated {
+                self.settled.take();
+                self.idle_since.set(time);
+            }
             self.slide_picture(time)
         };
         self.stage.imp().picture.replace(picture);
@@ -508,21 +565,25 @@ impl Show {
     }
 
     fn slide_picture(self: &Rc<Self>, time: f64) -> Picture {
-        let (slide, step, playing) = {
+        let (slide, step, playing, triggers) = {
             let s = self.state.borrow();
-            (s.slide, s.step, s.playing)
+            (s.slide, s.step, s.playing, Triggers::of(&s))
         };
         let width = self.size();
-        if playing {
+        if playing || self.state.borrow().trigger_playing() {
             let mut layers = vec![];
             layers.extend(self.backdrop(slide, width));
-            let t = time - self.step_start.get();
-            let content = frame(
+            let t = if playing {
+                time - self.step_start.get()
+            } else {
+                0.0
+            };
+            let content = frame_with(
                 &self.doc,
                 slide,
                 &self.timeline.borrow(),
-                step,
-                t,
+                (step, t),
+                &triggers,
                 width,
                 Some(SlidePart::Content),
             );
@@ -538,12 +599,12 @@ impl Show {
         });
         let texture = match known {
             Some(texture) => Some(texture),
-            None => drawing::texture(frame(
+            None => drawing::texture(frame_with(
                 &self.doc,
                 slide,
                 &self.timeline.borrow(),
-                step,
-                0.0,
+                (step, 0.0),
+                &triggers,
                 width,
                 None,
             )),
@@ -619,6 +680,7 @@ impl Show {
             let s = self.state.borrow();
             (s.slide, if tr.reverse { s.step } else { 0 })
         };
+        let triggers = Triggers::of(&self.state.borrow());
         let aspect = self.doc.slide_size.width / self.doc.slide_size.height.max(1.0);
         // La primera imagen puede tardar más que la propia transición: el reloj empieza después.
         let t = tr.start.map_or(0.0, |s| (time - s) / tr.seconds);
@@ -644,7 +706,7 @@ impl Show {
                     let parts = uses_slide_parts(&tr.kind, &tr.option);
                     (
                         tr.from.map(|i| render_slide(&self.doc, i, &small)),
-                        entering(&self.doc, (to, step), small_width(&small), None),
+                        entering(&self.doc, (to, step), &triggers, small_width(&small), None),
                         parts.then(|| SlideParts::render(&self.doc, tr.from, to, &small)),
                     )
                 });
@@ -666,6 +728,7 @@ impl Show {
         layers: Vec<Layer>,
     ) -> Vec<(Option<gdk::Texture>, Layer)> {
         let opts = options(&self.doc, width);
+        let triggers = Triggers::of(&self.state.borrow());
         if tr.old.is_none() {
             // La que se va es la que ya estaba en pantalla, con sus animaciones terminadas.
             tr.old = self
@@ -695,8 +758,13 @@ impl Show {
                     match ready {
                         Some(texture) => Some(texture),
                         None => {
-                            let texture =
-                                drawing::texture(entering(&self.doc, (to, step), width, None));
+                            let texture = drawing::texture(entering(
+                                &self.doc,
+                                (to, step),
+                                &triggers,
+                                width,
+                                None,
+                            ));
                             if let Some(texture) = &texture {
                                 self.ready.replace(Some((key, texture.clone())));
                             }
@@ -714,7 +782,13 @@ impl Show {
                     if tr.parts[slot].is_none() {
                         tr.parts[slot] = from.and_then(|i| {
                             if slot == 3 {
-                                drawing::texture(entering(&self.doc, (i, step), width, Some(which)))
+                                drawing::texture(entering(
+                                    &self.doc,
+                                    (i, step),
+                                    &triggers,
+                                    width,
+                                    Some(which),
+                                ))
                             } else {
                                 part(i, which)
                             }
@@ -786,20 +860,15 @@ fn layers(kind: &str, option: &str, reverse: bool, t: f64, aspect: f64) -> Vec<L
 fn entering(
     doc: &Presentation,
     (slide, step): (usize, usize),
+    triggers: &Triggers,
     width: u32,
     part: Option<SlidePart>,
 ) -> Image {
-    frame(
-        doc,
-        slide,
-        &ShowState::timeline(doc, slide),
-        step,
-        0.0,
-        width,
-        part,
-    )
+    let timeline = ShowState::timeline(doc, slide);
+    frame_with(doc, slide, &timeline, (step, 0.0), triggers, width, part)
 }
 
+/// La diapositiva a los `t` segundos del paso `step`, sin haber pulsado ningún objeto.
 fn frame(
     doc: &Presentation,
     slide: usize,
@@ -809,13 +878,32 @@ fn frame(
     width: u32,
     part: Option<SlidePart>,
 ) -> Image {
+    let none = Triggers::default();
+    frame_with(doc, slide, timeline, (step, t), &none, width, part)
+}
+
+/// Como `frame`, con las animaciones que han empezado al pulsar un objeto.
+fn frame_with(
+    doc: &Presentation,
+    slide: usize,
+    timeline: &Timeline,
+    at: (usize, f64),
+    triggers: &Triggers,
+    width: u32,
+    part: Option<SlidePart>,
+) -> Image {
     let state = |id: ShapeId| ShapeState {
         paras: timeline
             .paragraph_targets(id)
             .into_iter()
-            .map(|p| (p, ParaState::from(timeline.state(id, Some(p), step, t))))
+            .map(|p| {
+                (
+                    p,
+                    ParaState::from(triggers.state(timeline, (id, Some(p)), at)),
+                )
+            })
             .collect(),
-        ..ShapeState::from(timeline.state(id, None, step, t))
+        ..ShapeState::from(triggers.state(timeline, (id, None), at))
     };
     let mut opts = options(doc, width);
     if !doc.show.without_animation {
