@@ -76,4 +76,6 @@ jobs:
       - name: Pruebas
         run: cargo test --release --locked
       - name: Pruebas de los arreglos del motor
-        run: cargo test --manifest-path vendor/craft-pptx/Cargo.toml
+        run: |
+          cargo test --manifest-path vendor/craft-pptx/Cargo.toml
+          cargo test --manifest-path vendor/craft-drawingml/Cargo.toml --lib

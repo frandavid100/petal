@@ -102,15 +102,17 @@ impl Part {
     }
 }
 
+fn get(element: &BytesStart, key: &str) -> Vec<u8> {
+    let attribute = element.try_get_attribute(key).ok().flatten();
+    attribute.map_or(vec![], |a| a.value.to_vec())
+}
+
 /// Lo que hace un enlace. Nada si no lleva a ningún sitio.
-fn link(element: &BytesStart) -> Option<Vec<u8>> {
-    let get = |key: &str| {
-        let attribute = element.try_get_attribute(key).ok().flatten();
-        attribute.map_or(vec![], |a| a.value.to_vec())
-    };
-    let (id, action) = (get("r:id"), get("action"));
-    let idle = action.ends_with(b"noaction") || (id.is_empty() && action.is_empty());
-    (!idle).then(|| [id, action].concat())
+fn link(element: &BytesStart, targets: &Targets) -> Option<Vec<u8>> {
+    let (id, action) = (get(element, "r:id"), get(element, "action"));
+    let idle = id.is_empty() && action.is_empty();
+    let target = targets.get(&id).cloned().unwrap_or(id);
+    (!idle).then(|| [target, action].concat())
 }
 
 type Parts = BTreeMap<Part, usize>;
@@ -155,6 +157,8 @@ fn compare(path: &Path) -> Option<Vec<Part>> {
 fn count(bytes: &[u8]) -> Option<Parts> {
     let mut package = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     let mut parts = Parts::new();
+    let mut seen = vec![];
+    let mut targets = BTreeMap::new();
     for i in 0..package.len() {
         let Ok(entry) = package.by_index(i) else {
             continue;
@@ -168,17 +172,43 @@ fn count(bytes: &[u8]) -> Option<Parts> {
             *parts.entry(Part::Signatures).or_default() += 1;
         }
         let looked = ["ppt/slides/", "ppt/comments/", "ppt/presentation.xml"];
-        if name.ends_with(".xml") && looked.iter().any(|at| name.starts_with(at)) {
+        if looked.iter().any(|at| name.starts_with(at)) {
             let mut xml = String::new();
-            if entry.take(LARGEST_PART).read_to_string(&mut xml).is_ok() {
-                add(&xml, &mut parts);
+            if entry.take(LARGEST_PART).read_to_string(&mut xml).is_err() {
+                continue;
+            }
+            if let Some(part) = name.strip_suffix(".rels") {
+                targets.insert(part.replace("_rels/", ""), relations(&xml));
+            } else if name.ends_with(".xml") {
+                seen.push((name, xml));
             }
         }
+    }
+    for (name, xml) in seen {
+        add(&xml, &targets.remove(&name).unwrap_or_default(), &mut parts);
     }
     Some(parts)
 }
 
-fn add(xml: &str, parts: &mut Parts) {
+/// Adónde lleva cada relación de una parte.
+type Targets = BTreeMap<Vec<u8>, Vec<u8>>;
+
+fn relations(xml: &str) -> Targets {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut targets = Targets::new();
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
+                targets.insert(get(&e, "Id"), get(&e, "Target"));
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    targets
+}
+
+fn add(xml: &str, targets: &Targets, parts: &mut Parts) {
     let mut reader = quick_xml::Reader::from_str(xml);
     // Lo que va en `mc:Fallback` repite, para programas antiguos, lo que ya se ha contado.
     let mut repeated = 0;
@@ -192,8 +222,13 @@ fn add(xml: &str, parts: &mut Parts) {
             Ok(Event::Empty(e)) if e.local_name().as_ref() == b"transition" => {}
             Ok(Event::Start(e) | Event::Empty(e)) if repeated == 0 => {
                 let part = Part::of(&e);
-                let part = part.filter(|p| {
-                    *p != Part::Links || link(&e).is_some_and(|link| links.insert(link))
+                let part = part.filter(|part| match part {
+                    Part::Links => link(&e, targets).is_some_and(|link| links.insert(link)),
+                    // Una imagen que ya faltaba cuando se guardó el archivo.
+                    Part::Images => targets
+                        .get(&get(&e, "r:embed"))
+                        .is_none_or(|target| target != b"NULL"),
+                    _ => true,
                 });
                 if let Some(part) = part {
                     *parts.entry(part).or_default() += 1;
@@ -213,11 +248,13 @@ mod tests {
     fn only_what_does_something_counts() {
         let mut parts = Parts::new();
         let xml = r#"<p:sld><p:transition/><p:pic><a:blip r:embed="rId2"/>
-            <a:hlinkClick r:id="" action="ppaction://noaction"/><a:hlinkClick r:id=""/>
-            <a:hlinkClick r:id="rId3"/><a:hlinkClick r:id="rId3"/></p:pic>
+            <a:blip r:embed="rId4"/><a:hlinkClick r:id=""/>
+            <a:hlinkClick r:id="rId3"/><a:hlinkClick r:id="rId5"/></p:pic>
             <mc:AlternateContent><mc:Choice><p:contentPart/></mc:Choice>
             <mc:Fallback><p:pic/></mc:Fallback></mc:AlternateContent></p:sld>"#;
-        add(xml, &mut parts);
+        let targets = r#"<Relationship Id="rId4" Target="NULL"/>
+            <Relationship Id="rId3" Target="a"/><Relationship Id="rId5" Target="a"/>"#;
+        add(xml, &relations(targets), &mut parts);
         let one = [Part::Objects, Part::Images, Part::Ink, Part::Links];
         assert_eq!(parts, one.map(|part| (part, 1)).into());
     }

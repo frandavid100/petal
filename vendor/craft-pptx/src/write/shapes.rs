@@ -55,6 +55,8 @@ pub struct Ctx<'a> {
     pub ids: &'a mut IdMap,
     /// The shape id written for the shape currently being written (duplicate model ids get fresh ones).
     pub written: HashSet<u32>,
+    /// The `p:control`s of the slide, which go after its shape tree.
+    pub controls: Writer,
 }
 
 impl Ctx<'_> {
@@ -364,6 +366,7 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, 
                     || fx.outer_shadow.is_some()
                     || fx.reflection.is_some()
                     || fx.soft_edge.is_some()
+                    || fx.raw3d.is_none()
                 {
                     dml::effects(w, fx);
                 }
@@ -478,7 +481,14 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, 
             }
             w.close();
         }
-        ShapeKind::Opaque { xml, preview, label, parts } => opaque(w, x, o, cx, s, xml, *preview, label, parts),
+        ShapeKind::Opaque { xml, preview, label, parts } => {
+            let kept = kept_xml(x, o, cx, s, xml, *preview, parts, depth);
+            match &kept {
+                Some(root) if root.is(Local("control")) => cx.controls.raw(&root.to_xml()),
+                Some(root) => w.raw(&root.to_xml()),
+                None => opaque(w, x, o, cx, s, *preview, label),
+            }
+        }
     }
 }
 
@@ -818,18 +828,7 @@ fn media(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &crate
     let embed = x.media_rel_new(o, m.media, super::RT_MEDIA);
     w.open("p:pic", &[]);
     w.open("p:nvPicPr", &[]);
-    let mut s2 = s.clone();
-    if s2.click.is_none() {
-        s2.click = Some(crate::text::Hyperlink {
-            action: crate::text::Action::PlayMedia,
-            tooltip: String::new(),
-            highlight_click: false,
-            sound: None,
-            stop_sound: false,
-            zoom_return: None,
-        });
-    }
-    cnvpr(w, x, o, id, &s2);
+    cnvpr(w, x, o, id, s);
     w.open("p:cNvPicPr", &[]);
     w.tag("a:picLocks").attr("noChangeAspect", "1").empty();
     w.close();
@@ -870,52 +869,62 @@ fn media(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &crate
     w.close();
     let poster = crate::style::PictureFill { media: m.poster.unwrap_or_default(), crop: m.crop, ..Default::default() };
     dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", &poster);
-    let mut s3 = s.clone();
-    s3.fill = None;
-    sp_pr(w, x, o, &s3, true);
+    let mut s2 = s.clone();
+    if matches!(s2.fill, Some(Fill::Background | Fill::Group)) {
+        s2.fill = None;
+    }
+    sp_pr(w, x, o, &s2, true);
     w.close();
 }
 
+/// An object we don't model, as it was read, with the parts it brought along under this slide's
+/// relationship ids. `None` when it needs a part that was not kept, or can't go where it is now.
 #[allow(clippy::too_many_arguments)]
-fn opaque(
-    w: &mut Writer,
+fn kept_xml(
     x: &mut Exp,
     o: &mut Out,
     cx: &mut Ctx,
     s: &Shape,
     xml: &str,
     preview: Option<crate::MediaId>,
-    label: &str,
     parts: &[(String, String, crate::MediaId)],
-) {
-    // Kept XML is written back as it was when every part it references was kept too, with those
-    // parts re-added under this slide's relationship ids.
-    if let Ok(doc) = crate::package::parse(xml.as_bytes())
-        && matches!(doc.root.local(), "graphicFrame" | "sp" | "grpSp" | "cxnSp")
-    {
-        let mut part_map: std::collections::HashMap<&str, (&str, crate::MediaId)> = std::collections::HashMap::new();
-        for (id, kind, m) in parts {
-            part_map.entry(id.as_str()).or_insert((kind.as_str(), *m));
-        }
-        if let Some(ids) = xmlx::rel_refs(&doc.root)
-            .iter()
-            .map(|r| {
-                let (kind, m) = part_map.get(r.as_str())?;
-                Some((r.clone(), x.media_rel(o, *m, kind)?))
-            })
-            .collect::<Option<std::collections::HashMap<_, _>>>()
-        {
-            x.sub_rels(parts);
-            let mut root = doc.root;
-            set_rel_ids(&mut root, &ids, 0);
-            place(&mut root, s);
-            ole_fallback(&mut root, x, o, preview);
-            let id = cx.id_for(s);
-            set_cnvpr_id(&mut root, id);
-            w.raw(&root.to_xml());
-            return;
-        }
+    depth: usize,
+) -> Option<craft_xml::El> {
+    let mut root = crate::package::parse(xml.as_bytes()).ok()?.root;
+    match root.local() {
+        "graphicFrame" | "sp" | "grpSp" | "cxnSp" | "AlternateContent" => {}
+        "control" if depth == 0 => {}
+        _ => return None,
     }
+    let mut part_map: std::collections::HashMap<&str, (&str, crate::MediaId)> = std::collections::HashMap::new();
+    for (id, kind, m) in parts {
+        part_map.entry(id.as_str()).or_insert((kind.as_str(), *m));
+    }
+    let ids = xmlx::rel_refs(&root)
+        .iter()
+        .map(|r| {
+            let (kind, m) = part_map.get(r.as_str())?;
+            Some((r.clone(), x.media_rel(o, *m, kind)?))
+        })
+        .collect::<Option<std::collections::HashMap<_, _>>>()?;
+    x.sub_rels(parts);
+    set_rel_ids(&mut root, &ids, 0);
+    let id = cx.id_for(s);
+    if root.is(Local("AlternateContent")) {
+        place_ink(&mut root, s);
+        for form in root.elements_mut() {
+            set_cnvpr_id(form, id);
+        }
+    } else {
+        place(&mut root, s);
+        ole_fallback(&mut root, x, o, preview);
+        set_cnvpr_id(&mut root, id);
+    }
+    Some(root)
+}
+
+/// The preview picture of an object that can't be written back.
+fn opaque(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, preview: Option<crate::MediaId>, label: &str) {
     log::warn!("pptx: object '{label}' written as its preview picture");
     let id = cx.id_for(s);
     let mut p = s.clone();
@@ -964,19 +973,46 @@ fn shape_with_id(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Sha
     }
 }
 
+fn find<'a>(e: &'a mut craft_xml::El, names: &[&str]) -> Option<&'a mut craft_xml::El> {
+    match names {
+        [] => Some(e),
+        [first, rest @ ..] => find(e.elements_mut().find(|c| c.is(Local(first)))?, rest),
+    }
+}
+
+/// Ink and the picture of it: the shape has the place of the picture, which is a little larger than
+/// the ink, so the ink follows the picture.
+fn place_ink(root: &mut craft_xml::El, s: &Shape) {
+    let Some(picture) = find(root, &["Fallback", "pic"]) else { return };
+    let was = find(picture, &["spPr", "xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0);
+    place(picture, s);
+    let Some(ink) = find(root, &["Choice", "contentPart"]) else { return };
+    let mut moved = Shape { xfrm: None, ..s.clone() };
+    if let (Some(was), Some(now)) = (was.filter(|x| x.w > 0.0 && x.h > 0.0), s.xfrm)
+        && was != now
+        && let Some(at) = find(ink, &["xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0)
+    {
+        let (sx, sy) = (now.w / was.w, now.h / was.h);
+        moved.xfrm = Some(Xfrm { x: now.x + (at.x - was.x) * sx, y: now.y + (at.y - was.y) * sy, w: at.w * sx, h: at.h * sy, ..now });
+    }
+    place(ink, &moved);
+}
+
 /// Kept XML has the place, name and alternative text the object had when it was read: give it the
 /// ones it has now.
 fn place(root: &mut craft_xml::El, s: &Shape) {
-    fn find<'a>(e: &'a mut craft_xml::El, names: &[&str]) -> Option<&'a mut craft_xml::El> {
-        match names {
-            [] => Some(e),
-            [first, rest @ ..] => find(e.elements_mut().find(|c| c.is(Local(first)))?, rest),
+    if root.is(Local("control")) {
+        if let Some(picture) = find(root, &["pic"]) {
+            place(picture, s);
         }
+        return;
     }
     let nv = match root.local() {
         "graphicFrame" => "nvGraphicFramePr",
         "grpSp" => "nvGrpSpPr",
         "cxnSp" => "nvCxnSpPr",
+        "pic" => "nvPicPr",
+        "contentPart" => "nvContentPartPr",
         _ => "nvSpPr",
     };
     if let Some(p) = find(root, &[nv, "cNvPr"]) {
@@ -990,7 +1026,7 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
         }
     }
     let at: &[&str] = match root.local() {
-        "graphicFrame" => &["xfrm"],
+        "graphicFrame" | "contentPart" => &["xfrm"],
         "grpSp" => &["grpSpPr", "xfrm"],
         _ => &["spPr", "xfrm"],
     };

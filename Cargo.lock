@@ -448,7 +448,6 @@ dependencies = [
 [[package]]
 name = "craft-drawingml"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=c7f3ca30aba60683533097983e3a3a18eace6348#c7f3ca30aba60683533097983e3a3a18eace6348"
 dependencies = [
  "chrono",
  "craft-xml",
@@ -729,7 +728,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 [[package]]
 name = "deckcraft-anim"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "deckcraft-geom",
  "deckcraft-model",
@@ -739,7 +738,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-color"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft-drawingml",
 ]
@@ -747,7 +746,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-engine"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "chrono",
  "craft-metafile",
@@ -776,7 +775,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-fonts"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft",
  "epaint_default_fonts",
@@ -790,7 +789,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-format"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft-deckcraft-format",
  "craft-rtf",
@@ -800,7 +799,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-geom"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft-drawingml",
  "kurbo",
@@ -810,7 +809,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-media"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft-audio",
  "craft-media",
@@ -824,7 +823,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-model"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft-drawingml",
  "deckcraft-color",
@@ -838,7 +837,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-pdf"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft-pdf",
  "deckcraft-fonts",
@@ -855,7 +854,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-ppt"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "deckcraft-color",
  "deckcraft-geom",
@@ -868,7 +867,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-pptx"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft-audio",
  "craft-cfb",
@@ -885,7 +884,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-render"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "craft-metafile",
  "deckcraft-anim",
@@ -905,7 +904,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-text"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=b420b504613209795852547d67b272f13549d8e6#b420b504613209795852547d67b272f13549d8e6"
+source = "git+https://github.com/frandavid100/deckcraft?rev=bace76568676ef3c8030dbd276af77d3c59d225c#bace76568676ef3c8030dbd276af77d3c59d225c"
 dependencies = [
  "chrono",
  "craft",

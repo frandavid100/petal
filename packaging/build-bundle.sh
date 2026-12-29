@@ -17,6 +17,7 @@ mkdir -p "$share/icons"
 cp -R data/icons/hicolor "$share/icons/"
 python3 packaging/licenses.py "$share/licenses/$id/rust"
 install -Dm0644 LICENSE "$share/licenses/$id/LICENSE"
+# craft-drawingml, también en vendor/, tiene las mismas.
 install -Dm0644 vendor/craft-pptx/LICENSE-MIT "$share/licenses/$id/craft-pptx-MIT.txt"
 install -Dm0644 vendor/craft-pptx/LICENSE-APACHE "$share/licenses/$id/craft-pptx-APACHE.txt"
 # Los tipos de letra con las medidas de los de Office, y el de las presentaciones nuevas.

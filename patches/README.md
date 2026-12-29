@@ -1,8 +1,9 @@
 # Arreglos propios del motor
 
 DeckCraft lee y escribe los PPTX con `craft-pptx`, una pieza de
-[craft-libs](https://github.com/storytold/craft-libs). `vendor/craft-pptx` es su copia en la
-revisión `c7f3ca30` con los arreglos de esta tabla que van a craft-libs. Los que van a deckcraft
+[craft-libs](https://github.com/storytold/craft-libs), que se apoya en `craft-drawingml`.
+`vendor/craft-pptx` y `vendor/craft-drawingml` son sus copias en la revisión `c7f3ca30` con los
+arreglos de esta tabla que van a craft-libs. Los que van a deckcraft
 están en la rama `petal` de [nuestra copia](https://github.com/frandavid100/deckcraft/tree/petal),
 que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` apunta a ella.
 
@@ -29,6 +30,16 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/pptx-diagram-layout` | Los SmartArt que el archivo trae sin dibujo (PowerPoint 2007), que salían en blanco: se dibujan con su diseño | craft-libs y deckcraft |
 | `fix/symbol-text` | Las letras y los signos de Symbol y Wingdings, que en Linux no están: el carácter equivalente | deckcraft |
 | espera a craft-libs 10534 | Las ecuaciones, con la imagen que guarda PowerPoint mientras no se editen | craft-libs y deckcraft |
+| `fix/pptx-ink` | Los dibujos a mano, que se quedaban en la imagen de ellos | craft-libs |
+| espera a craft-libs 4445 y 7537 | Los controles de una diapositiva (ActiveX), que se quedaban en su imagen | craft-libs |
+| `fix/pptx-embedded-wav` | Los sonidos WAV incrustados a la manera antigua, que se quedaban en su icono | craft-libs |
+| `fix/noaction-link` | Los enlaces que solo dicen que pulsar ahí no haga nada: sin ellos, el clic avanza | craft-libs y deckcraft |
+| `fix/field-type` | Los datos que un complemento (think-cell) guarda en el tipo de un campo de fecha, y el idioma vacío | craft-libs |
+| `fix/custom-path-size` | Las medidas de una forma libre, que se multiplicaban sin hacer falta | craft-libs |
+| `fix/pptx-media-format` | El relleno «ninguno» de un vídeo y la lista de efectos vacía de un grupo | craft-libs |
+| `fix/pptx-media-click` y `fix/media-click` | La acción de reproducir, que se añadía a los vídeos que no la tenían | craft-libs y deckcraft |
+| `fix/pptx-object-no-picture` | Los objetos sin imagen, a los que se ponía una transparente | craft-libs |
+| espera a que acepten `fix/compare-pptx` | Comparar: los nombres internos de las imágenes de un gráfico no son un cambio | deckcraft |
 | `fix/new-table-style` | Las tablas nuevas, con la definición del estilo que trae el archivo | deckcraft |
 | `fix/placeholder-outline` | Los marcadores de una diapositiva nueva, con la forma que tienen en su diseño | deckcraft |
 | `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
@@ -37,8 +48,8 @@ Qué se puede proponer ya y qué coincide con propuestas de otras personas está
 17 de este repositorio.
 
 Las diferencias de cada propuesta están en `craft-pptx/` y `deckcraft/`, sobre las ramas
-principales del 29/12/2026. `fix/theme-window-colour` toca una pieza que aquí no copiamos
-(`craft-drawingml`): en Petal hace su papel `vendor/craft-pptx/src/theme_sys.rs`, que no se propone.
+principales del 29/12/2026. En Petal hace el papel de `fix/theme-window-colour`
+`vendor/craft-pptx/src/theme_sys.rs`, que no se propone.
 
 Pendiente de proponer cuando acepten `fix/pptx-chart-workbook`: que las órdenes de gráficos de
 `deckcraft-engine` no borren `raw`. Hoy, al cambiar solo el título, la hoja de datos se escribe
@@ -48,17 +59,20 @@ de nuevo con los números del gráfico y se pierden las demás hojas del libro o
 
 ```
 cargo test --manifest-path vendor/craft-pptx/Cargo.toml
+cargo test --manifest-path vendor/craft-drawingml/Cargo.toml --lib
 ```
 
 ## Retirar un arreglo
 
 Cuando los autores lo acepten, sube la revisión de `craft-libs` y de `deckcraft`, vuelve a copiar
-`crates/pptx` y aplica solo los que falten; en deckcraft, rehaz la rama `petal` con los suyos. Con
-todos aceptados, borra `vendor/craft-pptx` y su `[patch]` y vuelve a apuntar a storytold/deckcraft.
+`crates/pptx` y `crates/drawingml` y aplica solo los que falten; en deckcraft, rehaz la rama `petal` con los suyos. Con
+todos aceptados, borra `vendor` y sus `[patch]` y vuelve a apuntar a storytold/deckcraft.
 
 ## Lo que aún cambia al guardar
 
 - Fondo y borde de algunas ecuaciones incrustadas (objetos OLE).
 - La posición del texto en el dibujo de algún SmartArt y el espaciado de algún texto que se ajusta solo.
 - Las iniciales y la fecha de un comentario que no las tenía.
-- El tipo de algunos campos de fecha que escribe un complemento (think-cell); el texto se queda.
+- Los sonidos WAV incrustados a la manera antigua pasan a guardarse como los de ahora.
+
+Con las 1.215 presentaciones de prueba, `src/losses.rs` no encuentra nada que se pierda.

@@ -76,7 +76,7 @@ pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: us
                 log::warn!("pptx: content part in {} not imported", part.name);
                 None
             }),
-            "AlternateContent" => read_model_alternate(imp, part, ctx, e),
+            "AlternateContent" => ink(imp, part, ctx, e).or_else(|| read_model_alternate(imp, part, ctx, e)),
             _ => None,
         };
         if let Some(s) = s {
@@ -91,7 +91,7 @@ pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: us
 }
 
 /// ActiveX controls (`p:controls`): each control's picture (`p:pic`), the image PowerPoint shows
-/// for it, as a picture above the slide's shapes. Controls without one are left out.
+/// for it, above the slide's shapes. Controls without one are left out.
 pub fn controls(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, controls: &El) -> Vec<Shape> {
     let mut out = vec![];
     for c in controls.children(Local("control")) {
@@ -100,7 +100,8 @@ pub fn controls(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, controls: &El) -> V
         }
         if let Some(p) = c.child(Local("pic")) {
             ctx.count += 1;
-            out.push(pic(imp, part, ctx, p));
+            let picture = pic(imp, part, ctx, p);
+            out.push(with_parts(imp, part, picture, c, "Control"));
         }
     }
     out
@@ -304,7 +305,29 @@ fn find_content_part(el: &El) -> Option<&El> {
     rec(el, 0)
 }
 
-/// `p:contentPart` whose relationship is a 3-D model. Other content parts (ink) are left out.
+/// Ink drawn with a pen, which only comes with the picture of it for programs that don't know ink:
+/// the picture is shown, and the ink itself is kept with it.
+fn ink(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
+    let content = e.children(Local("Choice")).find_map(find_content_part)?;
+    if super::is_model3d(part.rels.by_id(content.attr_local("r:id")?)?) {
+        return None;
+    }
+    let picture = pic(imp, part, ctx, e.child(Local("Fallback"))?.child(Local("pic"))?);
+    Some(with_parts(imp, part, picture, e, "Ink"))
+}
+
+/// The object `e`, shown as `picture`, with the parts it points to so a save writes it back whole.
+/// When one of them can't be carried the object is only its picture.
+fn with_parts(imp: &mut Imp, part: &Part, mut picture: Shape, e: &El, label: &str) -> Shape {
+    let ShapeKind::Picture { fill } = &picture.kind else { return picture };
+    let mut parts = Vec::new();
+    if xmlx::rel_refs(e).into_iter().all(|id| part.rels.by_id(&id).is_some_and(|rel| opaque_part(imp, rel, id, 0, &mut parts))) {
+        picture.kind = ShapeKind::Opaque { xml: part.keep(e), preview: Some(fill.media), label: label.into(), parts };
+    }
+    picture
+}
+
+/// `p:contentPart` whose relationship is a 3-D model. Other content parts are left out.
 fn content_part(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
     let id = e.attr_local("r:id").filter(|s| !s.is_empty())?;
     let rel = part.rels.by_id(id)?;
@@ -353,7 +376,7 @@ fn pic(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Shape {
     let pf = e.child(Local("blipFill")).and_then(|b| dml::blip_fill(&mut Src(imp, part), b));
     let nvpr = e.path(&[Local("nvPicPr"), Local("nvPr")]);
     let vf = nvpr.and_then(|n| n.child(Local("videoFile")));
-    let af = nvpr.and_then(|n| n.child(Local("audioFile")));
+    let af = nvpr.and_then(|n| n.child(Local("audioFile")).or_else(|| n.child(Local("wavAudioFile"))));
     let p14 = nvpr.and_then(|n| n.child(Local("extLst"))).and_then(|x| x.find(Local("media")));
     if vf.is_some() || af.is_some() || p14.is_some() {
         let media =
@@ -470,7 +493,9 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
         let pics = e.find_all(Local("blip"));
         pics.into_iter().find_map(|b| dml::media_ref(&mut Src(imp, part), b))
     }
-    .or_else(|| gd.and_then(|g| g.find(Local("oleObj"))).and_then(|o| vml_preview(imp, part, o.attr_local("spid")?)));
+    .or_else(|| gd.and_then(|g| g.find(Local("oleObj"))).and_then(|o| vml_preview(imp, part, o.attr_local("spid")?)))
+    // The stand-in a save writes for an object without a picture is not a picture of it.
+    .filter(|id| imp.media.iter().find(|m| m.id == *id).is_none_or(|m| *m.data != crate::write::TRANSPARENT_PNG));
     // An embedded object's fallback picture (`p:oleObj/p:pic`) can carry a fill and an outline,
     // which PowerPoint draws behind and around the preview (old equation objects on coloured
     // boxes). The frame's own position stays.

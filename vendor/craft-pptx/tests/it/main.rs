@@ -9,6 +9,7 @@ mod equation;
 mod kept;
 mod kept_timing;
 mod notes;
+mod objects;
 mod read;
 mod timing;
 mod write;
