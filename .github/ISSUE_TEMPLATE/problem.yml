@@ -1,0 +1,32 @@
+name: Problem / Problema
+description: Something fails, or a presentation looks or saves wrong. English and Spanish welcome.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One problem per issue, please. Do not attach confidential files: a small one with invented text is better.
+        Un solo problema por informe. No adjuntes archivos confidenciales: es mejor uno pequeño con texto inventado.
+  - type: input
+    id: version
+    attributes:
+      label: Petal version and system / Versión de Petal y sistema
+      description: From About Petal, plus your distribution. / De «Acerca de Petal», y tu distribución.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do? / ¿Qué hiciste?
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect? / ¿Qué pasó y qué esperabas?
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: File or screenshots, if they help / Archivo o capturas, si ayudan
+      description: Say which program made the file. / Di con qué programa se hizo el archivo.

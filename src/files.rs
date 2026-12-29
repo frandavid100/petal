@@ -252,4 +252,11 @@ mod tests {
         );
         assert!(copy_name(Path::new("/a/Informe.ppt")).starts_with("Informe ("));
     }
+
+    #[test]
+    fn the_version_is_the_same_everywhere() {
+        let metainfo = include_str!("../data/io.github.frandavid100.petal.metainfo.xml");
+        let first = metainfo.split("<release version=\"").nth(1).unwrap();
+        assert!(first.starts_with(concat!(env!("CARGO_PKG_VERSION"), "\"")));
+    }
 }

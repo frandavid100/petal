@@ -1,16 +1,40 @@
 # Petal
 
-Presentaciones para GNOME. Abre y edita archivos de PowerPoint con una interfaz sencilla, hermana de [Leaf](https://github.com/frandavid100/leaf).
+<img src="data/icons/hicolor/scalable/apps/io.github.frandavid100.petal.svg" width="96" height="96" alt="Petal’s icon">
 
-Es una versión de prueba. Al abrir un archivo, Petal lo compara con lo que escribiría en su lugar. Si guardar encima perdería algo, lo avisa y ofrece guardar una copia.
+**Presentations for GNOME.** Petal opens and edits PowerPoint files with a simple, native interface. It is the sister app of [Leaf](https://github.com/frandavid100/leaf), a word processor. [En español](#en-español).
 
-## Compilar
+- Slides with text, pictures, shapes, tables and charts, from their layouts or your own templates.
+- Transitions, animations and a presenter view with your notes on a second screen.
+- Comments, spelling, accessibility checks and comparison between two versions.
+- PDF export, printing, and recovery of unsaved work.
+- English and Spanish interface.
+
+## Your files
+
+Petal is in alpha. It has opened, edited, saved and reopened 1,215 real presentations without crashing, but it does not keep everything PowerPoint can store: handwriting, embedded controls and macros, for example.
+
+When you open a file, Petal compares it with what it would write in its place. If anything would be lost, it tells you before saving and offers to save a copy.
+
+These checks are automatic. Nobody has checked the results in Microsoft PowerPoint yet, so reports are welcome: [tell us about a problem](https://github.com/frandavid100/petal/issues/new/choose).
+
+## Build
 
 ```
 sudo apt install libgtk-4-dev libadwaita-1-dev libasound2-dev
-cargo run
+cargo run --release
 ```
 
-Hacen falta GTK 4.14, libadwaita 1.5 y Rust 1.95 o posteriores. `packaging/build-bundle.sh` prepara un Flatpak con el ejecutable compilado.
+It needs GTK 4.14, libadwaita 1.5 and Rust 1.95 or later. `packaging/build-bundle.sh` prepares a Flatpak from the built program. [AGENTS.md](AGENTS.md) has the code map and the working rules, in Spanish.
 
-El motor es [DeckCraft](https://github.com/storytold/deckcraft) (MIT o Apache 2.0), anclado a una revisión. Petal se distribuye con la GPL 3.0 o posterior.
+## Credits
+
+[DeckCraft](https://github.com/storytold/deckcraft) (MIT or Apache 2.0) reads, writes and draws the presentations. Petal pins one revision, with the [fixes listed here](patches/README.md), which are also proposed to its authors. The shared interface comes from [posy-ui](https://github.com/frandavid100/posy-ui).
+
+David Prieto directs and designs Petal and tests it. AI agents, mostly Claude, write most of the code, tests and packaging.
+
+Petal is an independent project, not an official GNOME application. Free software under [GPL-3.0-or-later](LICENSE).
+
+## En español
+
+Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase alfa: antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.

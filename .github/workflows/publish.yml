@@ -1,0 +1,55 @@
+# Publica, sin volver a compilar, los paquetes de una compilación de `main` que ha pasado.
+# Solo se pone en marcha a mano.
+name: Publicar
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Número de la ejecución de «Petal» que se publica
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - name: Comprobar la compilación
+        run: |
+          [[ $RUN =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.conclusion == "success" and .head_branch == "main" and .event == "push"
+            and .path == ".github/workflows/build.yml"' run.json
+          echo "SOURCE=$(jq -r .head_sha run.json)" >> "$GITHUB_ENV"
+      - name: Publicar sus paquetes
+        run: |
+          gh run download "$RUN" --name petal-flatpak --dir dist
+          cd dist
+          sha256sum --check SHA256SUMS
+          bundle=$(ls Petal-*.flatpak)
+          version=${bundle#Petal-}
+          version=${version%-*.flatpak}
+          gh api "repos/$GH_REPO/contents/data/io.github.frandavid100.petal.metainfo.xml?ref=$SOURCE" \
+            -H 'Accept: application/vnd.github.raw' > ../metainfo.xml
+          python3 - "$version" > ../notes.md <<'FIN'
+          import sys
+          import xml.etree.ElementTree as xml
+          lang = "{http://www.w3.org/XML/1998/namespace}lang"
+          for release in xml.parse("../metainfo.xml").iter("release"):
+              if release.get("version") == sys.argv[1]:
+                  for item in release.find("description").iter():
+                      if item.tag in ("p", "li") and lang not in item.attrib:
+                          print("- " * (item.tag == "li") + item.text.strip() + "\n")
+                  break
+          else:
+              sys.exit("La versión no está en metainfo.xml")
+          FIN
+          gh release create "v$version" --prerelease --target "$SOURCE" --title "Petal $version" \
+            --notes-file ../notes.md -- *
