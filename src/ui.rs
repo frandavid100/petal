@@ -1,4 +1,4 @@
-//! Piezas comunes: filas de menú, desplegables con un nivel de submenús y paletas de color.
+//! Piezas pequeñas de la interfaz: botones, filas de menú y la paleta de color.
 use std::rc::Rc;
 
 use gtk::{gdk, glib, prelude::*};
@@ -22,30 +22,8 @@ pub fn icon_toggle(icon: &str, label: &str) -> gtk::ToggleButton {
     button
 }
 
-/// Un botón de la barra inferior que abre un desplegable hacia arriba.
-pub fn menu_button(icon: &str, label: &str, popover: &gtk::Popover) -> gtk::MenuButton {
-    let button = gtk::MenuButton::new();
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    content.append(&gtk::Image::from_icon_name(icon));
-    content.append(&gtk::Image::from_icon_name("pan-up-symbolic"));
-    button.set_child(Some(&content));
-    button.set_direction(gtk::ArrowType::Up);
-    button.add_css_class("flat");
-    button.set_tooltip_text(Some(label));
-    button.update_property(&[gtk::accessible::Property::Label(label)]);
-    button.set_popover(Some(popover));
-    button
-}
-
 pub fn column(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, spacing)
-}
-
-pub fn heading(text: &str) -> gtk::Label {
-    let label = gtk::Label::new(Some(text));
-    label.set_xalign(0.0);
-    label.add_css_class("heading");
-    label
 }
 
 /// Una fila de menú: texto a la izquierda y, si lleva a otra página, una flecha.
@@ -65,85 +43,8 @@ pub fn row(text: &str, icon: Option<&str>, forward: bool) -> gtk::Button {
     button.set_child(Some(&content));
     button.add_css_class("flat");
     button.add_css_class("menu-row");
+    button.add_css_class("posy-row");
     button
-}
-
-/// Una fila que ejecuta una acción `deck.` y se ve en gris cuando no se puede usar.
-pub fn command_row(text: &str, icon: Option<&str>, action: &str) -> gtk::Button {
-    let button = row(text, icon, false);
-    button.set_action_name(Some(action));
-    button
-}
-
-/// Desplegable con una página principal y submenús de un solo nivel.
-pub struct Pages {
-    pub popover: gtk::Popover,
-    pub home: gtk::Box,
-    stack: gtk::Stack,
-}
-
-impl Pages {
-    pub fn new(width: i32) -> Self {
-        let popover = gtk::Popover::new();
-        popover.add_css_class("petal-popover");
-        popover.set_position(gtk::PositionType::Top);
-        let stack = gtk::Stack::new();
-        stack.set_vhomogeneous(false);
-        stack.set_hhomogeneous(true);
-        stack.set_interpolate_size(true);
-        stack.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
-        stack.set_transition_duration(160);
-        stack.set_width_request(width);
-        let home = column(2);
-        stack.add_named(&home, Some("home"));
-        popover.set_child(Some(&stack));
-        popover.connect_closed(glib::clone!(
-            #[weak]
-            stack,
-            move |_| {
-                stack.set_visible_child_full("home", gtk::StackTransitionType::None);
-            }
-        ));
-        Self {
-            popover,
-            home,
-            stack,
-        }
-    }
-
-    /// Añade a la página principal la entrada a un submenú y devuelve la caja de este.
-    pub fn page(&self, title: &str, icon: Option<&str>) -> (gtk::Button, gtk::Box) {
-        let entry = row(title, icon, true);
-        self.home.append(&entry);
-        let page = column(6);
-        let bar = gtk::CenterBox::new();
-        let back = icon_button("go-previous-symbolic", t!("Back"));
-        bar.set_start_widget(Some(&back));
-        bar.set_center_widget(Some(&heading(title)));
-        page.append(&bar);
-        let body = column(6);
-        page.append(&body);
-        self.stack.add_named(&page, Some(title));
-        let name = title.to_string();
-        entry.connect_clicked(glib::clone!(
-            #[weak(rename_to = stack)]
-            self.stack,
-            move |_| stack.set_visible_child_name(&name)
-        ));
-        back.connect_clicked(glib::clone!(
-            #[weak(rename_to = stack)]
-            self.stack,
-            move |_| stack.set_visible_child_name("home")
-        ));
-        (entry, body)
-    }
-
-    pub fn separator(&self) {
-        let line = gtk::Separator::new(gtk::Orientation::Horizontal);
-        line.set_margin_top(4);
-        line.set_margin_bottom(4);
-        self.home.append(&line);
-    }
 }
 
 /// Los colores del tema, por su nombre en el archivo: así siguen al tema si este cambia.
@@ -201,14 +102,15 @@ fn swatch(paint: Rc<dyn Fn() -> gdk::RGBA>, label: &str) -> gtk::Button {
 
 /// Paleta con los colores del tema, unos fijos y «Más colores». `pick` recibe el color como lo
 /// entiende el motor.
-pub fn palette(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Box {
+pub fn palette(uid: Rc<dyn Fn() -> u64>, pick: Rc<dyn Fn(&str)>) -> gtk::Box {
     let body = column(6);
     let grid = gtk::Grid::new();
     grid.set_column_spacing(2);
     grid.set_row_spacing(2);
     grid.set_halign(gtk::Align::Center);
     for (i, (name, slot)) in THEME.into_iter().enumerate() {
-        let paint = Rc::new(move || theme_color(uid, slot));
+        let uid = uid.clone();
+        let paint = Rc::new(move || theme_color(uid(), slot));
         let button = swatch(paint, t!("Theme color"));
         let pick = pick.clone();
         button.connect_clicked(move |_| pick(name));

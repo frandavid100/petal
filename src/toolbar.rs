@@ -1,7 +1,7 @@
-//! La barra inferior. Cada elemento tiene un solo menú, con el que se cambia el que está
-//! elegido y, abajo del todo, se añade otro. Lo que no se puede usar se ve en gris.
+//! Las herramientas de la barra inferior. La barra y los menús son las piezas comunes de posy-ui;
+//! aquí se dice qué llevan en Petal y se ponen al día con el documento.
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
 };
 
@@ -11,12 +11,10 @@ use deckcraft_engine::{
     model::ShapeKind,
 };
 use gtk::{gio, glib, prelude::*};
+use posy_ui::{ElementMenu, Group, Page, Placement, Tool, Toolbar as Bar};
 use serde_json::{Value, json};
 
-use crate::{
-    engine, sidebar, t,
-    ui::{self, Pages},
-};
+use crate::{engine, sidebar, t, ui};
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
 
@@ -98,6 +96,8 @@ struct Toggle {
 
 struct State {
     format: Value,
+    /// El elemento elegido, si tiene herramientas propias en la barra.
+    subject: Option<&'static str>,
     header: bool,
     banded: bool,
     transition: String,
@@ -107,12 +107,15 @@ struct State {
 
 pub struct Toolbar {
     uid: Cell<u64>,
-    pub root: gtk::Widget,
+    bar: OnceCell<Rc<Bar>>,
     run: Run,
     syncing: Rc<Cell<bool>>,
     toggles: RefCell<Vec<Toggle>>,
     /// Lo que solo se puede usar cuando la orden lo está.
     gates: RefCell<Vec<(gtk::Widget, &'static str)>>,
+    /// Los interruptores del menú de tabla.
+    pub header: gio::SimpleAction,
+    pub banded: gio::SimpleAction,
     font: gtk::DropDown,
     fonts: gtk::StringList,
     size: gtk::SpinButton,
@@ -124,16 +127,6 @@ pub struct Toolbar {
 
 impl Toolbar {
     pub fn new(uid: u64, run: Run) -> Rc<Self> {
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        bar.set_halign(gtk::Align::Center);
-        bar.set_margin_start(6);
-        bar.set_margin_end(6);
-        bar.set_margin_top(6);
-        bar.set_margin_bottom(6);
-        let scroll = gtk::ScrolledWindow::new();
-        scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
-        scroll.set_propagate_natural_width(true);
-        scroll.set_child(Some(&bar));
         let fonts = gtk::StringList::new(&[]);
         let font = gtk::DropDown::new(
             Some(fonts.clone()),
@@ -145,24 +138,49 @@ impl Toolbar {
         );
         font.set_enable_search(true);
         font.set_hexpand(true);
-        let textbox = ui::icon_toggle("petal-textbox-symbolic", t!("Text Box"));
+        let switch = |name| gio::SimpleAction::new_stateful(name, None, &false.to_variant());
         let this = Rc::new(Self {
             uid: Cell::new(uid),
-            root: scroll.upcast(),
+            bar: OnceCell::new(),
             run,
             syncing: Rc::default(),
             toggles: RefCell::default(),
             gates: RefCell::default(),
+            header: switch("table-header"),
+            banded: switch("table-banded"),
             font,
             fonts,
             size: gtk::SpinButton::with_range(1.0, 400.0, 1.0),
             duration: gtk::SpinButton::with_range(0.1, 20.0, 0.1),
             transitions: RefCell::default(),
             spacings: RefCell::default(),
-            textbox,
+            textbox: ui::icon_toggle("petal-textbox-symbolic", t!("Text Box")),
         });
-        this.build(&bar);
+        for (action, key) in [(&this.header, "headerRow"), (&this.banded, "bandedRows")] {
+            action.connect_activate(glib::clone!(
+                #[weak]
+                this,
+                move |action, _| {
+                    let on = action.state().and_then(|s| s.get()) == Some(true);
+                    this.send("table.options", json!({key: !on}));
+                }
+            ));
+        }
+        let bar = Bar::new(this.groups(), None);
+        // Al cerrar «Más opciones» también se sigue escribiendo donde se estaba.
+        let more = bar.root.first_child().and_then(|row| row.last_child());
+        if let Some(menu) = more
+            .and_downcast::<gtk::MenuButton>()
+            .and_then(|more| more.popover())
+        {
+            this.return_focus(&menu);
+        }
+        let _ = this.bar.set(bar);
         this
+    }
+
+    pub fn root(&self) -> Option<&gtk::Widget> {
+        self.bar.get().map(|bar| &bar.root)
     }
 
     fn send(&self, command: &str, params: Value) {
@@ -180,6 +198,7 @@ impl Toolbar {
         on: impl Fn(&State) -> bool + 'static,
     ) -> gtk::ToggleButton {
         let button = ui::icon_toggle(icon, label);
+        button.set_focus_on_click(false);
         button.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -199,118 +218,150 @@ impl Toolbar {
             .push((widget.clone().upcast(), command));
     }
 
-    fn palette(
-        self: &Rc<Self>,
-        popover: &gtk::Popover,
-        pick: impl Fn(&Toolbar, &str) + 'static,
-    ) -> gtk::Box {
-        let weak = Rc::downgrade(self);
-        let popover = popover.downgrade();
-        ui::palette(
-            self.uid.get(),
+    /// Una paleta y, debajo, la opción de quitar el color.
+    fn colors(self: &Rc<Self>, menu: &ElementMenu, page: &Page, command: &'static str, none: &str) {
+        let (weak, uid) = (Rc::downgrade(self), Rc::downgrade(self));
+        let popover = menu.popover.downgrade();
+        let palette = ui::palette(
+            Rc::new(move || uid.upgrade().map_or(0, |this| this.uid.get())),
             Rc::new(move |color| {
                 if let Some(popover) = popover.upgrade() {
                     popover.popdown();
                 }
                 if let Some(this) = weak.upgrade() {
-                    pick(&this, color);
+                    this.send(command, json!({"color": color}));
                 }
             }),
-        )
+        );
+        page.widget(&palette);
+        self.gate(&palette, command);
+        // El resaltado se quita sin decir color; lo demás, diciendo que no lleva.
+        let clear = if command == "format.highlight" {
+            json!({})
+        } else {
+            json!({"none": true})
+        };
+        if !none.is_empty() {
+            let row = self.order(page, none, move |this| this.send(command, clear.clone()));
+            self.gate(&row, command);
+        }
     }
 
-    fn plain_row(
+    fn order(
         self: &Rc<Self>,
-        pages: &Pages,
+        page: &Page,
         text: &str,
         f: impl Fn(&Toolbar) + 'static,
     ) -> gtk::Button {
-        let row = ui::row(text, None, false);
-        let popover = pages.popover.downgrade();
-        row.connect_clicked(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |_| {
-                if let Some(popover) = popover.upgrade() {
-                    popover.popdown();
-                }
+        let weak = Rc::downgrade(self);
+        page.callback(text, move || {
+            if let Some(this) = weak.upgrade() {
                 f(&this);
             }
-        ));
-        row
+        })
     }
 
-    fn build(self: &Rc<Self>, bar: &gtk::Box) {
-        let line = || {
-            let line = gtk::Separator::new(gtk::Orientation::Vertical);
-            line.set_margin_start(4);
-            line.set_margin_end(4);
-            line.set_margin_top(6);
-            line.set_margin_bottom(6);
-            line
-        };
+    /// El menú como herramienta de la barra. Con `gate`, entero en gris si la orden no se puede usar.
+    fn menu(
+        self: &Rc<Self>,
+        id: &'static str,
+        icon: &'static str,
+        menu: &ElementMenu,
+        gate: Option<&'static str>,
+    ) -> Tool {
+        self.return_focus(&menu.popover);
+        let button = menu.button(icon);
+        if let Some(command) = gate {
+            self.gate(&button, command);
+        }
+        Tool::new(id, icon, menu.title(), &button)
+    }
+
+    fn action(id: &'static str, icon: &'static str, label: &str, action: &str) -> Tool {
+        let button = ui::icon_button(icon, label);
+        button.set_focus_on_click(false);
+        button.set_action_name(Some(action));
+        Tool::new(id, icon, label, &button)
+    }
+
+    fn groups(self: &Rc<Self>) -> Vec<Group> {
+        // El primer botón lleva fondo y su nombre escrito.
         let slide = self.slide_menu();
-        let button = gtk::MenuButton::builder()
-            .label(t!("Slide"))
-            .direction(gtk::ArrowType::Up)
-            .always_show_arrow(true)
-            .popover(&slide)
-            .tooltip_text(t!("Slide Design"))
-            .build();
-        button.add_css_class("flat");
-        bar.append(&button);
-        bar.append(&line());
-        self.return_focus(&slide);
-        let flag = |name: &'static str| move |s: &State| s.format[name] == true;
-        for (icon, label, command, key) in [
+        self.return_focus(&slide.popover);
+        let button = slide.button("");
+        let name = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        name.append(&gtk::Label::new(Some(slide.title())));
+        name.append(&gtk::Image::from_icon_name("pan-up-symbolic"));
+        button.set_child(Some(&name));
+        button.remove_css_class("flat");
+        let mut text =
+            vec![Tool::new("slide", "", slide.title(), &button).placed(Placement::Always)];
+        for (key, icon, label, command) in [
             (
+                "bold",
                 "format-text-bold-symbolic",
                 t!("Bold"),
                 "format.bold",
-                "bold",
             ),
             (
+                "italic",
                 "format-text-italic-symbolic",
                 t!("Italic"),
                 "format.italic",
-                "italic",
             ),
             (
+                "underline",
                 "format-text-underline-symbolic",
                 t!("Underline"),
                 "format.underline",
-                "underline",
             ),
         ] {
-            bar.append(&self.toggle(icon, label, command, json!({}), flag(key)));
+            let button = self.toggle(icon, label, command, json!({}), move |s| {
+                s.format[key] == true
+            });
+            text.push(Tool::new(key, icon, label, &button).placed(Placement::Always));
         }
-        let add = |icon: &str, label: &str, popover: &gtk::Popover, gate: Option<&'static str>| {
-            let button = ui::menu_button(icon, label, popover);
-            self.return_focus(popover);
-            if let Some(command) = gate {
-                self.gate(&button, command);
-            }
-            bar.append(&button);
-        };
-        add(
+        self.size.set_width_chars(3);
+        self.size.connect_value_changed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |size| this.send("format.size", json!({"size": size.value()}))
+        ));
+        self.size.connect_activate(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| (this.run)("", Value::Null)
+        ));
+        self.gate(&self.size, "format.size");
+        text.push(Tool::new(
+            "size",
             "font-x-generic-symbolic",
-            t!("Text"),
+            t!("Font Size"),
+            &self.size,
+        ));
+        text.push(self.menu(
+            "text",
+            "petal-text-symbolic",
             &self.text_menu(),
             Some("format.bold"),
-        );
-        add(
-            "format-justify-left-symbolic",
-            t!("Alignment"),
-            &self.align_menu(),
-            Some("format.align"),
-        );
-        add(
-            "view-list-bullet-symbolic",
-            t!("Lists"),
-            &self.list_menu(),
-            Some("format.bullets"),
-        );
-        bar.append(&line());
+        ));
+
+        let paragraph = vec![
+            self.menu(
+                "align",
+                "format-justify-left-symbolic",
+                &self.align_menu(),
+                Some("format.align"),
+            ),
+            self.menu(
+                "lists",
+                "view-list-bullet-symbolic",
+                &self.list_menu(),
+                Some("format.bullets"),
+            ),
+        ];
+
+        self.textbox.set_focus_on_click(false);
         self.textbox.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -325,32 +376,53 @@ impl Toolbar {
                 }
             }
         ));
-        bar.append(&self.textbox);
-        add(
-            "image-x-generic-symbolic",
-            t!("Image"),
-            &self.image_menu(),
-            None,
-        );
-        add(
-            "petal-shapes-symbolic",
-            t!("Shape"),
-            &self.shape_menu(),
-            None,
-        );
-        add(
-            "petal-table-symbolic",
-            t!("Table"),
-            &self.table_menu(),
-            None,
-        );
-        bar.append(&line());
-        add(
-            "petal-arrange-symbolic",
-            t!("Arrange"),
-            &self.arrange_menu(),
-            Some("arrange.align"),
-        );
+        let fill = ElementMenu::new(t!("Fill"));
+        self.colors(&fill, fill.home(), "shape.fill", t!("No Fill"));
+        let cell = ElementMenu::new(t!("Cell Color"));
+        self.colors(&cell, cell.home(), "table.cellFill", t!("No Fill"));
+        let elements = vec![
+            Tool::new(
+                "textbox",
+                "petal-textbox-symbolic",
+                t!("Text Box"),
+                &self.textbox,
+            ),
+            self.menu("image", "insert-image-symbolic", &Self::image_menu(), None)
+                .of("image"),
+            Self::action(
+                "image-delete",
+                "user-trash-symbolic",
+                t!("Delete Image"),
+                "deck.delete",
+            )
+            .only_of("image"),
+            self.menu("shape", "petal-shapes-symbolic", &self.shape_menu(), None)
+                .of("shape"),
+            self.menu("shape-fill", "petal-fill-symbolic", &fill, None)
+                .only_of("shape"),
+            self.menu("table", "petal-table-symbolic", &self.table_menu(), None)
+                .of("table"),
+            self.menu("cell-color", "petal-fill-symbolic", &cell, None)
+                .only_of("table"),
+            Self::action(
+                "cells-merge",
+                "petal-merge-symbolic",
+                t!("Merge Cells"),
+                "deck.cells-merge",
+            )
+            .only_of("table"),
+            self.menu(
+                "arrange",
+                "petal-arrange-symbolic",
+                &Self::arrange_menu(),
+                Some("arrange.align"),
+            ),
+        ];
+        vec![
+            Group::new(t!("Text"), text),
+            Group::new(t!("Paragraph"), paragraph),
+            Group::new(t!("Elements"), elements),
+        ]
     }
 
     fn tool(&self, tool: ToolKind) {
@@ -368,14 +440,11 @@ impl Toolbar {
         });
     }
 
-    fn slide_menu(self: &Rc<Self>) -> gtk::Popover {
-        let pages = Pages::new(290);
-        let (_, layout) = pages.page(t!("Layout"), None);
-        let (_, background) = pages.page(t!("Background"), None);
-        let (_, theme) = pages.page(t!("Theme"), None);
-        let (_, transition) = pages.page(t!("Transition"), None);
-
-        pages.popover.connect_show(glib::clone!(
+    fn slide_menu(self: &Rc<Self>) -> ElementMenu {
+        let menu = ElementMenu::new(t!("Slide"));
+        let layout = ui::column(0);
+        menu.submenu(t!("Layout")).widget(&layout);
+        menu.popover.connect_show(glib::clone!(
             #[weak(rename_to = this)]
             self,
             move |_| {
@@ -389,35 +458,48 @@ impl Toolbar {
                     }
                 });
                 layout.append(&sidebar::layouts(this.uid.get(), pick));
+                // El menú ya miró qué submenús sirven, cuando este estaba vacío: que vuelva a mirar.
+                layout.set_sensitive(false);
+                layout.set_sensitive(true);
             }
         ));
 
+        let page = menu.submenu(t!("Background"));
         let all = gtk::CheckButton::with_label(t!("On all slides"));
-        let every = all.downgrade();
-        background.append(&self.palette(&pages.popover, move |this, color| {
-            let all = every.upgrade().is_some_and(|c| c.is_active());
-            this.send("design.background", json!({"color": color, "all": all}));
-        }));
-        let every = all.downgrade();
-        background.append(
-            &self.plain_row(&pages, t!("Use Theme Background"), move |this| {
+        let (weak, uid) = (Rc::downgrade(self), Rc::downgrade(self));
+        let (popover, every) = (menu.popover.downgrade(), all.downgrade());
+        page.widget(&ui::palette(
+            Rc::new(move || uid.upgrade().map_or(0, |this| this.uid.get())),
+            Rc::new(move |color| {
                 let all = every.upgrade().is_some_and(|c| c.is_active());
-                this.send("design.background", json!({"reset": true, "all": all}));
+                if let Some(popover) = popover.upgrade() {
+                    popover.popdown();
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.send("design.background", json!({"color": color, "all": all}));
+                }
             }),
-        );
-        background.append(&all);
+        ));
+        let every = all.downgrade();
+        self.order(&page, t!("Use Theme Background"), move |this| {
+            let all = every.upgrade().is_some_and(|c| c.is_active());
+            this.send("design.background", json!({"reset": true, "all": all}));
+        });
+        page.widget(&all);
 
+        let page = menu.submenu(t!("Theme"));
         for name in THEMES {
             let label = if name == "DeckCraft" {
                 t!("Basic")
             } else {
                 name
             };
-            theme.append(&self.plain_row(&pages, label, move |this| {
+            self.order(&page, label, move |this| {
                 this.send("design.theme", json!({"name": name}))
-            }));
+            });
         }
 
+        let page = menu.submenu(t!("Transition"));
         for (id, label) in transitions() {
             let row = ui::row(label, None, false);
             let check = gtk::Image::from_icon_name("object-select-symbolic");
@@ -430,7 +512,7 @@ impl Toolbar {
                 move |_| this.send("transition.set", json!({"kind": id}))
             ));
             self.transitions.borrow_mut().push((id.into(), check));
-            transition.append(&row);
+            page.widget(&row);
         }
         let time = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let label = gtk::Label::new(Some(t!("Seconds")));
@@ -448,23 +530,17 @@ impl Toolbar {
                 json!({"duration": (spin.value() * 1000.0).round()})
             )
         ));
-        transition.append(&time);
-        transition.append(&self.plain_row(&pages, t!("Use on All Slides"), |this| {
+        page.widget(&time);
+        self.order(&page, t!("Use on All Slides"), |this| {
             this.send("transition.applyAll", json!({}));
-        }));
-        pages.popover
+        });
+        menu
     }
 
-    fn text_menu(self: &Rc<Self>) -> gtk::Popover {
-        let pages = Pages::new(290);
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        top.append(&self.font);
-        top.append(&self.size);
+    fn text_menu(self: &Rc<Self>) -> ElementMenu {
+        let menu = ElementMenu::new(t!("Text"));
         self.font
             .update_property(&[gtk::accessible::Property::Label(t!("Font"))]);
-        self.size
-            .update_property(&[gtk::accessible::Property::Label(t!("Size"))]);
-        self.size.set_width_chars(3);
         self.font.connect_selected_item_notify(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -474,12 +550,7 @@ impl Toolbar {
                 }
             }
         ));
-        self.size.connect_value_changed(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |size| this.send("format.size", json!({"size": size.value()}))
-        ));
-        pages.home.append(&top);
+        menu.home().widget(&self.font);
         let flags = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         flags.set_margin_top(4);
         flags.set_margin_bottom(4);
@@ -507,27 +578,17 @@ impl Toolbar {
                 s.format[key] == true
             }));
         }
-        pages.home.append(&flags);
-        let (_, color) = pages.page(t!("Text Color"), None);
-        color.append(&self.palette(&pages.popover, |this, c| {
-            this.send("format.color", json!({"color": c}))
-        }));
-        let (_, mark) = pages.page(t!("Highlight"), None);
-        mark.append(&self.palette(&pages.popover, |this, c| {
-            this.send("format.highlight", json!({"color": c}))
-        }));
-        mark.append(&self.plain_row(&pages, t!("No Highlight"), |this| {
-            this.send("format.highlight", json!({}))
-        }));
-        pages.separator();
-        pages
-            .home
-            .append(&self.plain_row(&pages, t!("Clear Formatting"), |this| {
-                this.send("format.clear", json!({}))
-            }));
+        menu.home().widget(&flags);
+        let page = menu.submenu(t!("Text Color"));
+        self.colors(&menu, &page, "format.color", "");
+        let page = menu.submenu(t!("Highlight"));
+        self.colors(&menu, &page, "format.highlight", t!("No Highlight"));
+        self.order(menu.home(), t!("Clear Formatting"), |this| {
+            this.send("format.clear", json!({}))
+        });
 
         // La lista de tipos de letra se lee la primera vez que hace falta.
-        pages.popover.connect_show(glib::clone!(
+        menu.popover.connect_show(glib::clone!(
             #[weak(rename_to = this)]
             self,
             move |_| {
@@ -549,13 +610,12 @@ impl Toolbar {
                 }
             }
         ));
-        pages.popover
+        menu
     }
 
-    fn align_menu(self: &Rc<Self>) -> gtk::Popover {
-        let pages = Pages::new(200);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        row.set_homogeneous(true);
+    fn align_menu(self: &Rc<Self>) -> ElementMenu {
+        let menu = ElementMenu::new(t!("Alignment"));
+        let row = even_row();
         for (icon, label, value, xml) in [
             ("format-justify-left-symbolic", t!("Left"), "left", "l"),
             (
@@ -580,9 +640,8 @@ impl Toolbar {
                 move |s| s.format["align"].as_str().unwrap_or("l") == xml,
             ));
         }
-        pages.home.append(&row);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        row.set_homogeneous(true);
+        menu.home().widget(&row);
+        let row = even_row();
         for (icon, label, value) in [
             ("petal-anchor-top-symbolic", t!("Top"), "top"),
             ("petal-anchor-middle-symbolic", t!("Middle"), "middle"),
@@ -596,13 +655,10 @@ impl Toolbar {
                 move |s| s.anchor == value,
             ));
         }
-        pages.home.append(&row);
-        pages.separator();
-        let title = ui::heading(t!("Line Spacing"));
-        title.set_margin_start(6);
-        pages.home.append(&title);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        row.set_homogeneous(true);
+        menu.home().widget(&row);
+        menu.home().separator();
+        menu.home().heading(t!("Line Spacing"));
+        let row = even_row();
         for lines in SPACINGS {
             let text = lines.to_string().replace('.', decimal());
             let button = gtk::ToggleButton::with_label(&text);
@@ -615,14 +671,13 @@ impl Toolbar {
             self.spacings.borrow_mut().push((lines, button.clone()));
             row.append(&button);
         }
-        pages.home.append(&row);
-        pages.popover
+        menu.home().widget(&row);
+        menu
     }
 
-    fn list_menu(self: &Rc<Self>) -> gtk::Popover {
-        let pages = Pages::new(160);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        row.set_homogeneous(true);
+    fn list_menu(self: &Rc<Self>) -> ElementMenu {
+        let menu = ElementMenu::new(t!("Lists"));
+        let row = even_row();
         for (icon, label, command, key) in [
             (
                 "view-list-bullet-symbolic",
@@ -662,61 +717,27 @@ impl Toolbar {
             self.gate(&button, command);
             row.append(&button);
         }
-        pages.home.append(&row);
-        pages.popover
+        menu.home().widget(&row);
+        menu
     }
 
-    fn close_on_action(pages: &Pages, row: &gtk::Button) {
-        row.connect_clicked(glib::clone!(
-            #[weak(rename_to = popover)]
-            pages.popover,
-            move |_| popover.popdown()
-        ));
+    fn image_menu() -> ElementMenu {
+        let menu = ElementMenu::new(t!("Image"));
+        let home = menu.home();
+        home.command(t!("Replace…"), "deck.image-replace");
+        home.command(t!("Alternative Text…"), "deck.alt-text");
+        home.command(t!("Restore Original"), "deck.image-reset");
+        menu.insert().command(t!("Insert Image…"), "deck.image-add");
+        menu
     }
 
-    fn command(pages: &Pages, to: &gtk::Box, text: &str, action: &str) {
-        let row = ui::command_row(text, None, action);
-        Self::close_on_action(pages, &row);
-        to.append(&row);
-    }
-
-    fn image_menu(self: &Rc<Self>) -> gtk::Popover {
-        let pages = Pages::new(230);
-        Self::command(&pages, &pages.home, t!("Replace…"), "deck.image-replace");
-        Self::command(
-            &pages,
-            &pages.home,
-            t!("Alternative Text…"),
-            "deck.alt-text",
-        );
-        Self::command(
-            &pages,
-            &pages.home,
-            t!("Restore Original"),
-            "deck.image-reset",
-        );
-        pages.separator();
-        Self::command(&pages, &pages.home, t!("Add Image…"), "deck.image-add");
-        pages.popover
-    }
-
-    fn shape_menu(self: &Rc<Self>) -> gtk::Popover {
-        let pages = Pages::new(250);
-        let (entry, fill) = pages.page(t!("Fill"), None);
-        self.gate(&entry, "shape.fill");
-        fill.append(&self.palette(&pages.popover, |this, c| {
-            this.send("shape.fill", json!({"color": c}))
-        }));
-        fill.append(&self.plain_row(&pages, t!("No Fill"), |this| {
-            this.send("shape.fill", json!({"none": true}))
-        }));
-        let (entry, outline) = pages.page(t!("Outline"), None);
-        self.gate(&entry, "shape.line");
-        outline.append(&self.palette(&pages.popover, |this, c| {
-            this.send("shape.line", json!({"color": c}))
-        }));
-        let widths = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        widths.set_homogeneous(true);
+    fn shape_menu(self: &Rc<Self>) -> ElementMenu {
+        let menu = ElementMenu::new(t!("Shape"));
+        let page = menu.submenu(t!("Fill"));
+        self.colors(&menu, &page, "shape.fill", t!("No Fill"));
+        let page = menu.submenu(t!("Outline"));
+        self.colors(&menu, &page, "shape.line", t!("No Outline"));
+        let widths = even_row();
         for width in WIDTHS {
             let area = gtk::DrawingArea::new();
             area.set_content_width(28);
@@ -747,27 +768,23 @@ impl Toolbar {
             ));
             widths.append(&button);
         }
-        outline.append(&widths);
-        outline.append(&self.plain_row(&pages, t!("No Outline"), |this| {
-            this.send("shape.line", json!({"none": true}))
-        }));
-        pages.separator();
-        let title = ui::heading(t!("Add Shape"));
-        title.set_margin_start(6);
-        pages.home.append(&title);
+        page.widget(&widths);
+        self.gate(&widths, "shape.line");
+        menu.insert().heading(t!("Insert Shape"));
         let grid = gtk::Grid::new();
         grid.set_halign(gtk::Align::Center);
         for (i, name) in SHAPES.into_iter().enumerate() {
             let button = gtk::Button::new();
             button.set_child(Some(&shape_icon(name)));
             button.add_css_class("flat");
+            button.add_css_class("shape-cell");
             button.set_tooltip_text(Some(shape_label(name)));
             button.update_property(&[gtk::accessible::Property::Label(shape_label(name))]);
             button.connect_clicked(glib::clone!(
                 #[weak(rename_to = this)]
                 self,
                 #[weak(rename_to = popover)]
-                pages.popover,
+                menu.popover,
                 move |_| {
                     popover.popdown();
                     this.tool(ToolKind::Shape {
@@ -775,16 +792,15 @@ impl Toolbar {
                     });
                 }
             ));
-            grid.attach(&button, (i % 4) as i32, (i / 4) as i32, 1, 1);
+            grid.attach(&button, (i % 8) as i32, (i / 8) as i32, 1, 1);
         }
-        pages.home.append(&grid);
-        pages.popover
+        menu.insert().widget(&grid);
+        menu
     }
 
-    fn table_menu(self: &Rc<Self>) -> gtk::Popover {
-        let pages = Pages::new(250);
-        let (entry, rows) = pages.page(t!("Rows and Columns"), None);
-        self.gate(&entry, "table.insertRowAbove");
+    fn table_menu(self: &Rc<Self>) -> ElementMenu {
+        let menu = ElementMenu::new(t!("Table"));
+        let rows = menu.submenu(t!("Rows and Columns"));
         for (text, action) in [
             (t!("Insert Row Above"), "deck.row-above"),
             (t!("Insert Row Below"), "deck.row-below"),
@@ -793,47 +809,18 @@ impl Toolbar {
             (t!("Delete Row"), "deck.row-delete"),
             (t!("Delete Column"), "deck.column-delete"),
         ] {
-            Self::command(&pages, &rows, text, action);
+            rows.command(text, action);
         }
-        let (entry, fill) = pages.page(t!("Cell Color"), None);
-        self.gate(&entry, "table.cellFill");
-        fill.append(&self.palette(&pages.popover, |this, c| {
-            this.send("table.cellFill", json!({"color": c}))
-        }));
-        fill.append(&self.plain_row(&pages, t!("No Fill"), |this| {
-            this.send("table.cellFill", json!({"none": true}))
-        }));
-        for (text, header) in [(t!("Header Row"), true), (t!("Alternating Rows"), false)] {
-            let button = gtk::ToggleButton::new();
-            let label = gtk::Label::new(Some(text));
-            label.set_xalign(0.0);
-            button.set_child(Some(&label));
-            button.add_css_class("flat");
-            button.add_css_class("menu-row");
-            button.connect_clicked(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |b| {
-                    let key = if header { "headerRow" } else { "bandedRows" };
-                    this.send("table.options", json!({key: b.is_active()}));
-                }
-            ));
-            let on = move |s: &State| if header { s.header } else { s.banded };
-            self.toggles.borrow_mut().push(Toggle {
-                button: button.clone(),
-                on: Box::new(on),
-                command: "table.options",
-            });
-            pages.home.append(&button);
-        }
-        Self::command(&pages, &pages.home, t!("Merge Cells"), "deck.cells-merge");
-        Self::command(&pages, &pages.home, t!("Split Cell"), "deck.cells-split");
-        pages.separator();
-        let title = ui::heading(t!("Add Table"));
-        title.set_margin_start(6);
-        pages.home.append(&title);
-        pages.home.append(&self.table_grid(&pages.popover));
-        pages.popover
+        let page = menu.submenu(t!("Cell Color"));
+        self.colors(&menu, &page, "table.cellFill", t!("No Fill"));
+        let home = menu.home();
+        home.switch(t!("Header Row"), "deck.table-header");
+        home.switch(t!("Alternating Rows"), "deck.table-banded");
+        home.command(t!("Merge Cells"), "deck.cells-merge");
+        home.command(t!("Split Cell"), "deck.cells-split");
+        menu.insert().heading(t!("Insert Table"));
+        menu.insert().widget(&self.table_grid(&menu.popover));
+        menu
     }
 
     /// Cuadrícula para elegir el tamaño de la tabla nueva.
@@ -893,18 +880,19 @@ impl Toolbar {
         body
     }
 
-    fn arrange_menu(self: &Rc<Self>) -> gtk::Popover {
-        let pages = Pages::new(230);
+    fn arrange_menu() -> ElementMenu {
+        let menu = ElementMenu::new(t!("Arrange"));
+        let home = menu.home();
         for (text, action) in [
             (t!("Bring to Front"), "deck.front"),
             (t!("Bring Forward"), "deck.forward"),
             (t!("Send Backward"), "deck.backward"),
             (t!("Send to Back"), "deck.back"),
         ] {
-            Self::command(&pages, &pages.home, text, action);
+            home.command(text, action);
         }
-        pages.separator();
-        let (_, align) = pages.page(t!("Align"), None);
+        home.separator();
+        let page = menu.submenu(t!("Align"));
         for (text, action) in [
             (t!("Left"), "deck.align-left"),
             (t!("Center"), "deck.align-center"),
@@ -915,21 +903,21 @@ impl Toolbar {
             (t!("Distribute Horizontally"), "deck.spread-horizontal"),
             (t!("Distribute Vertically"), "deck.spread-vertical"),
         ] {
-            Self::command(&pages, &align, text, action);
+            page.command(text, action);
         }
-        let (_, turn) = pages.page(t!("Rotate and Flip"), None);
+        let page = menu.submenu(t!("Rotate and Flip"));
         for (text, action) in [
             (t!("Rotate Left"), "deck.rotate-left"),
             (t!("Rotate Right"), "deck.rotate-right"),
             (t!("Flip Horizontally"), "deck.flip-horizontal"),
             (t!("Flip Vertically"), "deck.flip-vertical"),
         ] {
-            Self::command(&pages, &turn, text, action);
+            page.command(text, action);
         }
-        pages.separator();
-        Self::command(&pages, &pages.home, t!("Group"), "deck.group");
-        Self::command(&pages, &pages.home, t!("Ungroup"), "deck.ungroup");
-        pages.popover
+        home.separator();
+        home.command(t!("Group"), "deck.group");
+        home.command(t!("Ungroup"), "deck.ungroup");
+        menu
     }
 
     pub fn set_document(&self, uid: u64) {
@@ -956,8 +944,15 @@ impl Toolbar {
                 .and_then(|t| serde_json::to_value(&t.body).ok())
                 .and_then(|p| p["anchor"].as_str().map(str::to_lowercase))
                 .unwrap_or_default();
+            let subject = match shape.map(|s| (&s.kind, s.text_box || s.ph.is_some())) {
+                Some((ShapeKind::Table(_), _)) => Some("table"),
+                Some((ShapeKind::Picture { .. }, _)) => Some("image"),
+                Some((ShapeKind::Shape, false)) => Some("shape"),
+                _ => None,
+            };
             State {
                 format,
+                subject,
                 header: table.is_some_and(|t| t.first_row),
                 banded: table.is_some_and(|t| t.band_row),
                 transition: transition.map_or("none".into(), |t| t.kind.clone()),
@@ -967,14 +962,26 @@ impl Toolbar {
         }) else {
             return;
         };
+        // El motor deja dar formato al texto de una imagen, que no se ve.
+        let enabled = |command: &str| {
+            engine::enabled(uid, command)
+                && (state.subject != Some("image") || !command.starts_with("format."))
+        };
         self.syncing.set(true);
         for toggle in self.toggles.borrow().iter() {
-            let enabled = engine::enabled(uid, toggle.command);
+            let enabled = enabled(toggle.command);
             toggle.button.set_sensitive(enabled);
             toggle.button.set_active(enabled && (toggle.on)(&state));
         }
         for (widget, command) in self.gates.borrow().iter() {
-            widget.set_sensitive(engine::enabled(uid, command));
+            widget.set_sensitive(enabled(command));
+        }
+        for (action, on) in [(&self.header, state.header), (&self.banded, state.banded)] {
+            action.set_enabled(engine::enabled(uid, "table.options"));
+            action.set_state(&on.to_variant());
+        }
+        if let Some(bar) = self.bar.get() {
+            bar.follow(state.subject);
         }
         if let Some(family) = state.format["font"].as_str().filter(|f| !f.is_empty()) {
             let at = (0..self.fonts.n_items())
@@ -1012,6 +1019,12 @@ fn line_spacing(value: &Value) -> f64 {
         Value::Object(map) => map.values().find_map(Value::as_f64).unwrap_or(0.0),
         other => other.as_f64().unwrap_or(0.0),
     }
+}
+
+fn even_row() -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    row.set_homogeneous(true);
+    row
 }
 
 fn decimal() -> &'static str {

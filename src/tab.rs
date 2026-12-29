@@ -123,6 +123,8 @@ impl Tab {
                 }
             });
             group.add_action(&travel);
+            group.add_action(&toolbar.header);
+            group.add_action(&toolbar.banded);
 
             // Contenido: lienzo y notas.
             let scroll = gtk::ScrolledWindow::new();
@@ -231,7 +233,9 @@ impl Tab {
             let content = adw::ToolbarView::new();
             content.add_top_bar(&bars);
             content.set_content(Some(&toasts));
-            content.add_bottom_bar(&toolbar.root);
+            if let Some(bar) = toolbar.root() {
+                content.add_bottom_bar(bar);
+            }
             content.set_top_bar_style(adw::ToolbarStyle::Raised);
             content.set_bottom_bar_style(adw::ToolbarStyle::Raised);
 

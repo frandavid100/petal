@@ -12,6 +12,9 @@ description = "Presentaciones para GNOME, sobre el motor de DeckCraft"
 deckcraft-engine = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
 deckcraft-anim = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
 deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
+# Las piezas comunes a Leaf, Stem y Petal. Copia de github.com/frandavid100/posy-ui en la revisión
+# e0e526e2, sin cambios: mientras sea privado, GitHub no puede leerlo al compilar Petal.
+posy-ui = { path = "vendor/posy-ui" }
 serde_json = "1"
 async-channel = "2"
 gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }

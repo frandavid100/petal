@@ -387,9 +387,6 @@ msgstr "Sustituir…"
 msgid "Restore Original"
 msgstr "Restaurar original"
 
-msgid "Add Image…"
-msgstr "Añadir imagen…"
-
 msgid "Fill"
 msgstr "Relleno"
 
@@ -401,9 +398,6 @@ msgstr "Contorno"
 
 msgid "No Outline"
 msgstr "Sin contorno"
-
-msgid "Add Shape"
-msgstr "Añadir forma"
 
 msgid "Rows and Columns"
 msgstr "Filas y columnas"
@@ -440,9 +434,6 @@ msgstr "Combinar celdas"
 
 msgid "Split Cell"
 msgstr "Dividir celda"
-
-msgid "Add Table"
-msgstr "Añadir tabla"
 
 msgid "Bring to Front"
 msgstr "Traer al frente"
@@ -731,3 +722,15 @@ msgstr "Mostrar u ocultar el panel lateral"
 
 msgid "Full Screen"
 msgstr "Pantalla completa"
+
+msgid "Paragraph"
+msgstr "Párrafo"
+
+msgid "Elements"
+msgstr "Elementos"
+
+msgid "Delete Image"
+msgstr "Eliminar imagen"
+
+msgid "Insert Image…"
+msgstr "Insertar imagen…"
