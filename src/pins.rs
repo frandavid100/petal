@@ -8,7 +8,7 @@ use deckcraft_engine::{
 use gtk::prelude::*;
 use posy_ui::icons;
 
-use crate::t;
+use crate::{review, t};
 
 /// Separación entre la marca y su objeto.
 const GAP: f64 = 6.0;
@@ -16,6 +16,8 @@ const GAP: f64 = 6.0;
 /// Los comentarios de un mismo sitio.
 #[derive(Clone, PartialEq)]
 pub struct Pin {
+    /// La tarjeta de Revisión del primero.
+    card: String,
     shape: Option<ShapeId>,
     at: Point,
     text: String,
@@ -24,8 +26,10 @@ pub struct Pin {
 pub fn of(d: &DocState) -> Vec<Pin> {
     let mut pins: Vec<Pin> = vec![];
     let slide = d.doc.slides.get(d.selection.slide);
-    let comments = slide.into_iter().flat_map(|s| &s.comments);
-    for comment in comments.filter(|c| !c.resolved) {
+    let comments = slide
+        .into_iter()
+        .flat_map(|s| s.comments.iter().map(move |c| (s.id, c)));
+    for (index, (slide, comment)) in comments.enumerate().filter(|(_, (_, c))| !c.resolved) {
         let shape = comment.shape.filter(|id| d.shape(*id).is_some());
         // El de un objeto lo sigue a él: su punto no cuenta.
         let at = match shape {
@@ -35,7 +39,12 @@ pub fn of(d: &DocState) -> Vec<Pin> {
         let text = summary(comment);
         match pins.iter_mut().find(|p| p.shape == shape && p.at == at) {
             Some(pin) => pin.text = format!("{}\n\n{text}", pin.text),
-            None => pins.push(Pin { shape, at, text }),
+            None => pins.push(Pin {
+                card: review::card(slide, index),
+                shape,
+                at,
+                text,
+            }),
         }
     }
     pins
@@ -73,7 +82,8 @@ impl Pin {
             .child(&icon)
             .css_classes(["circular", "comment-pin"])
             .focus_on_click(false)
-            .action_name("deck.comments")
+            .action_name("deck.reveal")
+            .action_target(&self.card.to_variant())
             .build();
         let mut text: String = self.text.chars().take(300).collect();
         if text.len() < self.text.len() {

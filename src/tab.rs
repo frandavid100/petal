@@ -129,10 +129,19 @@ impl Tab {
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
             action("comment", review::comment);
-            action("comments", review::comments);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
+            let reveal = gio::SimpleAction::new("reveal", Some(glib::VariantTy::STRING));
+            reveal.connect_activate({
+                let weak = weak.clone();
+                move |_, id| {
+                    if let (Some(tab), Some(id)) = (weak.upgrade(), id.and_then(|v| v.str())) {
+                        tab.reviewer.reveal(&tab, id);
+                    }
+                }
+            });
+            group.add_action(&reveal);
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
