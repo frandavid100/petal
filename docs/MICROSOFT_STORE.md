@@ -1,0 +1,94 @@
+# Petal en la Microsoft Store
+
+La tienda firma gratis los paquetes MSIX, así que Windows no avisa al instalarlos. Se sigue lo que hizo [Leaf](https://github.com/frandavid100/leaf/blob/main/docs/MICROSOFT_STORE.md).
+
+## El paquete
+
+- `packaging/microsoft-store/package.ps1` envuelve, sin recompilar, el ZIP de una ejecución de `windows-mac.yml` que ha pasado. `test.ps1` lo instala con un certificado de prueba, pasa `--check-package` dentro, abre una presentación desde Windows, la cambia, guarda una copia, hace las capturas de la ficha y lo desinstala. `microsoft-store.yml` hace las dos cosas y pasa las pruebas de Microsoft. No envía nada.
+- `identity.json` tiene valores de prueba. Los buenos son los tres de **Product identity** en Partner Center y el nombre reservado, copiados tal cual.
+- Las versiones de la tienda son cuatro números que siempre suben: alpha.3-windows.1 es 1.0.31.0 y beta.1-windows.1, 1.0.10011.0. Falta la regla de la versión final.
+- Preferencias y copias de recuperación van a la carpeta del paquete (`%LOCALAPPDATA%\Packages\…\LocalCache`), y Windows las borra al desinstalar. Las presentaciones no se tocan.
+
+## Al enviarla
+
+- **Motivo de `runFullTrust`**: "Petal is a desktop presentation editor built with GTK. It is a Win32 program and needs full trust to run and to open and save the presentations the user chooses."
+- **Privacidad**: https://github.com/frandavid100/petal/blob/main/docs/PRIVACY.md (obligatoria aunque no recoja nada).
+- **Licencia**: GPL-3.0-or-later. En los términos de licencia adicionales, https://github.com/frandavid100/petal/blob/main/LICENSE, para que valga en lugar de la de Microsoft.
+- **Web**: https://frandavid100.github.io/posy/petal.html. **Contacto**: https://github.com/frandavid100/petal/issues
+- **Categoría**: Productividad. **Precio**: gratis.
+- Las normas piden un programa que funcione por completo (10.1.2) y una ficha que cuente sus límites (10.1.1). La tienda no tiene etiqueta de versión de prueba: mientras lo sea, lo dice la descripción.
+- El nombre tiene que ser único y no puede llevar texto publicitario ni palabras clave de más (10.1.1). Los términos de búsqueda son siete como mucho y sin nombres de productos ajenos (10.1.3): «PowerPoint» solo va en la descripción.
+
+## Ficha en español
+
+**Descripción breve**: Crea, edita y presenta diapositivas. Petal abre y guarda archivos de PowerPoint con una interfaz sencilla.
+
+**Descripción**:
+
+Petal es un programa sencillo para hacer presentaciones. Abre y guarda archivos de PowerPoint (.pptx), también los que tienen contraseña.
+
+Escribe directamente en la diapositiva y añade imágenes, formas, tablas y gráficos desde una sola barra. Empieza con los diseños de la presentación o con tus propias plantillas. Cuando presentes, tendrás tus notas y la diapositiva siguiente en tu pantalla, y el público verá solo la diapositiva.
+
+Petal es una versión de prueba. No conserva todo lo que puede guardar PowerPoint, como las macros. Antes de guardar sobre un archivo, te dice si perdería algo y te ofrece guardar una copia. En Windows solo ha pasado pruebas automáticas: trabaja con copias de tus presentaciones y cuéntanos los fallos.
+
+Es gratis, sin anuncios ni cuentas, y no recoge datos. Es software libre: su código está en github.com/frandavid100/petal. Utiliza el motor DeckCraft, y su interfaz, sus pruebas y su empaquetado se escriben con asistencia de IA.
+
+Petal es un proyecto independiente, sin relación con Microsoft. PowerPoint es una marca de Microsoft.
+
+**Características**:
+
+- Texto, imágenes, formas, tablas y gráficos
+- Transiciones y animaciones
+- Vista del orador, con tus notas en otra pantalla
+- Vídeos y sonidos al presentar
+- Comentarios, ortografía y revisión de accesibilidad
+- Comparación de dos versiones de una presentación
+- Exportación a PDF
+- Presentaciones con contraseña
+- Recuperación del trabajo sin guardar
+- En español y en inglés, con tema claro y oscuro
+
+**Términos de búsqueda**: presentaciones, diapositivas, pptx, editor de presentaciones, software libre
+
+**Pies de las capturas**:
+
+1. Escribe directamente en la diapositiva
+2. Crea gráficos y edita los que ya trae un archivo
+3. Escribe en las tablas, con tema claro u oscuro
+
+## Ficha en inglés
+
+**Descripción breve**: Create, edit and present slides. Petal opens and saves PowerPoint files with a simple interface.
+
+**Descripción**:
+
+Petal is a simple program for making presentations. It opens and saves PowerPoint files (.pptx), including those with a password.
+
+Write directly on the slide, and add pictures, shapes, tables and charts from a single bar. Start from the presentation's layouts or from your own templates. When you present, you have your notes and the next slide on your screen, and the audience sees only the slide.
+
+Petal is a test version. It does not keep everything PowerPoint can store, such as macros. Before saving over a file, it tells you if anything would be lost and offers to save a copy. On Windows it has only passed automatic checks: work on copies of your presentations and tell us about any problem.
+
+It is free, with no ads or accounts, and it collects no data. It is free software: its code is at github.com/frandavid100/petal. It uses the DeckCraft engine, and its interface, tests and packaging are written with AI assistance.
+
+Petal is an independent project, not related to Microsoft. PowerPoint is a trademark of Microsoft.
+
+**Características**:
+
+- Text, pictures, shapes, tables and charts
+- Transitions and animations
+- Presenter view, with your notes on another screen
+- Videos and sounds while presenting
+- Comments, spelling and accessibility checks
+- Comparison of two versions of a presentation
+- PDF export
+- Presentations with a password
+- Recovery of unsaved work
+- In English and Spanish, in light or dark style
+
+**Términos de búsqueda**: presentations, slides, pptx, presentation editor, free software
+
+**Pies de las capturas**:
+
+1. Write directly on the slide
+2. Create charts and edit the ones a file already has
+3. Write in tables, in light or dark style
