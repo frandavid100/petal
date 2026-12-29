@@ -285,7 +285,7 @@ impl Presenter {
                 // Entretanto se ha podido avanzar otra vez.
                 && this.drawn.get() == Some(key)
             {
-                this.next.set_picture(Picture::Stack(vec![texture]));
+                this.next.set_picture(Picture::whole(texture));
             }
         });
     }

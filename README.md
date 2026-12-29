@@ -7,7 +7,7 @@ Es una versión de prueba. El motor todavía pierde algunas cosas al guardar, as
 ## Compilar
 
 ```
-sudo apt install libgtk-4-dev libadwaita-1-dev libasound2-dev
+sudo apt install libgtk-4-dev libadwaita-1-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 cargo run
 ```
 

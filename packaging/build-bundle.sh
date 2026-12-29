@@ -31,7 +31,7 @@ done
 install -Dm0644 -t "$share/hunspell" data/dictionaries/*.aff data/dictionaries/*.dic
 install -Dm0644 -t "$share/licenses/$id/dictionaries" data/dictionaries/*.md data/dictionaries/*.txt data/dictionaries/SHA256SUMS
 # Los archivos llegan de uno en uno por el portal: de las carpetas solo lee la de plantillas.
-flatpak build-finish --filesystem=xdg-templates:ro --command=petal --share=ipc --socket=wayland --socket=fallback-x11 --device=dri "$work"
+flatpak build-finish --filesystem=xdg-templates:ro --command=petal --share=ipc --socket=wayland --socket=fallback-x11 --socket=pulseaudio --device=dri "$work"
 flatpak build-export flatpak-repo "$work" test
 mkdir -p dist
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
