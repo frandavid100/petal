@@ -4,7 +4,6 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
-    time::Duration,
 };
 
 use adw::subclass::prelude::*;
@@ -22,6 +21,7 @@ use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use crate::{
     drawing::{self, Lane},
     engine,
+    motion::{self, Motion},
 };
 
 /// Espacio alrededor de la diapositiva, donde se ven los objetos que se salen de ella.
@@ -48,6 +48,9 @@ impl Frame {
     }
 }
 
+/// Dónde está el cursor: solo se desliza dentro del mismo objeto.
+type Place = (usize, ShapeId);
+
 #[derive(Default)]
 pub struct Inner {
     uid: Cell<u64>,
@@ -62,8 +65,12 @@ pub struct Inner {
     failed: RefCell<Option<Rc<dyn Fn(&str)>>>,
     context: RefCell<Option<Rc<dyn Fn(f64, f64)>>>,
     input: RefCell<Option<gtk::IMMulticontext>>,
-    caret: Cell<bool>,
-    blink: RefCell<Option<glib::SourceId>>,
+    caret: RefCell<Motion<Place, 2>>,
+    cell: RefCell<Motion<Place, 4>>,
+    /// Cuándo empezó a parpadear el cursor; nada, si tiene que empezar de nuevo.
+    blink: Cell<Option<i64>>,
+    shown: Cell<bool>,
+    ticking: Cell<bool>,
     pointer: Cell<(f64, f64)>,
     click: Cell<(u32, f64, f64, u32)>,
 }
@@ -84,7 +91,6 @@ impl ObjectImpl for Inner {
     fn constructed(&self) {
         self.parent_constructed();
         self.scale.set(1.0);
-        self.caret.set(true);
         let widget = self.obj();
         widget.set_focusable(true);
         widget.set_hexpand(true);
@@ -94,9 +100,6 @@ impl ObjectImpl for Inner {
     }
 
     fn dispose(&self) {
-        if let Some(source) = self.blink.take() {
-            source.remove();
-        }
         if let Some(input) = self.input.take() {
             input.set_client_widget(None::<&gtk::Widget>);
         }
@@ -357,18 +360,22 @@ impl Canvas {
         let bounds = graphene::Rect::new(0.0, 0.0, self.width() as f32, self.height() as f32);
         let cr = snapshot.append_cairo(&bounds);
         let accent = adw::StyleManager::default().accent();
+        imp.shown.set(false);
         engine::session(|s| {
             let tool = s.tool.clone();
+            let animate = self.settings().is_gtk_enable_animations() && !tool.dragging();
             let points = s
                 .active()
                 .filter(|d| d.uid == imp.uid.get())
                 .and_then(|d| tool.editing_points(d));
             if let Some(state) = s.documents().iter().find(|d| d.uid == imp.uid.get()) {
                 self.draw_selection(&cr, state, &accent, points);
-                self.draw_text_edit(&cr, state, &accent);
+                self.draw_cell(&cr, state, &accent, animate);
+                self.draw_text_edit(&cr, state, &accent, animate);
                 self.draw_gesture(&cr, &tool, &accent);
             }
         });
+        self.keep_moving();
     }
 
     fn draw_selection(
@@ -431,31 +438,67 @@ impl Canvas {
                 handle(cr, a * adjust.pos, accent, true);
             }
         }
-        // Celdas elegidas de una tabla, o la que se está escribiendo.
-        let cells = st.selection.cells.or_else(|| {
-            let t = st.selection.text.as_ref()?;
-            t.cell.map(|c| (t.shape, c, c))
-        });
-        if let Some((id, a, b)) = cells
+        // Celdas elegidas de una tabla.
+        if let Some((id, a, b)) = st.selection.cells
             && let Some(shape) = st.shape(id)
             && let Some(frame) = cmd::table::table_frame(st, shape)
         {
-            let typing = st.selection.text.is_some();
+            color(cr, accent, 0.25);
             for (r, c, rect) in &frame.cells {
                 if (a.0.min(b.0)..=a.0.max(b.0)).contains(r)
                     && (a.1.min(b.1)..=a.1.max(b.1)).contains(c)
                 {
                     polygon(cr, quad(*rect).map(|p| view * frame.affine * p));
-                    color(cr, accent, if typing { 1.0 } else { 0.25 });
-                    cr.set_line_width(2.0);
-                    let _ = if typing { cr.stroke() } else { cr.fill() };
+                    let _ = cr.fill();
                 }
             }
         }
     }
 
-    fn draw_text_edit(&self, cr: &gtk::cairo::Context, st: &DocState, accent: &gdk::RGBA) {
-        let Some(target) = st.selection.text.as_ref().filter(|t| !t.notes) else {
+    /// La celda en la que se escribe.
+    fn draw_cell(
+        &self,
+        cr: &gtk::cairo::Context,
+        st: &DocState,
+        accent: &gdk::RGBA,
+        animate: bool,
+    ) {
+        let target = st.selection.text.as_ref().and_then(|t| {
+            let frame = cmd::table::table_frame(st, st.shape(t.shape)?)?;
+            let (_, _, rect) = frame
+                .cells
+                .iter()
+                .find(|(r, c, _)| t.cell == Some((*r, *c)))?;
+            let corners = quad(*rect).map(|p| frame.affine * p);
+            Some(((st.selection.slide, t.shape), corners))
+        });
+        let corners = self.imp().cell.borrow_mut().go(target, self.now(), animate);
+        if let Some(corners) = corners {
+            let view = self.to_widget();
+            polygon(cr, corners.map(|p| view * p));
+            color(cr, accent, 1.0);
+            cr.set_line_width(2.0);
+            let _ = cr.stroke();
+        }
+    }
+
+    fn draw_text_edit(
+        &self,
+        cr: &gtk::cairo::Context,
+        st: &DocState,
+        accent: &gdk::RGBA,
+        animate: bool,
+    ) {
+        let target = st.selection.text.as_ref().filter(|t| !t.notes);
+        let line = target
+            .filter(|t| !t.is_range() && self.has_focus())
+            .and_then(|t| {
+                let (top, bottom) = text::caret_line(st, t)?;
+                Some(((st.selection.slide, t.shape), [top, bottom]))
+            });
+        let line = self.imp().caret.borrow_mut().go(line, self.now(), animate);
+        self.imp().shown.set(line.is_some());
+        let Some(target) = target else {
             return;
         };
         let view = self.to_widget();
@@ -469,14 +512,17 @@ impl Canvas {
                     let _ = cr.fill();
                 }
             }
-        } else if self.imp().caret.get()
-            && self.has_focus()
-            && let Some((top, bottom)) = text::caret_line(st, target)
-        {
-            let (top, bottom) = (view * top, view * bottom);
+        } else if let Some(line) = line {
+            let [top, bottom] = line.map(|p| view * p);
+            let opacity = self.caret_opacity();
             // Con un borde claro se ve también sobre un fondo oscuro.
             for (width, shade) in [(3.0, 1.0), (1.5, 0.0)] {
-                cr.set_source_rgba(shade, shade, shade, if shade > 0.5 { 0.6 } else { 1.0 });
+                cr.set_source_rgba(
+                    shade,
+                    shade,
+                    shade,
+                    if shade > 0.5 { 0.6 } else { 1.0 } * opacity,
+                );
                 cr.set_line_width(width);
                 cr.move_to(top.x, top.y);
                 cr.line_to(bottom.x, bottom.y);
@@ -845,9 +891,6 @@ impl Canvas {
             input,
             move |_| {
                 input.focus_out();
-                if let Some(source) = canvas.imp().blink.take() {
-                    source.remove();
-                }
                 canvas.queue_draw();
             }
         ));
@@ -918,31 +961,54 @@ impl Canvas {
 
     /// El cursor de texto se ve entero tras cada pulsación y luego parpadea.
     fn wake_caret(&self) {
-        let imp = self.imp();
-        imp.caret.set(true);
-        if let Some(source) = imp.blink.take() {
-            source.remove();
-        }
+        self.imp().blink.set(None);
         self.place_input();
         self.queue_draw();
-        if !self.settings().is_gtk_cursor_blink() {
+    }
+
+    fn now(&self) -> i64 {
+        self.frame_clock().map_or(0, |c| c.frame_time())
+    }
+
+    /// Cuánto lleva parpadeando el cursor, si el escritorio lo pide y no ha pasado su límite.
+    fn blinking(&self) -> Option<i64> {
+        let settings = self.settings();
+        let start = self.imp().blink.get().unwrap_or_else(|| self.now());
+        self.imp().blink.set(Some(start));
+        let since = self.now() - start;
+        let limit = i64::from(settings.gtk_cursor_blink_timeout()) * 1_000_000;
+        (self.imp().shown.get()
+            && settings.is_gtk_cursor_blink()
+            && settings.is_gtk_enable_animations()
+            && (limit <= 0 || since < limit))
+            .then_some(since)
+    }
+
+    fn caret_opacity(&self) -> f64 {
+        let period = i64::from(self.settings().gtk_cursor_blink_time()) * 1000;
+        self.blinking()
+            .map_or(1.0, |since| motion::blink(since, period))
+    }
+
+    /// Sigue el reloj de la pantalla mientras algo se mueva o parpadee, y solo dibuja si cambia.
+    fn keep_moving(&self) {
+        let moving = |imp: &Inner| imp.caret.borrow().is_moving() || imp.cell.borrow().is_moving();
+        if !(moving(self.imp()) || self.blinking().is_some()) || self.imp().ticking.replace(true) {
             return;
         }
-        let half =
-            Duration::from_millis(self.settings().gtk_cursor_blink_time().max(200) as u64 / 2);
-        let canvas = self.downgrade();
-        let source = glib::timeout_add_local(half, move || {
-            let Some(canvas) = canvas.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let imp = canvas.imp();
-            if engine::read(imp.uid.get(), |d| d.selection.text.is_some()) == Some(true) {
-                imp.caret.set(!imp.caret.get());
+        let last = Cell::new(self.caret_opacity());
+        self.add_tick_callback(move |canvas, _| {
+            let opacity = canvas.caret_opacity();
+            let moving = moving(canvas.imp());
+            if moving || last.replace(opacity) != opacity {
                 canvas.queue_draw();
             }
-            glib::ControlFlow::Continue
+            if moving || canvas.blinking().is_some() {
+                return glib::ControlFlow::Continue;
+            }
+            canvas.imp().ticking.set(false);
+            glib::ControlFlow::Break
         });
-        imp.blink.replace(Some(source));
     }
 
     /// Dice al método de entrada dónde está el cursor.

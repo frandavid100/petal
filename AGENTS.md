@@ -20,6 +20,7 @@
 | `structure.rs` | Estructura: secciones, títulos, tablas, imágenes y gráficos |
 | `review.rs`, `spelling.rs`, `compare.rs` | Revisión: comentarios, ortografía, accesibilidad y comparar con otra versión |
 | `canvas.rs` | Lienzo: dibujo, ratón, teclado |
+| `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `show.rs` | Presentar a pantalla completa |
