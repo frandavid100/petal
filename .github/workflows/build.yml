@@ -26,7 +26,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libadwaita-1-dev libasound2-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev ffmpeg \
-            flatpak desktop-file-utils appstream xvfb xauth dbus-x11 imagemagick librsvg2-common openbox \
+            flatpak desktop-file-utils appstream xvfb xauth dbus-x11 imagemagick xdotool librsvg2-common openbox \
             fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter
       - name: Compilar
         run: cargo build --release --locked --bin petal --example media
@@ -36,17 +36,11 @@ jobs:
           appstreamcli validate --no-net data/*.metainfo.xml
       - name: Flatpak
         run: bash packaging/build-bundle.sh target/release/petal
-      - name: Arrancar el Flatpak
+      - name: Usar el Flatpak
         run: |
           flatpak --user install -y --noninteractive dist/*.flatpak
-          cat > arrancar.sh <<'FIN'
-          flatpak run --env=LANGUAGE=es --env=GSK_RENDERER=cairo io.github.frandavid100.petal &
-          sleep 15
-          import -window root dist-captura.png
-          flatpak ps --columns=application | grep -q petal
-          flatpak kill io.github.frandavid100.petal
-          FIN
-          xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash arrancar.sh
+          pip install --break-system-packages python-pptx
+          xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash packaging/smoke-test.sh
       - name: Vídeos y sonidos en el Flatpak
         run: |
           bash packaging/samples.sh muestras

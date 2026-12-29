@@ -50,6 +50,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-alpha.2" date="2026-12-29" type="development">
+      <description>
+        <p>Petal no longer closes when opening a presentation on desktops where the accessibility service is not running.</p>
+        <p xml:lang="es">Petal ya no se cierra al abrir una presentación en los escritorios donde el servicio de accesibilidad no está en marcha.</p>
+      </description>
+    </release>
     <release version="0.1.0-alpha.1" date="2026-12-29" type="development">
       <description>
         <p>First public version of Petal. It opens, edits, presents and saves PowerPoint presentations.</p>

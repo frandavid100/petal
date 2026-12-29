@@ -16,6 +16,7 @@ use deckcraft_engine::{
     tools::{Hit, box_handles},
 };
 use deckcraft_text::Pos;
+use glib::translate::{ToGlibPtr, from_glib_full};
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 
 use crate::{
@@ -212,6 +213,18 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::AccessibleText, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// ¿Se puede anunciar algo a un lector de pantalla? Sin el servicio de accesibilidad del
+/// escritorio, GTK pone un contexto de pruebas que no sabe hacerlo y cierra la app.
+fn can_announce(widget: &impl IsA<gtk::Accessible>) -> bool {
+    // `at_context()` no admite que no haya contexto, como pasa con `GTK_A11Y=none`.
+    let context: Option<gtk::ATContext> = unsafe {
+        from_glib_full(gtk::ffi::gtk_accessible_get_at_context(
+            widget.as_ref().to_glib_none().0,
+        ))
+    };
+    context.is_some_and(|c| c.type_().name() != "GtkTestATContext")
+}
+
 /// ¿Pulsar en `p`, sobre el texto de `id`, sirve para escribir? El motor da por texto cualquier
 /// forma, pero solo se escribe con un clic en la que ya se está editando, en los cuadros de texto
 /// y en los marcadores; y el borde de estos los mueve.
@@ -402,6 +415,7 @@ impl Canvas {
             ]);
         }
         if self.has_focus()
+            && can_announce(self)
             && let Some(news) = last.news(&next)
         {
             self.announce(news, gtk::AccessibleAnnouncementPriority::Medium);
