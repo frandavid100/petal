@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 env:
   # Para ver la ventana sin bajar el artefacto.
-  VER_CAPTURA: ${{ github.event_name == 'pull_request' && '1' || '' }}
+  VER_CAPTURA: ${{ github.ref != 'refs/heads/main' && '1' || '' }}
 jobs:
   common:
     name: Tipos de letra y muestras
