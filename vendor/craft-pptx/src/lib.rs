@@ -766,9 +766,11 @@ impl Default for NotesPage {
 }
 
 impl NotesPage {
-    /// The placeholder the notes are written in.
+    /// The placeholder the notes are written in: the body, or without one the first of no kind.
     pub fn body_mut(&mut self) -> Option<&mut Shape> {
-        self.shapes.iter_mut().find(|s| s.text.is_some() && matches!(s.ph_type(), Some(PhType::Body | PhType::Obj)))
+        let of = |s: &Shape, kind| s.text.is_some() && s.ph_type() == Some(kind);
+        let i = [PhType::Body, PhType::Obj].into_iter().find_map(|k| self.shapes.iter().position(|s| of(s, k)))?;
+        self.shapes.get_mut(i)
     }
 }
 
