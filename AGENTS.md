@@ -9,6 +9,7 @@
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
 - Una sola sesión del motor para todas las pestañas (`engine.rs`). Dibujo fuera del hilo de la interfaz (`drawing.rs`).
 - `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG.
+- Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - No publiques versiones sin el visto bueno de David.
 
 | Archivo | Qué hace |
@@ -24,6 +25,7 @@
 | `pins.rs` | Marcas de los comentarios sobre la diapositiva |
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
+| `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |

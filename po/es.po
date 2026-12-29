@@ -897,6 +897,96 @@ msgstr "Recuperar la versión anterior"
 msgid "Presenting Options"
 msgstr "Opciones para presentar"
 
+msgid "Chart Data"
+msgstr "Datos del gráfico"
+
+msgid "Delete Series"
+msgstr "Eliminar serie"
+
+msgid "This data comes from another file. If you change it, the chart will no longer be linked to that file."
+msgstr "Estos datos vienen de otro archivo. Si los cambias, el gráfico dejará de estar vinculado a ese archivo."
+
+msgid "X Values"
+msgstr "Valores X"
+
+msgid "Size"
+msgstr "Tamaño"
+
+msgid "Series Name"
+msgstr "Nombre de la serie"
+
+msgid "Category"
+msgstr "Categoría"
+
+msgid "New Series"
+msgstr "Serie nueva"
+
+msgid "Series"
+msgstr "Serie"
+
+msgid "Columns"
+msgstr "Columnas"
+
+msgid "Bars"
+msgstr "Barras"
+
+msgid "Lines"
+msgstr "Líneas"
+
+msgid "Area"
+msgstr "Área"
+
+msgid "Pie"
+msgstr "Circular"
+
+msgid "Doughnut"
+msgstr "Anillo"
+
+msgid "Scatter"
+msgstr "Dispersión"
+
+msgid "This chart’s data can’t be edited here."
+msgstr "Los datos de este gráfico no se pueden editar aquí."
+
+msgid "Chart Title"
+msgstr "Título del gráfico"
+
+msgid "Leave it empty to remove the title."
+msgstr "Déjalo vacío para quitar el título."
+
+msgid "Edit Chart Data"
+msgstr "Editar datos del gráfico"
+
+msgid "Edit Data…"
+msgstr "Editar datos…"
+
+msgid "Chart Type"
+msgstr "Tipo de gráfico"
+
+msgid "Chart Elements"
+msgstr "Elementos del gráfico"
+
+msgid "Title…"
+msgstr "Título…"
+
+msgid "Legend"
+msgstr "Leyenda"
+
+msgid "Data Labels"
+msgstr "Etiquetas de datos"
+
+msgid "Grid Lines"
+msgstr "Líneas de cuadrícula"
+
+msgid "Insert Chart"
+msgstr "Insertar gráfico"
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "New Category"
+msgstr "Categoría nueva"
+
 msgid "Appear"
 msgstr "Aparecer"
 
