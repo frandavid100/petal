@@ -14,7 +14,10 @@ use gtk::{gio, glib, prelude::*};
 use posy_ui::{ElementMenu, Group, Page, Palette, Placement, Tool, Toolbar as Bar, icons};
 use serde_json::{Value, json};
 
-use crate::{colors, engine, preferences, sidebar, t, ui};
+use crate::{
+    chart::{self, look::Kind},
+    colors, engine, preferences, sidebar, t, ui,
+};
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
 
@@ -117,6 +120,7 @@ pub struct Toolbar {
     pub header: gio::SimpleAction,
     pub banded: gio::SimpleAction,
     pub theme: gio::SimpleAction,
+    pub chart: chart::Actions,
     font: gtk::DropDown,
     fonts: gtk::StringList,
     size: gtk::SpinButton,
@@ -156,6 +160,7 @@ impl Toolbar {
                 Some(glib::VariantTy::STRING),
                 &"".to_variant(),
             ),
+            chart: chart::Actions::new(),
             font,
             fonts,
             size: gtk::SpinButton::with_range(1.0, 400.0, 1.0),
@@ -424,6 +429,15 @@ impl Toolbar {
                 .of("shape"),
             self.menu("shape-fill", icons::FILL, &fill, None)
                 .only_of("shape"),
+            self.menu("chart", icons::CHART, &self.chart_menu(), None)
+                .of("chart"),
+            Self::action(
+                "chart-data",
+                "document-edit-symbolic",
+                t!("Edit Chart Data"),
+                "deck.chart-data",
+            )
+            .only_of("chart"),
             self.menu("table", icons::TABLE, &self.table_menu(), None)
                 .of("table"),
             self.menu("cell-color", icons::FILL, &cell, None)
@@ -829,6 +843,58 @@ impl Toolbar {
         menu
     }
 
+    fn chart_menu(self: &Rc<Self>) -> ElementMenu {
+        let menu = ElementMenu::new(t!("Chart"));
+        menu.home().command(t!("Edit Data…"), "deck.chart-data");
+        let page = menu.submenu(t!("Type"));
+        for kind in Kind::ALL {
+            let row = page.command_with(
+                chart::label(kind),
+                "deck.chart-kind",
+                Some(&kind.id().to_variant()),
+            );
+            if let Some(content) = row.child().and_downcast::<gtk::Box>() {
+                content.prepend(&chart_icon(kind, 18));
+                let check = gtk::Image::from_icon_name("object-select-symbolic");
+                content.append(&check);
+                self.chart.kind.connect_state_notify(glib::clone!(
+                    #[weak]
+                    check,
+                    move |action| check.set_visible(kind_is(action, kind))
+                ));
+                check.set_visible(false);
+            }
+        }
+        let page = menu.submenu(t!("Elements"));
+        page.command(t!("Title…"), "deck.chart-title");
+        page.switch(t!("Legend"), "deck.chart-legend");
+        page.switch(t!("Data Labels"), "deck.chart-labels");
+        page.switch(t!("Grid Lines"), "deck.chart-grid");
+        menu.home()
+            .command(t!("Alternative Text…"), "deck.chart-alt-text");
+        menu.insert().heading(t!("Insert Chart"));
+        let row = even_row();
+        for kind in Kind::ALL {
+            let button = gtk::Button::new();
+            button.set_child(Some(&chart_icon(kind, 22)));
+            button.add_css_class("flat");
+            button.add_css_class("shape-cell");
+            let label = chart::label(kind);
+            button.set_tooltip_text(Some(label));
+            button.update_property(&[gtk::accessible::Property::Label(label)]);
+            button.set_action_target_value(Some(&kind.id().to_variant()));
+            button.set_action_name(Some("deck.chart-insert"));
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to = popover)]
+                menu.popover,
+                move |_| popover.popdown()
+            ));
+            row.append(&button);
+        }
+        menu.insert().widget(&row);
+        menu
+    }
+
     /// Cuadrícula para elegir el tamaño de la tabla nueva.
     fn table_grid(self: &Rc<Self>, popover: &gtk::Popover) -> gtk::Box {
         const COLS: i32 = 7;
@@ -953,6 +1019,7 @@ impl Toolbar {
             let subject = match shape.map(|s| (&s.kind, s.text_box || s.ph.is_some())) {
                 Some((ShapeKind::Table(_), _)) => Some("table"),
                 Some((ShapeKind::Picture { .. }, _)) => Some("image"),
+                Some((ShapeKind::Chart(_), _)) => Some("chart"),
                 Some((ShapeKind::Shape, false)) => Some("shape"),
                 _ => None,
             };
@@ -968,10 +1035,11 @@ impl Toolbar {
         }) else {
             return;
         };
-        // El motor deja dar formato al texto de una imagen, que no se ve.
+        // El motor deja dar formato al texto de una imagen o de un gráfico, que no se ve.
         let enabled = |command: &str| {
             engine::enabled(uid, command)
-                && (state.subject != Some("image") || !command.starts_with("format."))
+                && (!matches!(state.subject, Some("image" | "chart"))
+                    || !command.starts_with("format."))
         };
         let theme = engine::read(uid, colors::theme).flatten();
         for (palette, command) in self.palettes.borrow().iter() {
@@ -995,6 +1063,7 @@ impl Toolbar {
         }
         let name = engine::read(uid, colors::theme_name).flatten();
         self.theme.set_state(&name.unwrap_or_default().to_variant());
+        self.chart.sync(uid);
         if let Some(bar) = self.bar.get() {
             bar.follow(state.subject);
         }
@@ -1065,6 +1134,101 @@ fn even_row() -> gtk::Box {
 
 fn decimal() -> &'static str {
     if t!("Back") == "Back" { "." } else { "," }
+}
+
+fn kind_is(action: &gio::SimpleAction, kind: Kind) -> bool {
+    action.state().and_then(|s| s.get::<String>()).as_deref() == Some(kind.id())
+}
+
+/// El dibujo de un tipo de gráfico.
+fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(size);
+    area.set_content_height(size);
+    area.set_valign(gtk::Align::Center);
+    area.set_halign(gtk::Align::Center);
+    area.set_draw_func(move |area, cr, w, h| {
+        let c = area.color();
+        let ink = |alpha: f64| {
+            cr.set_source_rgba(
+                c.red().into(),
+                c.green().into(),
+                c.blue().into(),
+                f64::from(c.alpha()) * alpha,
+            );
+        };
+        // Todo se dibuja en un cuadro de 16 × 16.
+        let scale = f64::from(size) / 16.0;
+        cr.translate(
+            (f64::from(w) - f64::from(size)) / 2.0,
+            (f64::from(h) - f64::from(size)) / 2.0,
+        );
+        cr.scale(scale, scale);
+        cr.set_line_width(1.6);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        ink(1.0);
+        let line = [(2.0, 11.0), (6.0, 6.0), (10.0, 9.0), (14.0, 3.0)];
+        let tau = std::f64::consts::TAU;
+        match kind {
+            Kind::Column => {
+                cr.rectangle(2.0, 7.0, 3.0, 7.0);
+                cr.rectangle(6.5, 2.0, 3.0, 12.0);
+                cr.rectangle(11.0, 5.0, 3.0, 9.0);
+                let _ = cr.fill();
+            }
+            Kind::Bar => {
+                cr.rectangle(2.0, 2.0, 7.0, 3.0);
+                cr.rectangle(2.0, 6.5, 12.0, 3.0);
+                cr.rectangle(2.0, 11.0, 9.0, 3.0);
+                let _ = cr.fill();
+            }
+            Kind::Line => {
+                line.iter().for_each(|(x, y)| cr.line_to(*x, *y));
+                let _ = cr.stroke();
+            }
+            Kind::Area => {
+                cr.move_to(2.0, 14.0);
+                line.iter().for_each(|(x, y)| cr.line_to(*x, *y));
+                cr.line_to(14.0, 14.0);
+                cr.close_path();
+                let _ = cr.fill();
+            }
+            Kind::Pie => {
+                cr.move_to(7.5, 8.5);
+                cr.arc(7.5, 8.5, 6.0, 0.0, tau * 0.75);
+                cr.close_path();
+                let _ = cr.fill();
+                cr.move_to(9.0, 7.0);
+                cr.arc(9.0, 7.0, 5.5, -tau / 4.0, 0.0);
+                cr.close_path();
+                ink(0.55);
+                let _ = cr.fill();
+            }
+            Kind::Doughnut => {
+                cr.set_line_cap(gtk::cairo::LineCap::Butt);
+                cr.set_line_width(3.4);
+                cr.arc(8.0, 8.0, 4.7, 0.1, tau * 0.72);
+                let _ = cr.stroke();
+                cr.arc(8.0, 8.0, 4.7, tau * 0.75, tau);
+                ink(0.55);
+                let _ = cr.stroke();
+            }
+            Kind::Scatter => {
+                for (x, y) in [
+                    (3.5, 11.5),
+                    (6.0, 6.0),
+                    (9.5, 9.5),
+                    (12.5, 4.0),
+                    (13.0, 12.0),
+                ] {
+                    cr.arc(x, y, 1.5, 0.0, tau);
+                    let _ = cr.fill();
+                }
+            }
+        }
+    });
+    area
 }
 
 /// El dibujo de una forma, con el mismo trazado que usará el motor.

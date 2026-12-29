@@ -135,6 +135,9 @@ impl Tab {
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
+            toolbar.chart.install(&weak, &group);
+            // La misma acción, en gris cuando lo elegido no es un gráfico.
+            group.add_action(&toolbar.chart.alt);
 
             // Contenido: lienzo y notas.
             let scroll = gtk::ScrolledWindow::new();
@@ -599,7 +602,7 @@ impl Tab {
     }
 
     /// El motor contesta en inglés y con detalles suyos: van a la salida de errores.
-    fn refuse(&self, error: &str) {
+    pub fn refuse(&self, error: &str) {
         eprintln!("petal: {error}");
         self.toast(t!("That can’t be done here."));
     }
