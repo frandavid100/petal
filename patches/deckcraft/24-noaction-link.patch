@@ -1,0 +1,59 @@
+diff --git a/crates/anim/src/show.rs b/crates/anim/src/show.rs
+index d1f4e196..01a6f6a2 100644
+--- a/crates/anim/src/show.rs
++++ b/crates/anim/src/show.rs
+@@ -423,7 +423,7 @@ impl ShowState {
+                 return LinkJump::Show(self.goto(pres, i));
+             }
+             // Programs and media actions aren't followed.
+-            Action::Program { .. } | Action::PlayMedia => None,
++            Action::Program { .. } | Action::PlayMedia | Action::NoAction => None,
+         };
+         match target {
+             Some(i) => LinkJump::Show(self.goto(pres, i)),
+diff --git a/crates/model/src/text.rs b/crates/model/src/text.rs
+index be13cf14..50824d7f 100644
+--- a/crates/model/src/text.rs
++++ b/crates/model/src/text.rs
+@@ -435,6 +435,8 @@ pub enum Action {
+         path: String,
+     },
+     PlayMedia,
++    /// Nothing happens: the click neither follows a link nor moves the show on. Its sound still plays.
++    NoAction,
+ }
+ 
+ /// Can a link from a (possibly untrusted) deck be opened outside it, by the slide show or by
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index a57d11d9..f2ceaae7 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -671,6 +671,7 @@ fn action_to(a: &dm_text::Action) -> cd_text::Action {
+         dm_text::Action::CustomShow { name, returns } => cd_text::Action::CustomShow { name: name.clone(), returns: *returns },
+         dm_text::Action::Program { path } => cd_text::Action::Program { path: path.clone() },
+         dm_text::Action::PlayMedia => cd_text::Action::PlayMedia,
++        dm_text::Action::NoAction => cd_text::Action::NoAction,
+     }
+ }
+ 
+@@ -687,6 +688,7 @@ fn action_from(a: cd_text::Action) -> dm_text::Action {
+         cd_text::Action::CustomShow { name, returns } => dm_text::Action::CustomShow { name, returns },
+         cd_text::Action::Program { path } => dm_text::Action::Program { path },
+         cd_text::Action::PlayMedia => dm_text::Action::PlayMedia,
++        cd_text::Action::NoAction => dm_text::Action::NoAction,
+     }
+ }
+ 
+diff --git a/crates/ui-egui/src/dialogs/action.rs b/crates/ui-egui/src/dialogs/action.rs
+index cb3cb71c..67788499 100644
+--- a/crates/ui-egui/src/dialogs/action.rs
++++ b/crates/ui-egui/src/dialogs/action.rs
+@@ -50,7 +50,7 @@ fn seed(fields: &mut DialogFields, on: &str, link: Option<&Hyperlink>, slides: &
+     let mut show = shows.first().map_or("", String::as_str);
+     let mut path = "";
+     match link.map(|link| &link.action) {
+-        None => kind = "none",
++        None | Some(Action::NoAction) => kind = "none",
+         Some(Action::NextSlide) => {}
+         Some(Action::PreviousSlide) => target = "previous",
+         Some(Action::FirstSlide) => target = "first",

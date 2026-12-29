@@ -1,0 +1,60 @@
+diff --git a/crates/drawingml/src/part.rs b/crates/drawingml/src/part.rs
+index 973c64b67..3834f75b4 100644
+--- a/crates/drawingml/src/part.rs
++++ b/crates/drawingml/src/part.rs
+@@ -180,6 +180,17 @@ mod tests {
+         assert_eq!(w.finish(), r#"<a:hlinkClick r:id="rId1" action="ppaction://hlinksldjump"/>"#);
+     }
+ 
++    /// A click that does nothing still keeps the slide show from moving on.
++    #[test]
++    fn a_link_that_does_nothing_stays() {
++        let xml = r#"<a:hlinkClick xmlns:a="A" xmlns:r="R" r:id="" action="ppaction://noaction"/>"#;
++        let h = crate::read::hyperlink(&mut Part::new(), &parse(xml.as_bytes()).unwrap()).unwrap();
++        assert_eq!(h.action, Action::NoAction);
++        let mut w = craft_xml::Writer::new();
++        crate::write::hyperlink(&mut w, &mut Part::new(), "a:hlinkClick", &h);
++        assert_eq!(w.finish(), r#"<a:hlinkClick r:id="" action="ppaction://noaction"/>"#);
++    }
++
+     #[test]
+     fn a_theme_survives_writing_and_reading() {
+         let mut t = Theme { name: "Round trip".into(), ..Theme::default() };
+diff --git a/crates/drawingml/src/read.rs b/crates/drawingml/src/read.rs
+index 0e6912b12..9f242cf57 100644
+--- a/crates/drawingml/src/read.rs
++++ b/crates/drawingml/src/read.rs
+@@ -537,6 +537,8 @@ pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
+         Action::Program { path: rel.map(|r| r.target).unwrap_or_default() }
+     } else if action.starts_with("ppaction://media") {
+         Action::PlayMedia
++    } else if action.starts_with("ppaction://noaction") {
++        Action::NoAction
+     } else if action.is_empty() || action.starts_with("ppaction://hlinkfile") {
+         let r = rel?;
+         if r.target.is_empty() {
+diff --git a/crates/drawingml/src/text.rs b/crates/drawingml/src/text.rs
+index c90beaa42..37f263728 100644
+--- a/crates/drawingml/src/text.rs
++++ b/crates/drawingml/src/text.rs
+@@ -435,6 +435,8 @@ pub enum Action {
+         path: String,
+     },
+     PlayMedia,
++    /// Nothing happens: the click neither follows a link nor moves the show on. Its sound still plays.
++    NoAction,
+ }
+ 
+ /// Can a link from a (possibly untrusted) deck be opened outside it, by the slide show or by
+diff --git a/crates/drawingml/src/write.rs b/crates/drawingml/src/write.rs
+index c94650347..d5aba8b17 100644
+--- a/crates/drawingml/src/write.rs
++++ b/crates/drawingml/src/write.rs
+@@ -462,6 +462,7 @@ pub fn hyperlink(w: &mut Writer, out: &mut dyn Sink, tag: &str, h: &Hyperlink) {
+             (out.rel("hyperlink", path, true), Some("ppaction://program".into()))
+         }
+         Action::PlayMedia => (String::new(), Some("ppaction://media".into())),
++        Action::NoAction => (String::new(), Some("ppaction://noaction".into())),
+     };
+     let attrs = A::new()
+         .a("r:id", rid)
