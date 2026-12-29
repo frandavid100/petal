@@ -67,3 +67,5 @@ button.comment-pin {
   box-shadow: 0 0 0 1px alpha(black, 0.14), 0 1px 4px alpha(black, 0.2);
 }
 button.comment-pin:hover { background: mix(@popover_bg_color, @popover_fg_color, 0.08); }
+
+.media-controls { padding: 4px 8px; border-radius: 12px; color: white; background: alpha(black, 0.72); }

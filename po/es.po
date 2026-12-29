@@ -1152,6 +1152,9 @@ msgstr "{number} de {count}"
 msgid "This slide has no notes."
 msgstr "Esta diapositiva no tiene notas."
 
+msgid "Playback Position"
+msgstr "Posición de reproducción"
+
 msgid "Objects on the slides"
 msgstr "Objetos de las diapositivas"
 

@@ -25,10 +25,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libadwaita-1-dev libasound2-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev ffmpeg \
             flatpak desktop-file-utils appstream xvfb xauth dbus-x11 imagemagick librsvg2-common openbox \
             fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter
       - name: Compilar
-        run: cargo build --release --locked
+        run: cargo build --release --locked --bin petal --example media
       - name: Metadatos
         run: |
           desktop-file-validate data/*.desktop
@@ -46,6 +47,22 @@ jobs:
           flatpak kill io.github.frandavid100.petal
           FIN
           xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash arrancar.sh
+      - name: Vídeos y sonidos en el Flatpak
+        run: |
+          mkdir muestras
+          entrada="-f lavfi -i testsrc=size=320x240:rate=15:duration=3 -f lavfi -i sine=duration=3"
+          crear() { ffmpeg -v error -f lavfi -i sine=duration=3 "$@"; }
+          for formato in mp3 m4a wav wma ogg; do crear "muestras/sonido.$formato"; done
+          ver() { ffmpeg -v error $entrada -pix_fmt yuv420p "$@"; }
+          ver -c:v libx264 -c:a aac muestras/h264.mp4
+          ver -c:v libx264 -c:a aac muestras/h264.mov
+          ver -c:v libx265 -x265-params log-level=error -c:a aac muestras/hevc.mp4
+          ver -c:v wmv2 -c:a wmav2 muestras/video.wmv
+          ver -c:v mpeg4 -c:a mp3 muestras/video.avi
+          ver -c:v mpeg1video -r 25 -c:a mp2 muestras/video.mpg
+          ver -c:v libvpx-vp9 -c:a libopus muestras/video.webm
+          xvfb-run -a dbus-run-session -- flatpak run --filesystem="$PWD" --env=GSK_RENDERER=cairo \
+            --command="$PWD/target/release/examples/media" io.github.frandavid100.petal "$PWD"/muestras/*
       - uses: actions/upload-artifact@v4
         with:
           name: petal-flatpak

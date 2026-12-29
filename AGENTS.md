@@ -8,7 +8,7 @@
 - El motor no se toca salvo en `vendor/craft-pptx`; cada arreglo se anota en `patches/README.md` y se propone a sus autores (la propuesta la abre David).
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
 - Una sola sesión del motor para todas las pestañas (`engine.rs`). Dibujo fuera del hilo de la interfaz (`drawing.rs`).
-- `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG.
+- `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos.
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
 
@@ -32,6 +32,8 @@
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |
 | `show.rs`, `hits.rs` | Presentar a pantalla completa, y qué hay debajo del puntero |
 | `show/presenter.rs` | Vista del orador en la segunda pantalla |
+| `show/media.rs`, `show/stream.rs` | Vídeos y sonidos al presentar: cuándo suenan y cómo se ven, y su reproducción con GStreamer |
+| `show/controls.rs` | Controles que salen al mover el puntero sobre un vídeo o un sonido |
 | `files.rs` | Abrir, guardar, PDF |
 | `print.rs` | Imprimir con el diálogo del sistema |
 

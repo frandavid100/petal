@@ -658,10 +658,16 @@ impl Window {
         };
         let _ = engine::run(tab.uid.get(), "text.exit", json!({}));
         // Presentar no cambia la diapositiva en la que se estaba trabajando.
-        show::start(&self.window, doc, here.then_some(slide), move || {
-            tab.changed();
-            tab.canvas.grab_focus();
-        });
+        let folder = tab.path().and_then(|p| Some(p.parent()?.to_owned()));
+        show::start(
+            &self.window,
+            doc,
+            (here.then_some(slide), folder),
+            move || {
+                tab.changed();
+                tab.canvas.grab_focus();
+            },
+        );
     }
 }
 

@@ -26,6 +26,10 @@ quick-xml = "0.41"
 unicode-segmentation = "1"
 gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.8", features = ["v1_5"] }
+# Los vídeos y sonidos al presentar.
+gstreamer = "0.24"
+gstreamer-app = "0.24"
+gstreamer-video = "0.24"
 
 # Los [patch] de una dependencia no se heredan: hay que repetir el suyo.
 [patch.crates-io]

@@ -1,9 +1,13 @@
 //! La presentación a pantalla completa. El orden, los pasos y las animaciones los lleva
 //! `deckcraft-anim`; aquí se dibuja cada fotograma y se atienden el teclado y el ratón.
+mod controls;
+mod media;
 mod presenter;
+mod stream;
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
+    path::PathBuf,
     rc::Rc,
     sync::{
         Arc,
@@ -13,8 +17,10 @@ use std::{
 };
 
 use adw::subclass::prelude::*;
+use controls::Controls;
 use deckcraft_anim::{
-    Click, Layer, ShowAction, ShowState, Source, Timeline, transition_frame, uses_slide_parts,
+    AnimState, Click, Layer, ShowAction, ShowState, Source, Timeline, transition_frame,
+    uses_slide_parts,
 };
 use deckcraft_engine::{
     geom::Point,
@@ -24,7 +30,9 @@ use deckcraft_engine::{
         composite_transition, place_slide, render_slide, render_slide_part, render_transition,
     },
 };
-use gtk::{gdk, glib, graphene, prelude::*};
+use gtk::{gdk, glib, graphene, gsk, prelude::*};
+pub use media::Look;
+use media::{Cues, Player};
 use presenter::Presenter;
 
 use crate::{
@@ -51,12 +59,77 @@ struct Transition {
     composed: Option<(Option<Image>, Image, Option<SlideParts>)>,
 }
 
+#[derive(Clone)]
+enum Sheet {
+    /// Una imagen a toda la diapositiva.
+    Whole(gdk::Texture),
+    Video(Video),
+}
+
+/// El fotograma de un vídeo en su sitio. Las medidas son fracciones de la diapositiva.
+#[derive(Clone)]
+struct Video {
+    frame: gdk::Texture,
+    center: (f64, f64),
+    size: (f64, f64),
+    angle: f64,
+    opacity: f64,
+    /// Lo que se recorta por la izquierda, arriba, la derecha y abajo, en fracciones del vídeo.
+    crop: [f64; 4],
+    /// Ocupa toda la diapositiva, con sus proporciones y lo demás en negro.
+    full: bool,
+}
+
+impl Video {
+    fn snapshot(&self, snapshot: &gtk::Snapshot, page: &graphene::Rect) {
+        let (mut w, mut h) = (page.width(), page.height());
+        let (mut center, mut angle) = (page.center(), 0.0);
+        if self.full {
+            snapshot.append_color(&gdk::RGBA::BLACK, page);
+            let ratio = self.frame.intrinsic_aspect_ratio() as f32;
+            if ratio > 0.0 {
+                (w, h) = (w.min(h * ratio), h.min(w / ratio));
+            }
+        } else {
+            center = graphene::Point::new(
+                page.x() + self.center.0 as f32 * w,
+                page.y() + self.center.1 as f32 * h,
+            );
+            (w, h) = (self.size.0 as f32 * w, self.size.1 as f32 * h);
+            angle = self.angle as f32;
+        }
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let [left, top, right, bottom] = if self.full { [0.0; 4] } else { self.crop };
+        let (seen_w, seen_h) = (
+            (1.0 - left - right).max(0.01),
+            (1.0 - top - bottom).max(0.01),
+        );
+        let (all_w, all_h) = (f64::from(w) / seen_w, f64::from(h) / seen_h);
+        snapshot.save();
+        snapshot.translate(&center);
+        snapshot.rotate(angle);
+        snapshot.translate(&graphene::Point::new(-w / 2.0, -h / 2.0));
+        snapshot.push_opacity(self.opacity);
+        snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, w, h));
+        snapshot.translate(&graphene::Point::new(
+            (-left * all_w) as f32,
+            (-top * all_h) as f32,
+        ));
+        self.frame.snapshot(snapshot, all_w, all_h);
+        snapshot.pop();
+        snapshot.pop();
+        snapshot.restore();
+    }
+}
+
 #[derive(Clone, Default)]
 enum Picture {
     #[default]
     Black,
-    /// Imágenes a toda la diapositiva, una sobre otra.
-    Stack(Vec<gdk::Texture>),
+    /// Una cosa sobre otra.
+    Stack(Vec<Sheet>),
     /// Las capas de una transición: textura, origen, destino y opacidad.
     Layers(Vec<(Option<gdk::Texture>, Layer)>),
 }
@@ -79,17 +152,31 @@ impl WidgetImpl for Inner {
         let widget = self.obj();
         let full = graphene::Rect::new(0.0, 0.0, widget.width() as f32, widget.height() as f32);
         snapshot.append_color(&gdk::RGBA::BLACK, &full);
-        let page = widget.page();
+        self.picture.borrow().snapshot(snapshot, &widget.page());
+    }
+}
+
+impl Picture {
+    fn whole(texture: gdk::Texture) -> Self {
+        Self::Stack(vec![Sheet::Whole(texture)])
+    }
+
+    fn snapshot(&self, snapshot: &gtk::Snapshot, page: &graphene::Rect) {
         let (x, y, w, h) = (page.x(), page.y(), page.width(), page.height());
-        match &*self.picture.borrow() {
+        match self {
             Picture::Black => {}
-            Picture::Stack(textures) => {
-                for texture in textures {
-                    snapshot.append_texture(texture, &page);
+            Picture::Stack(sheets) => {
+                snapshot.push_clip(page);
+                for sheet in sheets {
+                    match sheet {
+                        Sheet::Whole(texture) => snapshot.append_texture(texture, page),
+                        Sheet::Video(video) => video.snapshot(snapshot, page),
+                    }
                 }
+                snapshot.pop();
             }
             Picture::Layers(layers) => {
-                snapshot.push_clip(&page);
+                snapshot.push_clip(page);
                 for (texture, layer) in layers {
                     let (a, b) = (layer.quad[0], layer.quad[2]);
                     let target = graphene::Rect::new(
@@ -161,6 +248,24 @@ impl Stage {
         self.queue_draw();
     }
 
+    /// Lo que se está viendo, si hay algún vídeo: la transición a otra diapositiva parte de ahí.
+    fn still(&self) -> Option<gdk::Texture> {
+        let picture = self.imp().picture.borrow();
+        let Picture::Stack(sheets) = &*picture else {
+            return None;
+        };
+        if !sheets.iter().any(|s| matches!(s, Sheet::Video(_))) {
+            return None;
+        }
+        let ratio = self.imp().ratio.get().max(0.01) as f32;
+        let width = self.pixels() as f32;
+        let page = graphene::Rect::new(0.0, 0.0, width, (width / ratio).round());
+        let snapshot = gtk::Snapshot::new();
+        picture.snapshot(&snapshot, &page);
+        let renderer: gsk::Renderer = self.native()?.renderer()?;
+        Some(renderer.render_texture(snapshot.to_node()?, Some(&page)))
+    }
+
     /// Los puntos de ancho con que hay que dibujar la diapositiva.
     fn pixels(&self) -> u32 {
         (f64::from(self.page().width()) * f64::from(self.scale_factor()))
@@ -195,6 +300,18 @@ pub struct Show {
     settled: RefCell<Option<((usize, usize, u32), gdk::Texture)>>,
     ready: RefCell<Option<((usize, usize, u32), gdk::Texture)>>,
     backdrop: RefCell<Option<((usize, u32), gdk::Texture)>>,
+    player: Rc<Player>,
+    controls: OnceCell<Rc<Controls>>,
+    cues: RefCell<Cues>,
+    /// Se ha entrado en una diapositiva y falta preparar sus vídeos y sonidos.
+    entered: Cell<bool>,
+    /// Falta el sonido de la transición: espera a que la diapositiva esté leída.
+    unheard: Cell<bool>,
+    /// Falta empezar lo que empieza solo: espera a que acabe la transición.
+    unstarted: Cell<bool>,
+    look: RefCell<Look>,
+    /// Lo que queda por encima de los vídeos.
+    above: RefCell<Option<((usize, usize, u32), gdk::Texture)>>,
     /// La diapositiva a la que se va, mientras se leen sus imágenes. Entretanto se ve la anterior.
     loading: Arc<AtomicUsize>,
     /// El ancho con que se leyeron: el motor las recuerda a cada tamaño.
@@ -212,11 +329,12 @@ pub struct Show {
     arranged: RefCell<Vec<gdk::Rectangle>>,
 }
 
-/// Empieza a presentar. `done` avisa de que se ha terminado.
+/// Empieza a presentar desde `from`, o desde el principio. `folder` es donde está el archivo, por si
+/// enlaza vídeos. `done` avisa de que se ha terminado.
 pub fn start(
     parent: &impl IsA<gtk::Window>,
     doc: Arc<Presentation>,
-    from: Option<usize>,
+    (from, folder): (Option<usize>, Option<PathBuf>),
     done: impl Fn() + 'static,
 ) {
     let state = match from {
@@ -247,6 +365,14 @@ pub fn start(
         window: window.clone(),
         stage,
         ending,
+        player: Player::new(doc.clone(), folder),
+        controls: OnceCell::new(),
+        cues: RefCell::new(Cues::new(&doc, &Timeline::default(), &state)),
+        entered: Cell::new(false),
+        unheard: Cell::new(false),
+        unstarted: Cell::new(false),
+        look: RefCell::default(),
+        above: RefCell::default(),
         doc,
         state: RefCell::new(state),
         timeline: RefCell::default(),
@@ -276,6 +402,7 @@ pub fn start(
         (cookie > 0).then_some((app, cookie))
     });
     show.connect_input(&show.window, &show.stage);
+    let _ = show.controls.set(Controls::new(&show, &show.stage));
     show.enter(show.state.borrow().slide, None, now());
     // El reloj de los fotogramas es el dueño de la presentación mientras la ventana existe.
     let clock = show.clone();
@@ -298,8 +425,12 @@ pub fn start(
     let weak = Rc::downgrade(&show);
     let ticking = Cell::new(Some(ticking));
     window.connect_close_request(move |_| {
-        if let Some(presenter) = weak.upgrade().and_then(|show| show.presenter.take()) {
-            presenter.window.destroy();
+        if let Some(show) = weak.upgrade() {
+            show.player.clear();
+            show.stage.set_picture(Picture::Black);
+            if let Some(presenter) = show.presenter.take() {
+                presenter.window.destroy();
+            }
         }
         // El reloj y el lienzo se retienen el uno al otro: sin esto no se liberaría nada.
         if let Some(ticking) = ticking.take() {
@@ -456,6 +587,39 @@ impl Show {
         Point::new((x - f64::from(page.x())) * k, (y - f64::from(page.y())) * k)
     }
 
+    /// La diapositiva se ve y no está cambiando.
+    fn still(&self) -> bool {
+        !self.blank.get()
+            && !self.is_loading()
+            && self.transition.borrow().is_none()
+            && !self.state.borrow().ended
+    }
+
+    /// El vídeo o sonido que hay en ese punto y se puede reproducir.
+    fn clip_at(&self, at: Point) -> Option<ShapeId> {
+        self.player.full_screen().or_else(|| {
+            let top = self.under(at).top()?;
+            self.look.borrow().playable.contains(&top).then_some(top)
+        })
+    }
+
+    /// Lo que ocupa un vídeo o un sonido en `stage`.
+    fn area(&self, stage: &Stage, id: ShapeId) -> graphene::Rect {
+        let page = stage.page();
+        let placed = self.placed.borrow();
+        let shape = placed.shapes.iter().find(|s| s.id == id);
+        let Some(shape) = shape.filter(|_| self.player.full_screen() != Some(id)) else {
+            return page;
+        };
+        let k = f64::from(page.width()) / self.doc.slide_size.width.max(1.0);
+        graphene::Rect::new(
+            page.x() + (shape.rect.x0 * k) as f32,
+            page.y() + (shape.rect.y0 * k) as f32,
+            (shape.rect.width() * k) as f32,
+            (shape.rect.height() * k) as f32,
+        )
+    }
+
     /// Lo que hay en ese punto de la diapositiva.
     fn under(&self, at: Point) -> hits::Under {
         let state = self.state.borrow();
@@ -465,7 +629,15 @@ impl Show {
             0.0
         };
         let (placed, timeline) = (self.placed.borrow(), self.timeline.borrow());
-        hits::under(&self.doc, &placed, &timeline, &state, t, at)
+        hits::under(
+            &self.doc,
+            &placed,
+            &timeline,
+            &state,
+            t,
+            at,
+            &self.look.borrow(),
+        )
     }
 
     /// Un clic en la diapositiva: sigue un enlace, empieza la animación del objeto o avanza.
@@ -474,7 +646,13 @@ impl Show {
         if still || self.state.borrow().ended {
             return self.forward();
         }
+        if let Some(id) = self.player.full_screen() {
+            return self.player.obey(media::What::Toggle(id), now());
+        }
         let under = self.under(at);
+        if let Pick::Clip(id) = under.pick {
+            return self.player.obey(media::What::Toggle(id), now());
+        }
         if matches!(under.pick, Pick::Nothing) {
             if hits::click_advances(&self.doc, &self.state.borrow()) {
                 self.forward();
@@ -528,7 +706,7 @@ impl Show {
             (state.step, 0.0),
             &Triggers::of(&state),
             width,
-            None,
+            (None, &self.look.borrow().hidden),
         );
         let key = (state.slide, state.step, width);
         self.settled
@@ -574,6 +752,10 @@ impl Show {
         match action {
             ShowAction::Slide(i) => {
                 self.last.set(Some(from));
+                if let Some(still) = self.stage.still().filter(|_| animate) {
+                    let key = (from, 0, self.size());
+                    self.settled.replace(Some((key, still)));
+                }
                 self.enter(i, animate.then_some(from), time);
             }
             ShowAction::PlayStep(_) => self.step_start.set(time),
@@ -626,6 +808,7 @@ impl Show {
         let from = from.filter(|_| !self.is_loading());
         self.load(slide);
         self.timeline.replace(ShowState::timeline(&self.doc, slide));
+        self.entered.set(true);
         self.placed.replace(place_slide(&self.doc, slide));
         // Si se vuelve a ella, puede que ya no esté como se preparó.
         if !self.state.borrow().trigger_plays().is_empty() {
@@ -682,6 +865,19 @@ impl Show {
             self.stage.set_cursor_from_name(Some("none"));
         }
         let ended = self.state.borrow().ended;
+        if ended {
+            self.player.clear();
+        } else if self.entered.replace(false) {
+            let state = self.state.borrow();
+            self.cues
+                .replace(Cues::new(&self.doc, &self.timeline.borrow(), &state));
+            self.player.enter(state.slide, state.backward);
+            self.unheard.set(!state.backward);
+            self.unstarted.set(true);
+        }
+        if !ended && !self.is_loading() && self.unheard.replace(false) {
+            self.player.arrive(time);
+        }
         let picture = if ended || self.blank.get() {
             Picture::Black
         } else if self.is_loading() {
@@ -707,6 +903,11 @@ impl Show {
             }
             self.slide_picture(time)
         };
+        if !ended && !self.is_loading() && self.transition.borrow().is_none() && !self.entered.get()
+        {
+            self.play_media(time);
+        }
+        self.player.tick(time);
         let presenter = self.presenter.borrow().clone();
         if let Some(presenter) = presenter {
             // Con la pantalla en negro, el orador sigue viendo su diapositiva.
@@ -718,6 +919,24 @@ impl Show {
             presenter.update(self, own, time);
         }
         self.stage.set_picture(picture);
+        if let Some(controls) = self.controls.get() {
+            controls.update(self, time);
+        }
+    }
+
+    /// Empieza, pausa o detiene los vídeos y sonidos que toquen.
+    fn play_media(&self, time: f64) {
+        if self.unstarted.replace(false) {
+            self.player.autoplay(time);
+        }
+        let due = {
+            let state = self.state.borrow();
+            let t = time - self.step_start.get();
+            self.cues.borrow_mut().reach(&state, t)
+        };
+        for what in due {
+            self.player.obey(what, time);
+        }
     }
 
     /// Termina el paso en curso o pasa de diapositiva si tiene un tiempo fijado.
@@ -736,6 +955,10 @@ impl Show {
             .state
             .borrow()
             .auto_advance_due(&self.doc, time - self.idle_since.get())
+            // Como en PowerPoint, lo que suena termina antes de pasar a la siguiente.
+            && !(self.player.holds(time)
+                && (self.doc.show.without_animation
+                    || step >= ShowState::steps(&self.doc, slide)))
         {
             let action = self.state.borrow_mut().next(&self.doc);
             self.apply(action, slide, true);
@@ -748,58 +971,132 @@ impl Show {
             (s.slide, s.step, s.playing, Triggers::of(&s))
         };
         let width = self.size();
-        if playing || self.state.borrow().trigger_playing() {
-            let mut layers = vec![];
-            layers.extend(self.backdrop(slide, width));
-            let t = if playing {
-                time - self.step_start.get()
-            } else {
-                0.0
-            };
-            let content = frame_with(
+        let t = if playing {
+            time - self.step_start.get()
+        } else {
+            0.0
+        };
+        let look = self.player.look();
+        if *self.look.borrow() != look {
+            self.settled.take();
+            self.above.take();
+            self.look.replace(look.clone());
+        }
+        // Lo que tapa a un vídeo se dibuja aparte, para que siga encima de él.
+        let (below, above) = media::around(&self.doc, slide, &look.framed);
+        let under: Vec<ShapeId> = [&look.hidden[..], &above].concat();
+        let draw = |part, skip: &[ShapeId]| {
+            drawing::texture(frame_with(
                 &self.doc,
                 slide,
                 &self.timeline.borrow(),
                 (step, t),
                 &triggers,
                 width,
-                Some(SlidePart::Content),
-            );
-            layers.extend(drawing::texture(content));
-            return Picture::Stack(layers);
-        }
-        let key = (slide, step, width);
-        let known = [&self.settled, &self.ready].into_iter().find_map(|c| {
-            c.borrow()
-                .as_ref()
-                .filter(|(k, _)| *k == key)
-                .map(|(_, t)| t.clone())
-        });
-        let texture = match known {
-            Some(texture) => Some(texture),
-            None => drawing::texture(frame_with(
-                &self.doc,
-                slide,
-                &self.timeline.borrow(),
-                (step, 0.0),
-                &triggers,
-                width,
-                None,
-            )),
+                (part, skip),
+            ))
         };
-        let Some(texture) = texture else {
-            return Picture::Black;
-        };
-        let fresh = self
-            .settled
-            .borrow()
-            .as_ref()
-            .is_none_or(|(k, _)| *k != key);
-        if fresh {
-            self.settled.replace(Some((key, texture.clone())));
-            self.prepare_next(width);
+        let moving = playing || self.state.borrow().trigger_playing();
+        let mut sheets = vec![];
+        if moving {
+            sheets.extend(self.backdrop(slide, width).map(Sheet::Whole));
+            sheets.extend(draw(Some(SlidePart::Content), &under).map(Sheet::Whole));
+        } else {
+            let key = (slide, step, width);
+            let kept = |cache: &RefCell<Option<((usize, usize, u32), gdk::Texture)>>| {
+                let cache = cache.borrow();
+                let kept = cache.as_ref().filter(|(k, _)| *k == key);
+                kept.map(|(_, texture)| texture.clone())
+            };
+            let settled = kept(&self.settled);
+            let fresh = settled.is_none();
+            // La que se preparó antes de entrar no tiene ningún vídeo en marcha.
+            let texture = settled
+                .or_else(|| kept(&self.ready).filter(|_| look.framed.is_empty()))
+                .or_else(|| draw(None, &under));
+            let Some(texture) = texture else {
+                return Picture::Black;
+            };
+            if fresh {
+                self.settled.replace(Some((key, texture.clone())));
+                self.prepare_next(width);
+            }
+            sheets.push(Sheet::Whole(texture));
         }
-        Picture::Stack(vec![texture])
+        if look.framed.is_empty() {
+            return Picture::Stack(sheets);
+        }
+        sheets.extend(self.videos(slide, (step, t), &triggers, &look.framed));
+        if !above.is_empty() {
+            let key = (slide, step, width);
+            let known = self.above.borrow().clone().filter(|(k, _)| *k == key);
+            let texture = match known.filter(|_| !moving) {
+                Some((_, texture)) => Some(texture),
+                None => {
+                    let skip = [&look.hidden[..], &below].concat();
+                    draw(Some(SlidePart::Content), &skip)
+                }
+            };
+            // A medio movimiento no vale para el siguiente fotograma.
+            self.above
+                .replace(texture.clone().filter(|_| !moving).map(|t| (key, t)));
+            sheets.extend(texture.map(Sheet::Whole));
+        }
+        if let Some(id) = self.player.full_screen() {
+            let full = self.videos(slide, (step, t), &triggers, &[id]);
+            sheets.extend(full.into_iter().map(|sheet| match sheet {
+                Sheet::Video(video) => Sheet::Video(Video {
+                    full: true,
+                    ..video
+                }),
+                sheet => sheet,
+            }));
+        }
+        Picture::Stack(sheets)
+    }
+
+    /// Los fotogramas de los vídeos `ids`, donde los tengan sus animaciones.
+    fn videos(
+        &self,
+        slide: usize,
+        at: (usize, f64),
+        triggers: &Triggers,
+        ids: &[ShapeId],
+    ) -> Vec<Sheet> {
+        let (width, height) = (self.doc.slide_size.width, self.doc.slide_size.height);
+        let timeline = self.timeline.borrow();
+        let items = media::items(&self.doc, slide);
+        let frame = |item: &media::Item| {
+            let state = if self.doc.show.without_animation {
+                AnimState::default()
+            } else {
+                triggers.state(&timeline, (item.id, None), at)
+            };
+            let place = &item.place;
+            Some(Sheet::Video(Video {
+                frame: self
+                    .player
+                    .frame(item.id)
+                    .filter(|_| state.visible && state.opacity > 0.0)?,
+                center: (
+                    (place.x + place.w / 2.0 + state.offset_x) / width.max(1.0),
+                    (place.y + place.h / 2.0 + state.offset_y) / height.max(1.0),
+                ),
+                size: (
+                    place.w * state.scale_x.abs() / width.max(1.0),
+                    place.h * state.scale_y.abs() / height.max(1.0),
+                ),
+                angle: place.rot + state.rotate,
+                opacity: state.opacity,
+                crop: item.clip.crop.map(|c| c.clamp(0.0, 0.99)),
+                full: false,
+            }))
+        };
+        items
+            .iter()
+            .filter(|i| ids.contains(&i.id))
+            .filter_map(frame)
+            .collect()
     }
 
     /// Deja dibujada la diapositiva siguiente para que el cambio sea inmediato.
@@ -862,16 +1159,21 @@ impl Show {
         if t >= 1.0 {
             return None;
         }
-        let small = options(&self.doc, COMPOSED.min(f64::from(width)) as u32);
+        let hidden = media::hidden(
+            &self.doc,
+            &tr.from.into_iter().chain([to]).collect::<Vec<_>>(),
+        );
+        let mut small = options(&self.doc, COMPOSED.min(f64::from(width)) as u32);
+        small.skip = &hidden;
         // El motor transforma cada diapositiva desde la anterior: hacia atrás, el tiempo al revés.
         let (first, second, done) = match tr.from {
             Some(from) if tr.reverse => (Some(to), from, 1.0 - t),
             from => (from, to, t),
         };
         let picture = if tr.kind == "morph" && first.is_some_and(|f| f + 1 == second) {
-            Picture::Stack(vec![drawing::texture(render_transition(
+            Picture::whole(drawing::texture(render_transition(
                 &self.doc, second, done, &small,
-            ))?])
+            ))?)
         } else {
             let layers = layers(&tr.kind, &tr.option, tr.reverse, t, aspect);
             if layers.iter().all(plain) {
@@ -886,7 +1188,7 @@ impl Show {
                     )
                 });
                 let image = composite_transition(old.as_ref(), new, parts.as_ref(), &layers);
-                Picture::Stack(vec![drawing::texture(image)?])
+                Picture::whole(drawing::texture(image)?)
             }
         };
         if tr.start.is_none() {
@@ -902,7 +1204,12 @@ impl Show {
         width: u32,
         layers: Vec<Layer>,
     ) -> Vec<(Option<gdk::Texture>, Layer)> {
-        let opts = options(&self.doc, width);
+        let hidden = media::hidden(
+            &self.doc,
+            &tr.from.into_iter().chain([to]).collect::<Vec<_>>(),
+        );
+        let mut opts = options(&self.doc, width);
+        opts.skip = &hidden;
         let triggers = Triggers::of(&self.state.borrow());
         if tr.old.is_none() {
             // La que se va es la que ya estaba en pantalla, con sus animaciones terminadas.
@@ -1040,7 +1347,8 @@ fn entering(
     part: Option<SlidePart>,
 ) -> Image {
     let timeline = ShowState::timeline(doc, slide);
-    frame_with(doc, slide, &timeline, (step, 0.0), triggers, width, part)
+    let view = (part, &media::hidden(doc, &[slide])[..]);
+    frame_with(doc, slide, &timeline, (step, 0.0), triggers, width, view)
 }
 
 /// La diapositiva a los `t` segundos del paso `step`, sin haber pulsado ningún objeto.
@@ -1054,10 +1362,11 @@ fn frame(
     part: Option<SlidePart>,
 ) -> Image {
     let none = Triggers::default();
-    frame_with(doc, slide, timeline, (step, t), &none, width, part)
+    let view = (part, &media::hidden(doc, &[slide])[..]);
+    frame_with(doc, slide, timeline, (step, t), &none, width, view)
 }
 
-/// Como `frame`, con las animaciones que han empezado al pulsar un objeto.
+/// Como `frame`, con las animaciones que han empezado al pulsar un objeto y sin los objetos `skip`.
 fn frame_with(
     doc: &Presentation,
     slide: usize,
@@ -1065,7 +1374,7 @@ fn frame_with(
     at: (usize, f64),
     triggers: &Triggers,
     width: u32,
-    part: Option<SlidePart>,
+    (part, skip): (Option<SlidePart>, &[ShapeId]),
 ) -> Image {
     let state = |id: ShapeId| ShapeState {
         paras: timeline
@@ -1081,6 +1390,7 @@ fn frame_with(
         ..ShapeState::from(triggers.state(timeline, (id, None), at))
     };
     let mut opts = options(doc, width);
+    opts.skip = skip;
     if !doc.show.without_animation {
         opts.state = Some(&state);
     }

@@ -6,6 +6,7 @@
 
 - Slides with text, pictures, shapes, tables and charts, from their layouts or your own templates.
 - Transitions, animations and a presenter view with your notes on a second screen.
+- Videos and sounds play during the presentation, as set in the file.
 - Comments, spelling, accessibility checks and comparison between two versions.
 - PDF export, printing, and recovery of unsaved work.
 - English and Spanish interface.
@@ -21,7 +22,7 @@ These checks are automatic. Nobody has checked the results in Microsoft PowerPoi
 ## Build
 
 ```
-sudo apt install libgtk-4-dev libadwaita-1-dev libasound2-dev
+sudo apt install libgtk-4-dev libadwaita-1-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 cargo run --release
 ```
 

@@ -4,9 +4,14 @@
 use deckcraft_anim::{AnimState, HitShape, Sequence, ShowState, StepStamp, Timeline, TriggerPlay};
 use deckcraft_engine::{
     geom::Point,
-    model::{AnimClass, Presentation, ShapeId, text::Hyperlink},
+    model::{
+        AnimClass, Presentation, ShapeId,
+        text::{Action, Hyperlink},
+    },
     render::Placed,
 };
+
+use crate::show::Look;
 
 /// Cómo van las animaciones que empiezan al pulsar un objeto.
 #[derive(Clone, Default)]
@@ -38,16 +43,24 @@ pub enum Pick {
     Link(Hyperlink),
     /// Un objeto que empieza una animación.
     Shape,
+    /// Un vídeo o un sonido.
+    Clip(ShapeId),
     Nothing,
 }
 
 pub struct Under {
     pub shapes: Vec<HitShape>,
+    top: Option<usize>,
     shown: Vec<bool>,
     pub pick: Pick,
 }
 
 impl Under {
+    /// El objeto que está más arriba.
+    pub fn top(&self) -> Option<ShapeId> {
+        self.top.map(|i| self.shapes[i].id)
+    }
+
     pub fn shows(&self, id: ShapeId) -> bool {
         let at = self.shapes.iter().position(|h| h.id == id);
         at.is_none_or(|i| self.shown[i])
@@ -62,6 +75,7 @@ pub fn under(
     show: &ShowState,
     t: f64,
     at: Point,
+    look: &Look,
 ) -> Under {
     let triggers = Triggers::of(show);
     // El punto, visto desde cada objeto: puede haberse movido, girado o cambiado de tamaño.
@@ -80,9 +94,11 @@ pub fn under(
     });
     let mut under = Under {
         shapes: shapes.collect(),
+        top: None,
         shown: states
             .iter()
-            .map(|a| a.visible && a.opacity > 0.0)
+            .zip(&placed.shapes)
+            .map(|(a, s)| a.visible && a.opacity > 0.0 && !look.hidden.contains(&s.id))
             .collect(),
         pick: Pick::Nothing,
     };
@@ -105,17 +121,26 @@ pub fn under(
     });
     under.pick = match text {
         Some(l) => Pick::Link(l.link.clone()),
-        None => match show.target(doc, timeline, &under.shapes, &shows) {
-            Some(target) if !starts(timeline, target.shape) => placed
-                .shapes
-                .iter()
-                .find(|s| s.id == target.shape)
-                .and_then(|s| s.link.clone())
-                .map_or(Pick::Nothing, Pick::Link),
-            Some(_) => Pick::Shape,
-            None => Pick::Nothing,
-        },
+        None => {
+            let clip = |id: ShapeId| look.playable.contains(&id).then_some(Pick::Clip(id));
+            match show.target(doc, timeline, &under.shapes, &shows) {
+                Some(target) if starts(doc, timeline, target.shape, look) => Pick::Shape,
+                Some(target) if target.link == Some(Action::PlayMedia) => {
+                    clip(target.shape).unwrap_or(Pick::Nothing)
+                }
+                Some(target) => placed
+                    .shapes
+                    .iter()
+                    .find(|s| s.id == target.shape)
+                    .and_then(|s| s.link.clone())
+                    .map_or(Pick::Nothing, Pick::Link),
+                None => top
+                    .and_then(|i| clip(under.shapes[i].id))
+                    .unwrap_or(Pick::Nothing),
+            }
+        }
     };
+    under.top = top;
     under
 }
 
@@ -132,12 +157,14 @@ pub fn click_advances(doc: &Presentation, show: &ShowState) -> bool {
         || show.step < ShowState::steps(doc, show.slide)
 }
 
-/// ¿Empieza algo que se vea? Petal no reproduce vídeo ni sonido, y un clic en ellos avanza.
-fn starts(timeline: &Timeline, shape: ShapeId) -> bool {
-    timeline
-        .effects()
-        .iter()
-        .any(|e| e.sequence == Sequence::Trigger(shape) && e.class != AnimClass::Media)
+/// ¿Empieza algo al pulsar `shape`? Un vídeo o un sonido que no se puede reproducir no cuenta, y un
+/// clic en él avanza.
+fn starts(doc: &Presentation, timeline: &Timeline, shape: ShapeId, look: &Look) -> bool {
+    !doc.show.without_animation
+        && timeline.effects().iter().any(|e| {
+            e.sequence == Sequence::Trigger(shape)
+                && (e.class != AnimClass::Media || look.playable.contains(&e.shape))
+        })
 }
 
 fn unmove(p: Point, center: Point, a: &AnimState) -> Option<Point> {
@@ -184,7 +211,15 @@ mod tests {
             state.visible
         };
         let look = |show: &ShowState, x: f64| {
-            under(&doc, &placed, &timeline, show, 0.0, Point::new(x, 425.0))
+            under(
+                &doc,
+                &placed,
+                &timeline,
+                show,
+                0.0,
+                Point::new(x, 425.0),
+                &Look::default(),
+            )
         };
         assert!(!shown(&show));
         // Lo que aún no se ve no se puede pulsar.
