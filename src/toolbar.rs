@@ -116,6 +116,7 @@ pub struct Toolbar {
     /// Los interruptores del menú de tabla.
     pub header: gio::SimpleAction,
     pub banded: gio::SimpleAction,
+    pub theme: gio::SimpleAction,
     font: gtk::DropDown,
     fonts: gtk::StringList,
     size: gtk::SpinButton,
@@ -150,6 +151,11 @@ impl Toolbar {
             gates: RefCell::default(),
             header: switch("table-header"),
             banded: switch("table-banded"),
+            theme: gio::SimpleAction::new_stateful(
+                "theme",
+                Some(glib::VariantTy::STRING),
+                &"".to_variant(),
+            ),
             font,
             fonts,
             size: gtk::SpinButton::with_range(1.0, 400.0, 1.0),
@@ -169,6 +175,15 @@ impl Toolbar {
                 }
             ));
         }
+        this.theme.connect_activate(glib::clone!(
+            #[weak]
+            this,
+            move |_, name| {
+                if let Some(name) = name.and_then(|n| n.str()) {
+                    this.send("design.theme", json!({"name": name}));
+                }
+            }
+        ));
         let bar = Bar::new(this.groups(), None);
         // Al cerrar «Más opciones» también se sigue escribiendo donde se estaba.
         let run = this.run.clone();
@@ -490,18 +505,6 @@ impl Toolbar {
         );
         page.widget(&all);
 
-        let page = menu.submenu(t!("Theme"));
-        for name in THEMES {
-            let label = if name == "DeckCraft" {
-                t!("Basic")
-            } else {
-                name
-            };
-            self.order(&page, label, move |this| {
-                this.send("design.theme", json!({"name": name}))
-            });
-        }
-
         let page = menu.submenu(t!("Transition"));
         for (id, label) in transitions() {
             let row = ui::row(label);
@@ -530,7 +533,7 @@ impl Toolbar {
             self,
             move |spin| this.send(
                 "transition.timing",
-                json!({"duration": (spin.value() * 1000.0).round()})
+                json!({"duration": milliseconds(spin.value())})
             )
         ));
         page.widget(&time);
@@ -990,6 +993,8 @@ impl Toolbar {
             action.set_enabled(engine::enabled(uid, "table.options"));
             action.set_state(&on.to_variant());
         }
+        let name = engine::read(uid, colors::theme_name).flatten();
+        self.theme.set_state(&name.unwrap_or_default().to_variant());
         if let Some(bar) = self.bar.get() {
             bar.follow(state.subject);
         }
@@ -1021,6 +1026,27 @@ impl Toolbar {
             .set_active(engine::session(|s| s.tool.kind == ToolKind::TextBox));
         self.syncing.set(false);
     }
+}
+
+/// El motor solo entiende duraciones enteras y no hace caso de las demás.
+fn milliseconds(seconds: f64) -> u32 {
+    (seconds * 1000.0).round() as u32
+}
+
+/// Los temas, para el menú del documento: cambian la presentación entera.
+pub fn themes() -> gio::Menu {
+    let menu = gio::Menu::new();
+    for name in THEMES {
+        let label = if name == "DeckCraft" {
+            t!("Basic")
+        } else {
+            name
+        };
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("deck.theme"), Some(&name.to_variant()));
+        menu.append_item(&item);
+    }
+    menu
 }
 
 /// El motor da el interlineado como `{"percent": 0.9}` o parecido; aquí solo importa el número.
@@ -1171,4 +1197,23 @@ pub fn actions(
         gates.push((action, command));
     }
     (group, gates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_transition_takes_the_chosen_duration() {
+        let mut session = deckcraft_engine::Session::with_new();
+        for (command, params) in [
+            ("transition.set", json!({"kind": "fade"})),
+            ("transition.timing", json!({"duration": milliseconds(2.3)})),
+        ] {
+            session.execute(command, &params).unwrap();
+        }
+        let doc = session.active().unwrap();
+        let transition = doc.doc.slides[0].transition.as_ref().unwrap();
+        assert_eq!(transition.duration_ms, 2300);
+    }
 }

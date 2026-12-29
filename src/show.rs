@@ -32,6 +32,8 @@ struct Transition {
     from: Option<usize>,
     kind: String,
     option: String,
+    /// Al retroceder se deshace la transición con la que entró la diapositiva que se deja.
+    reverse: bool,
     seconds: f64,
     start: Option<f64>,
     old: Option<gdk::Texture>,
@@ -168,12 +170,12 @@ pub struct Show {
     moved: Cell<(f64, f64, f64)>,
 }
 
-/// Empieza a presentar. `done` recibe la diapositiva en la que se terminó.
+/// Empieza a presentar. `done` avisa de que se ha terminado.
 pub fn start(
     parent: &impl IsA<gtk::Window>,
     doc: Arc<Presentation>,
     from: Option<usize>,
-    done: impl Fn(usize) + 'static,
+    done: impl Fn() + 'static,
 ) {
     let state = match from {
         Some(i) => ShowState::start_at(&doc, i),
@@ -241,7 +243,7 @@ pub fn start(
         if let Some((app, cookie)) = &awake {
             app.uninhibit(*cookie);
         }
-        done(show.state.borrow().slide);
+        done();
         glib::Propagation::Proceed
     });
     window.set_default_size(960, 540);
@@ -381,9 +383,11 @@ impl Show {
 
     fn back(self: &Rc<Self>) {
         self.blank.set(false);
+        // Retroceder durante una transición no espera a otra: así se puede ir atrás deprisa.
+        let animate = self.transition.take().is_none();
         let from = self.state.borrow().slide;
         let action = self.state.borrow_mut().prev(&self.doc);
-        self.apply(action, from, false);
+        self.apply(action, from, animate);
     }
 
     fn jump(self: &Rc<Self>, to: impl Fn(&ShowState, &Presentation) -> Option<usize>) {
@@ -413,10 +417,11 @@ impl Show {
     fn enter(&self, slide: usize, from: Option<usize>, time: f64) {
         self.timeline.replace(ShowState::timeline(&self.doc, slide));
         self.links.replace(place_slide(&self.doc, slide).links);
+        let reverse = self.state.borrow().backward && from.is_some_and(|f| f != slide);
         let transition = self
             .doc
             .slides
-            .get(slide)
+            .get(from.filter(|_| reverse).unwrap_or(slide))
             .and_then(|s| s.transition.as_ref());
         self.transition.replace(
             transition
@@ -433,6 +438,7 @@ impl Show {
                     from,
                     kind: t.kind.clone(),
                     option: t.option.clone(),
+                    reverse,
                     seconds: f64::from(t.duration_ms) / 1000.0,
                     start: None,
                     old: None,
@@ -608,7 +614,11 @@ impl Show {
         let mut guard = self.transition.borrow_mut();
         let tr = guard.as_mut()?;
         let width = self.size();
-        let to = self.state.borrow().slide;
+        // Hacia atrás, la que entra vuelve como se dejó, con sus pasos ya dados.
+        let (to, step) = {
+            let s = self.state.borrow();
+            (s.slide, if tr.reverse { s.step } else { 0 })
+        };
         let aspect = self.doc.slide_size.width / self.doc.slide_size.height.max(1.0);
         // La primera imagen puede tardar más que la propia transición: el reloj empieza después.
         let t = tr.start.map_or(0.0, |s| (time - s) / tr.seconds);
@@ -616,20 +626,25 @@ impl Show {
             return None;
         }
         let small = options(&self.doc, COMPOSED.min(f64::from(width)) as u32);
-        let picture = if tr.kind == "morph" && tr.from.is_some_and(|f| f + 1 == to) {
+        // El motor transforma cada diapositiva desde la anterior: hacia atrás, el tiempo al revés.
+        let (first, second, done) = match tr.from {
+            Some(from) if tr.reverse => (Some(to), from, 1.0 - t),
+            from => (from, to, t),
+        };
+        let picture = if tr.kind == "morph" && first.is_some_and(|f| f + 1 == second) {
             Picture::Stack(vec![drawing::texture(render_transition(
-                &self.doc, to, t, &small,
+                &self.doc, second, done, &small,
             ))?])
         } else {
-            let layers = transition_frame(&tr.kind, &tr.option, t, aspect);
+            let layers = layers(&tr.kind, &tr.option, tr.reverse, t, aspect);
             if layers.iter().all(plain) {
-                Picture::Layers(self.layer_textures(tr, to, width, layers))
+                Picture::Layers(self.layer_textures(tr, (to, step), width, layers))
             } else {
                 let (old, new, parts) = tr.composed.get_or_insert_with(|| {
                     let parts = uses_slide_parts(&tr.kind, &tr.option);
                     (
                         tr.from.map(|i| render_slide(&self.doc, i, &small)),
-                        entering(&self.doc, to, small_width(&small), None),
+                        entering(&self.doc, (to, step), small_width(&small), None),
                         parts.then(|| SlideParts::render(&self.doc, tr.from, to, &small)),
                     )
                 });
@@ -646,7 +661,7 @@ impl Show {
     fn layer_textures(
         &self,
         tr: &mut Transition,
-        to: usize,
+        (to, step): (usize, usize),
         width: u32,
         layers: Vec<Layer>,
     ) -> Vec<(Option<gdk::Texture>, Layer)> {
@@ -670,7 +685,7 @@ impl Show {
                 Source::Black | Source::White => None,
                 Source::Old => tr.old.clone(),
                 Source::New => {
-                    let key = (to, 0, width);
+                    let key = (to, step, width);
                     let ready = self
                         .ready
                         .borrow()
@@ -680,7 +695,8 @@ impl Show {
                     match ready {
                         Some(texture) => Some(texture),
                         None => {
-                            let texture = drawing::texture(entering(&self.doc, to, width, None));
+                            let texture =
+                                drawing::texture(entering(&self.doc, (to, step), width, None));
                             if let Some(texture) = &texture {
                                 self.ready.replace(Some((key, texture.clone())));
                             }
@@ -698,7 +714,7 @@ impl Show {
                     if tr.parts[slot].is_none() {
                         tr.parts[slot] = from.and_then(|i| {
                             if slot == 3 {
-                                drawing::texture(entering(&self.doc, i, width, Some(which)))
+                                drawing::texture(entering(&self.doc, (i, step), width, Some(which)))
                             } else {
                                 part(i, which)
                             }
@@ -746,13 +762,38 @@ fn options(doc: &Presentation, width: u32) -> RenderOpts<'static> {
     }
 }
 
-/// La diapositiva que entra, antes de su primer paso.
-fn entering(doc: &Presentation, slide: usize, width: u32, part: Option<SlidePart>) -> Image {
+/// Las capas de una transición en `t`. Hacia atrás, la que se va y la que entra cambian de papel.
+fn layers(kind: &str, option: &str, reverse: bool, t: f64, aspect: f64) -> Vec<Layer> {
+    if !reverse {
+        return transition_frame(kind, option, t, aspect);
+    }
+    let mut layers = transition_frame(kind, option, 1.0 - t, aspect);
+    for layer in &mut layers {
+        layer.source = match layer.source {
+            Source::Old => Source::New,
+            Source::New => Source::Old,
+            Source::OldBack => Source::NewBack,
+            Source::NewBack => Source::OldBack,
+            Source::OldContent => Source::NewContent,
+            Source::NewContent => Source::OldContent,
+            same => same,
+        };
+    }
+    layers
+}
+
+/// La diapositiva que entra, parada en el paso `step`: el primero si se avanza.
+fn entering(
+    doc: &Presentation,
+    (slide, step): (usize, usize),
+    width: u32,
+    part: Option<SlidePart>,
+) -> Image {
     frame(
         doc,
         slide,
         &ShowState::timeline(doc, slide),
-        0,
+        step,
         0.0,
         width,
         part,
@@ -783,5 +824,23 @@ fn frame(
     match part {
         Some(part) => render_slide_part(doc, slide, part, &opts),
         None => render_slide(doc, slide, &opts),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn going_back_undoes_the_transition() {
+        for kind in ["push", "fade", "wipe", "cover", "uncover"] {
+            let forward = layers(kind, "", false, 0.25, 1.6);
+            let back = layers(kind, "", true, 0.75, 1.6);
+            assert_eq!(forward.len(), back.len());
+            for (a, b) in forward.iter().zip(&back) {
+                assert_eq!((a.quad, a.uv, a.alpha), (b.quad, b.uv, b.alpha));
+                assert_eq!(a.source == Source::Old, b.source == Source::New);
+            }
+        }
     }
 }
