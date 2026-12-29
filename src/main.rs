@@ -7,6 +7,7 @@ mod files;
 mod history;
 mod i18n;
 mod motion;
+mod pins;
 mod placeholder;
 mod preferences;
 mod print;

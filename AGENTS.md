@@ -20,6 +20,7 @@
 | `structure.rs` | Estructura: secciones, títulos, tablas, imágenes y gráficos |
 | `review.rs` | Revisión: comentarios, ortografía, accesibilidad y comparar con otra versión |
 | `canvas.rs` | Lienzo: dibujo, ratón, teclado |
+| `pins.rs` | Marcas de los comentarios sobre la diapositiva |
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `sidebar.rs` | Diapositivas y diseños |

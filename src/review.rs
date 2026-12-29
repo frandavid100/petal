@@ -13,7 +13,7 @@ use deckcraft_engine::{
     DocState, Session,
     cmd::file,
     compare::{self, Change, ChangeKey, ChangeKind, Compare},
-    model::Presentation,
+    model::{Presentation, SlideId},
 };
 use gtk::{gio, glib};
 use posy_ui::{
@@ -62,6 +62,8 @@ pub struct Reviewer {
     seen: RefCell<Option<Arc<Presentation>>>,
     turn: Cell<u64>,
     comparing: Cell<bool>,
+    /// La tarjeta que hay que enseñar cuando se llene la lista.
+    wanted: RefCell<Option<String>>,
 }
 
 impl Reviewer {
@@ -73,6 +75,7 @@ impl Reviewer {
             seen: RefCell::default(),
             turn: Cell::default(),
             comparing: Cell::default(),
+            wanted: RefCell::default(),
         }
     }
 
@@ -167,7 +170,7 @@ impl Reviewer {
                 };
                 let head = reply(comment);
                 let card = Finding {
-                    id: format!("comment {}/{index}", slide.id.0),
+                    id: card(slide.id, index),
                     kind: COMMENT,
                     title: head.author,
                     text: head.text,
@@ -230,6 +233,17 @@ impl Reviewer {
         let name = name.flatten().map(|n| n.to_string_lossy());
         review.set_comparison(name.as_deref());
         review.set(cards);
+        if let Some(id) = self.wanted.take() {
+            tab.panel.reveal(&id);
+        }
+    }
+
+    /// Enseña una tarjeta, ahora o cuando termine la revisión en marcha.
+    pub fn reveal(&self, tab: &Tab, id: &str) {
+        tab.split.set_show_sidebar(true);
+        if !tab.panel.reveal(id) {
+            self.wanted.replace(Some(id.into()));
+        }
     }
 
     fn act(&self, tab: &Rc<Tab>, act: Act) {
@@ -701,4 +715,9 @@ pub fn comment(tab: &Rc<Tab>) {
         }
     });
     dialog.present(Some(&tab.root));
+}
+
+/// La tarjeta de un comentario.
+pub fn card(slide: SlideId, index: usize) -> String {
+    format!("comment {}/{index}", slide.0)
 }
