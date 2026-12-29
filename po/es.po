@@ -1,0 +1,586 @@
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Presentations"
+msgstr "Presentaciones"
+
+msgid "Images"
+msgstr "Imágenes"
+
+msgid "copy"
+msgstr "copia"
+
+msgid "Click to add title"
+msgstr "Haz clic para añadir un título"
+
+msgid "Click to add subtitle"
+msgstr "Haz clic para añadir un subtítulo"
+
+msgid "Click to add text"
+msgstr "Haz clic para añadir texto"
+
+msgid "Click to add picture"
+msgstr "Haz clic para añadir una imagen"
+
+msgid "Click to add content"
+msgstr "Haz clic para añadir contenido"
+
+msgid "Title Slide"
+msgstr "Diapositiva de título"
+
+msgid "Title and Content"
+msgstr "Título y contenido"
+
+msgid "Section Header"
+msgstr "Encabezado de sección"
+
+msgid "Two Content"
+msgstr "Dos contenidos"
+
+msgid "Comparison"
+msgstr "Comparación"
+
+msgid "Title Only"
+msgstr "Solo título"
+
+msgid "Blank"
+msgstr "En blanco"
+
+msgid "Content with Caption"
+msgstr "Contenido con leyenda"
+
+msgid "Picture with Caption"
+msgstr "Imagen con leyenda"
+
+msgid "Title and Vertical Text"
+msgstr "Título y texto vertical"
+
+msgid "Vertical Title and Text"
+msgstr "Título vertical y texto"
+
+msgid "End of the presentation. Click to exit."
+msgstr "Fin de la presentación. Haz clic para salir."
+
+msgid "Presentation"
+msgstr "Presentación"
+
+msgid "Slides"
+msgstr "Diapositivas"
+
+msgid "Hidden: skipped when presenting"
+msgstr "Oculta: se omite al presentar"
+
+msgid "Slide"
+msgstr "Diapositiva"
+
+msgid "New Slide"
+msgstr "Nueva diapositiva"
+
+msgid "Duplicate"
+msgstr "Duplicar"
+
+msgid "Hide or Show"
+msgstr "Ocultar o mostrar"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Speaker Notes"
+msgstr "Notas del orador"
+
+msgid "Search in slides"
+msgstr "Buscar en las diapositivas"
+
+msgid "Previous Result"
+msgstr "Resultado anterior"
+
+msgid "Next Result"
+msgstr "Resultado siguiente"
+
+msgid "Undo"
+msgstr "Deshacer"
+
+msgid "Redo"
+msgstr "Rehacer"
+
+msgid "Present"
+msgstr "Presentar"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Main Menu"
+msgstr "Menú principal"
+
+msgid "Choose a Layout"
+msgstr "Elegir un diseño"
+
+msgid "New Presentation"
+msgstr "Presentación nueva"
+
+msgid "That can’t be done here."
+msgstr "Eso no se puede hacer aquí."
+
+msgid "No results"
+msgstr "Sin resultados"
+
+msgid "Choose an Image"
+msgstr "Elegir una imagen"
+
+msgid "Alternative Text"
+msgstr "Texto alternativo"
+
+msgid "Describe the object for people who can’t see it."
+msgstr "Describe el objeto para quien no pueda verlo."
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Cut"
+msgstr "Cortar"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Paste"
+msgstr "Pegar"
+
+msgid "Alternative Text…"
+msgstr "Texto alternativo…"
+
+msgid "New"
+msgstr "Nueva"
+
+msgid "Open…"
+msgstr "Abrir…"
+
+msgid "Keyboard Shortcuts"
+msgstr "Atajos de teclado"
+
+msgid "About Petal"
+msgstr "Acerca de Petal"
+
+msgid "Present from This Slide"
+msgstr "Presentar desde esta diapositiva"
+
+msgid "Save As…"
+msgstr "Guardar como…"
+
+msgid "Export as PDF…"
+msgstr "Exportar como PDF…"
+
+msgid "Zoom Out"
+msgstr "Alejar"
+
+msgid "Fit to Window"
+msgstr "Ajustar a la ventana"
+
+msgid "Zoom In"
+msgstr "Acercar"
+
+msgid "Document Menu"
+msgstr "Menú del documento"
+
+msgid "None"
+msgstr "Ninguna"
+
+msgid "Morph"
+msgstr "Transformación"
+
+msgid "Fade"
+msgstr "Desvanecer"
+
+msgid "Push"
+msgstr "Empuje"
+
+msgid "Wipe"
+msgstr "Barrido"
+
+msgid "Split"
+msgstr "Dividir"
+
+msgid "Reveal"
+msgstr "Revelar"
+
+msgid "Cover"
+msgstr "Cubrir"
+
+msgid "Uncover"
+msgstr "Descubrir"
+
+msgid "Dissolve"
+msgstr "Disolver"
+
+msgid "Clock"
+msgstr "Reloj"
+
+msgid "Rectangle"
+msgstr "Rectángulo"
+
+msgid "Rounded Rectangle"
+msgstr "Rectángulo redondeado"
+
+msgid "Ellipse"
+msgstr "Elipse"
+
+msgid "Triangle"
+msgstr "Triángulo"
+
+msgid "Diamond"
+msgstr "Rombo"
+
+msgid "Hexagon"
+msgstr "Hexágono"
+
+msgid "Star"
+msgstr "Estrella"
+
+msgid "Heart"
+msgstr "Corazón"
+
+msgid "Line"
+msgstr "Línea"
+
+msgid "Arrow Line"
+msgstr "Línea con flecha"
+
+msgid "Arrow"
+msgstr "Flecha"
+
+msgid "Double Arrow"
+msgstr "Flecha doble"
+
+msgid "Chevron"
+msgstr "Galón"
+
+msgid "Speech Bubble"
+msgstr "Bocadillo"
+
+msgid "Cloud"
+msgstr "Nube"
+
+msgid "Cylinder"
+msgstr "Cilindro"
+
+msgid "Text Box"
+msgstr "Cuadro de texto"
+
+msgid "Slide Design"
+msgstr "Diseño de la diapositiva"
+
+msgid "Bold"
+msgstr "Negrita"
+
+msgid "Italic"
+msgstr "Cursiva"
+
+msgid "Underline"
+msgstr "Subrayado"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Alignment"
+msgstr "Alineación"
+
+msgid "Lists"
+msgstr "Listas"
+
+msgid "Image"
+msgstr "Imagen"
+
+msgid "Shape"
+msgstr "Forma"
+
+msgid "Table"
+msgstr "Tabla"
+
+msgid "Arrange"
+msgstr "Organizar"
+
+msgid "Layout"
+msgstr "Diseño"
+
+msgid "Background"
+msgstr "Fondo"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "Transition"
+msgstr "Transición"
+
+msgid "On all slides"
+msgstr "En todas las diapositivas"
+
+msgid "Use Theme Background"
+msgstr "Usar el fondo del tema"
+
+msgid "Basic"
+msgstr "Básico"
+
+msgid "Seconds"
+msgstr "Segundos"
+
+msgid "Use on All Slides"
+msgstr "Usar en todas"
+
+msgid "Font"
+msgstr "Tipo de letra"
+
+msgid "Size"
+msgstr "Tamaño"
+
+msgid "Strikethrough"
+msgstr "Tachado"
+
+msgid "Superscript"
+msgstr "Superíndice"
+
+msgid "Subscript"
+msgstr "Subíndice"
+
+msgid "Text Color"
+msgstr "Color del texto"
+
+msgid "Highlight"
+msgstr "Resaltado"
+
+msgid "No Highlight"
+msgstr "Sin resaltado"
+
+msgid "Clear Formatting"
+msgstr "Quitar formato"
+
+msgid "Left"
+msgstr "Izquierda"
+
+msgid "Center"
+msgstr "Centro"
+
+msgid "Right"
+msgstr "Derecha"
+
+msgid "Justified"
+msgstr "Justificado"
+
+msgid "Top"
+msgstr "Arriba"
+
+msgid "Middle"
+msgstr "En medio"
+
+msgid "Bottom"
+msgstr "Abajo"
+
+msgid "Line Spacing"
+msgstr "Interlineado"
+
+msgid "Bulleted List"
+msgstr "Lista con viñetas"
+
+msgid "Numbered List"
+msgstr "Lista numerada"
+
+msgid "Decrease Indent"
+msgstr "Reducir sangría"
+
+msgid "Increase Indent"
+msgstr "Aumentar sangría"
+
+msgid "Replace…"
+msgstr "Sustituir…"
+
+msgid "Restore Original"
+msgstr "Restaurar original"
+
+msgid "Add Image…"
+msgstr "Añadir imagen…"
+
+msgid "Fill"
+msgstr "Relleno"
+
+msgid "No Fill"
+msgstr "Sin relleno"
+
+msgid "Outline"
+msgstr "Contorno"
+
+msgid "No Outline"
+msgstr "Sin contorno"
+
+msgid "Add Shape"
+msgstr "Añadir forma"
+
+msgid "Rows and Columns"
+msgstr "Filas y columnas"
+
+msgid "Insert Row Above"
+msgstr "Insertar fila encima"
+
+msgid "Insert Row Below"
+msgstr "Insertar fila debajo"
+
+msgid "Insert Column Left"
+msgstr "Insertar columna a la izquierda"
+
+msgid "Insert Column Right"
+msgstr "Insertar columna a la derecha"
+
+msgid "Delete Row"
+msgstr "Eliminar fila"
+
+msgid "Delete Column"
+msgstr "Eliminar columna"
+
+msgid "Cell Color"
+msgstr "Color de celda"
+
+msgid "Header Row"
+msgstr "Fila de encabezado"
+
+msgid "Alternating Rows"
+msgstr "Filas alternas"
+
+msgid "Merge Cells"
+msgstr "Combinar celdas"
+
+msgid "Split Cell"
+msgstr "Dividir celda"
+
+msgid "Add Table"
+msgstr "Añadir tabla"
+
+msgid "Bring to Front"
+msgstr "Traer al frente"
+
+msgid "Bring Forward"
+msgstr "Traer adelante"
+
+msgid "Send Backward"
+msgstr "Enviar atrás"
+
+msgid "Send to Back"
+msgstr "Enviar al fondo"
+
+msgid "Align"
+msgstr "Alinear"
+
+msgid "Distribute Horizontally"
+msgstr "Distribuir en horizontal"
+
+msgid "Distribute Vertically"
+msgstr "Distribuir en vertical"
+
+msgid "Rotate and Flip"
+msgstr "Girar y voltear"
+
+msgid "Rotate Left"
+msgstr "Girar a la izquierda"
+
+msgid "Rotate Right"
+msgstr "Girar a la derecha"
+
+msgid "Flip Horizontally"
+msgstr "Voltear en horizontal"
+
+msgid "Flip Vertically"
+msgstr "Voltear en vertical"
+
+msgid "Group"
+msgstr "Agrupar"
+
+msgid "Ungroup"
+msgstr "Desagrupar"
+
+msgid "Back"
+msgstr "Atrás"
+
+msgid "Theme color"
+msgstr "Color del tema"
+
+msgid "More Colors…"
+msgstr "Más colores…"
+
+msgid "Open Presentation"
+msgstr "Abrir presentación"
+
+msgid "Some slides couldn’t be read and are missing."
+msgstr "Algunas diapositivas no se han podido leer y faltan."
+
+msgid "Part of this file is damaged and may be missing."
+msgstr "Una parte del archivo está dañada y puede faltar."
+
+msgid "Could Not Open the File"
+msgstr "No se ha podido abrir el archivo"
+
+msgid "Close"
+msgstr "Cerrar"
+
+msgid "Save a Copy"
+msgstr "Guardar una copia"
+
+msgid "Save Presentation"
+msgstr "Guardar presentación"
+
+msgid "Choose another name to keep the original intact."
+msgstr "Elige otro nombre para conservar intacto el original."
+
+msgid "Presentation saved"
+msgstr "Presentación guardada"
+
+msgid "Could Not Save"
+msgstr "No se ha podido guardar"
+
+msgid "Your changes are still open. Try another folder or name."
+msgstr "Tus cambios siguen abiertos. Prueba con otra carpeta u otro nombre."
+
+msgid "This test version can still lose some content when saving, such as certain SmartArt graphics or chart data. Petal keeps your original as it is and saves a copy."
+msgstr "Esta versión de prueba todavía puede perder contenido al guardar, como algunos gráficos SmartArt o los datos de los gráficos. Petal deja el original como está y guarda una copia."
+
+msgid "Save a Copy…"
+msgstr "Guardar una copia…"
+
+msgid "Save Changes?"
+msgstr "¿Guardar los cambios?"
+
+msgid "Changes that aren’t saved will be permanently lost."
+msgstr "Los cambios que no guardes se perderán para siempre."
+
+msgid "Discard"
+msgstr "Descartar"
+
+msgid "Export as PDF"
+msgstr "Exportar como PDF"
+
+msgid "Exporting…"
+msgstr "Exportando…"
+
+msgid "PDF exported"
+msgstr "PDF exportado"
+
+msgid "Could not export the PDF"
+msgstr "No se ha podido exportar el PDF"
+
+msgid "Petal contributors"
+msgstr "Colaboradores de Petal"
+
+msgid "Presentations for GNOME, powered by the DeckCraft engine."
+msgstr "Presentaciones para GNOME, con el motor DeckCraft."
+
+msgid "Black Screen While Presenting"
+msgstr "Pantalla en negro al presentar"
+
+msgid "File"
+msgstr "Archivo"
+
+msgid "Editing"
+msgstr "Edición"
+
+msgid "View"
+msgstr "Vista"

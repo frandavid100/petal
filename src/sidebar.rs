@@ -1,0 +1,380 @@
+//! El panel de diapositivas: miniaturas, orden, y el botón de diapositiva nueva.
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
+
+use deckcraft_engine::model::{Master, Presentation, Slide, SlideId};
+use gtk::{gdk, gio, glib, prelude::*};
+use serde_json::json;
+
+use crate::{
+    drawing::{self, Lane},
+    engine, t,
+};
+
+const WIDTH: f64 = 172.0;
+
+/// La miniatura vale mientras la diapositiva, su número y sus patrones sean los mismos.
+struct Drawn {
+    slide: Arc<Slide>,
+    masters: Vec<Arc<Master>>,
+    index: usize,
+}
+
+struct Row {
+    id: SlideId,
+    row: gtk::ListBoxRow,
+    picture: gtk::Picture,
+    number: gtk::Label,
+    drawn: RefCell<Option<Drawn>>,
+}
+
+pub struct Sidebar {
+    uid: Cell<u64>,
+    pub list: gtk::ListBox,
+    rows: RefCell<Vec<Rc<Row>>>,
+    syncing: Cell<bool>,
+    drawing: Cell<bool>,
+    changed: Rc<dyn Fn()>,
+}
+
+impl Sidebar {
+    pub fn new(uid: u64, changed: Rc<dyn Fn()>) -> Rc<Self> {
+        let list = gtk::ListBox::new();
+        list.add_css_class("slides");
+        list.set_selection_mode(gtk::SelectionMode::Browse);
+        list.update_property(&[gtk::accessible::Property::Label(t!("Slides"))]);
+        let this = Rc::new(Self {
+            uid: Cell::new(uid),
+            list,
+            rows: RefCell::default(),
+            syncing: Cell::new(false),
+            drawing: Cell::new(false),
+            changed,
+        });
+        this.list.connect_row_selected(glib::clone!(
+            #[weak]
+            this,
+            move |_, row| {
+                let Some(row) = row.filter(|_| !this.syncing.get()) else { return };
+                let _ = engine::run(this.uid.get(), "slide.go", json!({"index": row.index()}));
+                (this.changed)();
+            }
+        ));
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak]
+            this,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, state| {
+                let command = match key {
+                    gdk::Key::Delete | gdk::Key::BackSpace => "slide.delete",
+                    gdk::Key::Return | gdk::Key::KP_Enter => "slide.new",
+                    gdk::Key::d if state.contains(gdk::ModifierType::CONTROL_MASK) => "slide.duplicate",
+                    _ => return glib::Propagation::Proceed,
+                };
+                let _ = engine::run(this.uid.get(), command, json!({}));
+                (this.changed)();
+                this.focus_current();
+                glib::Propagation::Stop
+            }
+        ));
+        this.list.add_controller(keys);
+        this
+    }
+
+    pub fn set_document(&self, uid: u64) {
+        self.uid.set(uid);
+    }
+
+    fn focus_current(&self) {
+        if let Some(row) = self.list.selected_row() {
+            row.grab_focus();
+        }
+    }
+
+    /// Iguala la lista con el documento y pide solo las miniaturas que han cambiado.
+    pub fn sync(self: &Rc<Self>) {
+        let Some((doc, current)) = engine::read(self.uid.get(), |d| (d.doc.clone(), d.selection.slide)) else {
+            return;
+        };
+        self.syncing.set(true);
+        let same = {
+            let rows = self.rows.borrow();
+            rows.len() == doc.slides.len() && rows.iter().zip(&doc.slides).all(|(r, s)| r.id == s.id)
+        };
+        if !same {
+            let mut old = self.rows.take();
+            self.list.remove_all();
+            let rows: Vec<Rc<Row>> = doc
+                .slides
+                .iter()
+                .map(|slide| match old.iter().position(|r| r.id == slide.id) {
+                    Some(i) => old.swap_remove(i),
+                    None => self.build(slide.id),
+                })
+                .collect();
+            for row in &rows {
+                self.list.append(&row.row);
+            }
+            self.rows.replace(rows);
+        }
+        let ratio = doc.slide_size.height / doc.slide_size.width.max(1.0);
+        for (i, (row, slide)) in self.rows.borrow().iter().zip(&doc.slides).enumerate() {
+            row.number.set_label(&(i + 1).to_string());
+            row.picture.set_size_request(WIDTH as i32, (WIDTH * ratio) as i32);
+            row.picture.set_opacity(if slide.hidden { 0.35 } else { 1.0 });
+            row.row.set_tooltip_text(slide.hidden.then_some(t!("Hidden: skipped when presenting")));
+            let name = format!("{} {}", t!("Slide"), i + 1);
+            row.row.update_property(&[gtk::accessible::Property::Label(&name)]);
+        }
+        let selected = self.rows.borrow().get(current).map(|r| r.row.clone());
+        if let Some(row) = selected
+            && !row.is_selected()
+        {
+            self.list.select_row(Some(&row));
+            self.reveal(&row);
+        }
+        self.syncing.set(false);
+        self.draw(doc);
+    }
+
+    fn reveal(&self, row: &gtk::ListBoxRow) {
+        let list = self.list.downgrade();
+        let row = row.downgrade();
+        glib::idle_add_local_once(move || {
+            let (Some(list), Some(row)) = (list.upgrade(), row.upgrade()) else { return };
+            let scroll = list.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
+            if let (Some(scroll), Some(at)) = (scroll, row.compute_bounds(&list)) {
+                scroll.vadjustment().clamp_page(f64::from(at.y()), f64::from(at.y() + at.height()));
+            }
+        });
+    }
+
+    /// Dibuja de una en una, empezando por la actual, hasta que no quede ninguna pendiente.
+    fn draw(self: &Rc<Self>, doc: Arc<Presentation>) {
+        if self.drawing.get() {
+            return;
+        }
+        let current = self.list.selected_row().map_or(0, |r| r.index() as usize);
+        let next = {
+            let rows = self.rows.borrow();
+            let stale = |i: &usize| {
+                let (Some(row), Some(slide)) = (rows.get(*i), doc.slides.get(*i)) else { return false };
+                !row.drawn.borrow().as_ref().is_some_and(|d| {
+                    d.index == *i
+                        && Arc::ptr_eq(&d.slide, slide)
+                        && d.masters.len() == doc.masters.len()
+                        && d.masters.iter().zip(&doc.masters).all(|(a, b)| Arc::ptr_eq(a, b))
+                })
+            };
+            let n = doc.slides.len();
+            (current..n).chain(0..current.min(n)).find(stale).map(|i| (i, rows[i].clone()))
+        };
+        let Some((index, row)) = next else { return };
+        self.drawing.set(true);
+        let this = Rc::downgrade(self);
+        let scale = f64::from(self.list.scale_factor());
+        glib::spawn_future_local(async move {
+            let job = doc.clone();
+            let image = drawing::run(Lane::Thumbnails, move || drawing::thumbnail(&job, index, WIDTH * scale)).await;
+            if let Some(texture) = image.and_then(drawing::texture) {
+                row.picture.set_paintable(Some(&texture));
+            }
+            row.drawn.replace(Some(Drawn { slide: doc.slides[index].clone(), masters: doc.masters.clone(), index }));
+            if let Some(this) = this.upgrade() {
+                this.drawing.set(false);
+                if let Some(doc) = engine::read(this.uid.get(), |d| d.doc.clone()) {
+                    this.draw(doc);
+                }
+            }
+        });
+    }
+
+    fn build(self: &Rc<Self>, id: SlideId) -> Rc<Row> {
+        let number = gtk::Label::new(None);
+        number.add_css_class("caption");
+        number.add_css_class("dim-label");
+        number.add_css_class("numeric");
+        number.set_width_chars(2);
+        number.set_xalign(1.0);
+        number.set_valign(gtk::Align::Start);
+        let picture = gtk::Picture::new();
+        picture.set_content_fit(gtk::ContentFit::Fill);
+        picture.set_can_shrink(true);
+        picture.set_halign(gtk::Align::Center);
+        picture.add_css_class("slide-thumbnail");
+        picture.set_overflow(gtk::Overflow::Hidden);
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        content.append(&number);
+        content.append(&picture);
+        let row = gtk::ListBoxRow::new();
+        row.set_child(Some(&content));
+
+        let drag = gtk::DragSource::new();
+        drag.set_actions(gdk::DragAction::MOVE);
+        let value = id.0;
+        drag.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&value.to_value())));
+        drag.connect_drag_begin(glib::clone!(
+            #[weak]
+            picture,
+            move |source, _| {
+                if let Some(paintable) = picture.paintable() {
+                    source.set_icon(Some(&paintable), 20, 20);
+                }
+            }
+        ));
+        row.add_controller(drag);
+
+        let drop = gtk::DropTarget::new(glib::Type::U32, gdk::DragAction::MOVE);
+        let below = |row: &gtk::ListBoxRow, y: f64| y > f64::from(row.height()) / 2.0;
+        let mark = move |row: &gtk::ListBoxRow, side: Option<bool>| {
+            row.remove_css_class("drop-above");
+            row.remove_css_class("drop-below");
+            if let Some(below) = side {
+                row.add_css_class(if below { "drop-below" } else { "drop-above" });
+            }
+        };
+        drop.connect_motion(glib::clone!(
+            #[weak]
+            row,
+            #[upgrade_or]
+            gdk::DragAction::empty(),
+            move |_, _, y| {
+                mark(&row, Some(below(&row, y)));
+                gdk::DragAction::MOVE
+            }
+        ));
+        drop.connect_leave(glib::clone!(
+            #[weak]
+            row,
+            move |_| mark(&row, None)
+        ));
+        drop.connect_drop(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak]
+            row,
+            #[upgrade_or]
+            false,
+            move |_, value, _, y| {
+                mark(&row, None);
+                let Ok(moved) = value.get::<u32>() else { return false };
+                let at = row.index() as usize + usize::from(below(&row, y));
+                let from = this.rows.borrow().iter().position(|r| r.id.0 == moved);
+                let Some(from) = from else { return false };
+                // El motor cuenta el destino sin la diapositiva que se mueve.
+                let to = if from < at { at - 1 } else { at };
+                let ok = engine::run(this.uid.get(), "slide.move", json!({"from": from, "to": to})).is_ok();
+                (this.changed)();
+                ok
+            }
+        ));
+        row.add_controller(drop);
+
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_SECONDARY);
+        click.connect_pressed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak]
+            row,
+            move |_, _, x, y| {
+                this.list.select_row(Some(&row));
+                let menu = gtk::PopoverMenu::from_model(Some(&slide_menu()));
+                menu.set_parent(&row);
+                menu.set_has_arrow(false);
+                menu.set_halign(gtk::Align::Start);
+                menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+                menu.connect_closed(|menu| {
+                    let menu = menu.clone();
+                    glib::idle_add_local_once(move || menu.unparent());
+                });
+                menu.popup();
+            }
+        ));
+        row.add_controller(click);
+
+        Rc::new(Row { id, row, picture, number, drawn: RefCell::new(None) })
+    }
+}
+
+fn slide_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let main = gio::Menu::new();
+    main.append(Some(t!("New Slide")), Some("deck.slide-new"));
+    main.append(Some(t!("Duplicate")), Some("deck.slide-duplicate"));
+    main.append(Some(t!("Hide or Show")), Some("deck.slide-hide"));
+    menu.append_section(None, &main);
+    let end = gio::Menu::new();
+    end.append(Some(t!("Delete")), Some("deck.slide-delete"));
+    menu.append_section(None, &end);
+    menu
+}
+
+/// Rejilla con los diseños de la presentación. `pick` recibe el nombre del elegido.
+pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
+    let flow = gtk::FlowBox::new();
+    flow.set_selection_mode(gtk::SelectionMode::None);
+    flow.set_min_children_per_line(2);
+    flow.set_max_children_per_line(2);
+    flow.set_homogeneous(true);
+    let Some((doc, current)) = engine::read(uid, |d| {
+        (d.doc.clone(), d.doc.slides.get(d.selection.slide).map(|s| s.layout))
+    }) else {
+        return flow.upcast();
+    };
+    let master = doc
+        .masters
+        .iter()
+        .position(|m| current.is_some_and(|id| m.layout(id).is_some()))
+        .unwrap_or(0);
+    let ratio = doc.slide_size.height / doc.slide_size.width.max(1.0);
+    for (i, layout) in doc.masters.get(master).map(|m| m.layouts.as_slice()).unwrap_or_default().iter().enumerate() {
+        let picture = gtk::Picture::new();
+        picture.set_size_request(120, (120.0 * ratio) as i32);
+        picture.set_content_fit(gtk::ContentFit::Fill);
+        picture.add_css_class("slide-thumbnail");
+        picture.set_halign(gtk::Align::Center);
+        let label = gtk::Label::new(Some(crate::layout_name(&layout.name)));
+        label.add_css_class("caption");
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_max_width_chars(16);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        content.append(&picture);
+        content.append(&label);
+        let button = gtk::Button::new();
+        button.set_child(Some(&content));
+        button.add_css_class("flat");
+        button.set_tooltip_text(Some(crate::layout_name(&layout.name)));
+        if current == Some(layout.id) {
+            button.add_css_class("current");
+        }
+        let (name, pick) = (layout.name.clone(), pick.clone());
+        button.connect_clicked(move |button| {
+            if let Some(popover) = button.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+                popover.popdown();
+            }
+            pick(&name);
+        });
+        flow.append(&button);
+        let doc = doc.clone();
+        let scale = f64::from(picture.scale_factor());
+        glib::spawn_future_local(async move {
+            let job = move || drawing::layout_thumbnail(&doc, master, i, 120.0 * scale);
+            if let Some(texture) = drawing::run(Lane::Thumbnails, job).await.and_then(drawing::texture) {
+                picture.set_paintable(Some(&texture));
+            }
+        });
+    }
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_max_content_height(440);
+    scroll.set_child(Some(&flow));
+    scroll.upcast()
+}

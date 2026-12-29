@@ -1,0 +1,34 @@
+petal-canvas { background: @window_bg_color; }
+petal-canvas:focus-visible { outline: none; }
+
+.slides { background: none; padding: 6px; }
+.slides > row {
+  padding: 6px 8px 6px 2px;
+  border-radius: 9px;
+  margin-bottom: 2px;
+}
+.slides > row.drop-above { box-shadow: inset 0 3px 0 0 @accent_bg_color; }
+.slides > row.drop-below { box-shadow: inset 0 -3px 0 0 @accent_bg_color; }
+
+.slide-thumbnail {
+  border-radius: 4px;
+  background: alpha(currentColor, 0.08);
+  box-shadow: 0 0 0 1px alpha(black, 0.12), 0 1px 3px alpha(black, 0.12);
+}
+.slides > row:selected .slide-thumbnail { box-shadow: 0 0 0 3px @accent_bg_color; }
+
+.petal-popover contents { padding: 6px; }
+button.menu-row { font-weight: normal; padding: 6px 10px; border-radius: 6px; }
+button.swatch { padding: 4px; min-width: 24px; min-height: 24px; border-radius: 99px; }
+button.current { background: alpha(@accent_bg_color, 0.18); }
+button.table-cell {
+  min-width: 20px;
+  min-height: 16px;
+  padding: 0;
+  margin: 2px;
+  border-radius: 3px;
+}
+button.table-cell.marked { background: @accent_bg_color; }
+
+.show-window { background: black; }
+.show-end { color: white; }

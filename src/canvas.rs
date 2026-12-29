@@ -1,0 +1,867 @@
+//! El lienzo: dibuja la diapositiva y pasa al motor el ratón, el teclado y el método de
+//! entrada. No decide nada sobre el documento; cada gesto es una orden del motor.
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
+
+use adw::subclass::prelude::*;
+use deckcraft_engine::{
+    DocState, Mods, PointerEvent, PointerKind, ToolKind,
+    cmd::{self, text},
+    geom::{Affine, Point, Rect, Vec2},
+    model::{Presentation, ShapeId},
+    render::{RenderOpts, render_slide},
+    tools::{Hit, box_handles},
+};
+use deckcraft_text::Pos;
+use gtk::{gdk, glib, graphene, gsk, prelude::*};
+
+use crate::{
+    drawing::{self, Lane},
+    engine,
+};
+
+/// Espacio alrededor de la diapositiva, donde se ven los objetos que se salen de ella.
+const MARGIN: f64 = 28.0;
+pub const ZOOMS: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
+/// Puntos por píxel a tamaño real: la diapositiva mide en puntos de 1/72 de pulgada.
+const ACTUAL: f64 = 96.0 / 72.0;
+
+/// Lo que determina el dibujo de la diapositiva.
+#[derive(Clone)]
+struct Frame {
+    doc: Arc<Presentation>,
+    slide: usize,
+    editing: Option<ShapeId>,
+    scale: f64,
+}
+
+impl Frame {
+    fn same(&self, other: &Frame) -> bool {
+        Arc::ptr_eq(&self.doc, &other.doc)
+            && self.slide == other.slide
+            && self.editing == other.editing
+            && self.scale == other.scale
+    }
+}
+
+#[derive(Default)]
+pub struct Inner {
+    uid: Cell<u64>,
+    zoom: Cell<Option<f64>>,
+    scale: Cell<f64>,
+    origin: Cell<(f64, f64)>,
+    drawn: RefCell<Option<(Frame, gdk::Texture)>>,
+    busy: Cell<bool>,
+    changed: RefCell<Option<Rc<dyn Fn()>>>,
+    failed: RefCell<Option<Rc<dyn Fn(&str)>>>,
+    context: RefCell<Option<Rc<dyn Fn(f64, f64)>>>,
+    input: RefCell<Option<gtk::IMMulticontext>>,
+    caret: Cell<bool>,
+    blink: RefCell<Option<glib::SourceId>>,
+    pointer: Cell<(f64, f64)>,
+    click: Cell<(u32, f64, f64, u32)>,
+}
+
+#[glib::object_subclass]
+impl ObjectSubclass for Inner {
+    const NAME: &'static str = "PetalCanvas";
+    type Type = Canvas;
+    type ParentType = gtk::Widget;
+
+    fn class_init(class: &mut Self::Class) {
+        class.set_css_name("petal-canvas");
+        class.set_accessible_role(gtk::AccessibleRole::Img);
+    }
+}
+
+impl ObjectImpl for Inner {
+    fn constructed(&self) {
+        self.parent_constructed();
+        self.scale.set(1.0);
+        self.caret.set(true);
+        let widget = self.obj();
+        widget.set_focusable(true);
+        widget.set_hexpand(true);
+        widget.set_vexpand(true);
+        widget.connect_pointer();
+        widget.connect_keyboard();
+    }
+
+    fn dispose(&self) {
+        if let Some(source) = self.blink.take() {
+            source.remove();
+        }
+        if let Some(input) = self.input.take() {
+            input.set_client_widget(None::<&gtk::Widget>);
+        }
+    }
+}
+
+impl WidgetImpl for Inner {
+    fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+        let Some(zoom) = self.zoom.get() else {
+            return (0, 0, -1, -1);
+        };
+        let (w, h) = self.obj().slide_size();
+        let side = if orientation == gtk::Orientation::Horizontal { w } else { h };
+        let size = (side * zoom * ACTUAL + 2.0 * MARGIN).ceil() as i32;
+        (size, size, -1, -1)
+    }
+
+    fn size_allocate(&self, _width: i32, _height: i32, _baseline: i32) {
+        self.obj().place();
+    }
+
+    fn snapshot(&self, snapshot: &gtk::Snapshot) {
+        self.obj().draw(snapshot);
+    }
+}
+
+glib::wrapper! {
+    pub struct Canvas(ObjectSubclass<Inner>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+fn mods(state: gdk::ModifierType) -> Mods {
+    Mods {
+        shift: state.contains(gdk::ModifierType::SHIFT_MASK),
+        alt: state.contains(gdk::ModifierType::ALT_MASK),
+        cmd: state.contains(gdk::ModifierType::CONTROL_MASK),
+    }
+}
+
+impl Canvas {
+    pub fn new(uid: u64) -> Self {
+        let canvas: Self = glib::Object::new();
+        canvas.imp().uid.set(uid);
+        canvas
+    }
+
+    pub fn set_document(&self, uid: u64) {
+        self.imp().uid.set(uid);
+        self.imp().drawn.take();
+        self.refresh();
+    }
+
+    /// Avisa de cualquier cambio del documento o de la selección hecho desde el lienzo.
+    pub fn connect_changed(&self, f: impl Fn() + 'static) {
+        self.imp().changed.replace(Some(Rc::new(f)));
+    }
+    pub fn connect_failed(&self, f: impl Fn(&str) + 'static) {
+        self.imp().failed.replace(Some(Rc::new(f)));
+    }
+    /// Pide el menú contextual en ese punto del lienzo.
+    pub fn connect_context(&self, f: impl Fn(f64, f64) + 'static) {
+        self.imp().context.replace(Some(Rc::new(f)));
+    }
+
+    fn notify_changed(&self) {
+        let changed = self.imp().changed.borrow().clone();
+        match changed {
+            Some(f) => f(),
+            None => self.refresh(),
+        }
+    }
+
+    fn fail(&self, error: &str) {
+        let failed = self.imp().failed.borrow().clone();
+        if let Some(f) = failed {
+            f(error);
+        }
+    }
+
+    fn slide_size(&self) -> (f64, f64) {
+        engine::read(self.imp().uid.get(), |d| (d.doc.slide_size.width, d.doc.slide_size.height))
+            .unwrap_or((960.0, 540.0))
+    }
+
+    // --- Zoom -----------------------------------------------------------------------------
+
+    pub fn zoom(&self) -> f64 {
+        self.imp().scale.get() / ACTUAL
+    }
+    pub fn is_fitted(&self) -> bool {
+        self.imp().zoom.get().is_none()
+    }
+    /// `None` ajusta la diapositiva a la ventana.
+    pub fn set_zoom(&self, zoom: Option<f64>) {
+        self.imp().zoom.set(zoom.map(|z| z.clamp(0.1, 4.0)));
+        self.queue_resize();
+        self.place();
+    }
+    pub fn step_zoom(&self, up: bool) {
+        let now = self.zoom();
+        let next = if up {
+            ZOOMS.iter().copied().find(|z| *z > now * 1.01)
+        } else {
+            ZOOMS.iter().rev().copied().find(|z| *z < now * 0.99)
+        };
+        if let Some(next) = next {
+            self.set_zoom(Some(next));
+        }
+    }
+
+    fn place(&self) {
+        let imp = self.imp();
+        let (w, h) = self.slide_size();
+        let (aw, ah) = (f64::from(self.width()), f64::from(self.height()));
+        if aw < 1.0 || ah < 1.0 {
+            return;
+        }
+        let scale = match imp.zoom.get() {
+            Some(zoom) => zoom * ACTUAL,
+            None => ((aw - 2.0 * MARGIN) / w).min((ah - 2.0 * MARGIN) / h).max(0.05),
+        };
+        imp.scale.set(scale);
+        let center = |side: f64, slide: f64| ((side - slide * scale) / 2.0).max(MARGIN).round();
+        imp.origin.set((center(aw, w), center(ah, h)));
+        self.refresh();
+    }
+
+    fn to_slide(&self, x: f64, y: f64) -> Point {
+        let (ox, oy) = self.imp().origin.get();
+        let k = self.imp().scale.get();
+        Point::new((x - ox) / k, (y - oy) / k)
+    }
+    fn to_widget(&self) -> Affine {
+        let (ox, oy) = self.imp().origin.get();
+        Affine::translate(Vec2::new(ox, oy)) * Affine::scale(self.imp().scale.get())
+    }
+
+    // --- Dibujo ---------------------------------------------------------------------------
+
+    /// Vuelve a dibujar lo que haya cambiado. La imagen anterior sigue a la vista mientras tanto.
+    pub fn refresh(&self) {
+        self.queue_draw();
+        let imp = self.imp();
+        if imp.busy.get() || self.width() < 1 {
+            return;
+        }
+        let device = imp.scale.get() * f64::from(self.scale_factor());
+        let Some(frame) = engine::read(imp.uid.get(), |d| Frame {
+            doc: d.doc.clone(),
+            slide: d.selection.slide,
+            editing: d.selection.text.as_ref().filter(|t| !t.notes).map(|t| t.shape),
+            scale: device,
+        }) else {
+            return;
+        };
+        if frame.doc.slides.is_empty() {
+            imp.drawn.take();
+            return;
+        }
+        if imp.drawn.borrow().as_ref().is_some_and(|(drawn, _)| drawn.same(&frame)) {
+            return;
+        }
+        imp.busy.set(true);
+        let margin = (MARGIN * f64::from(self.scale_factor())).round();
+        let job = frame.clone();
+        let canvas = self.downgrade();
+        glib::spawn_future_local(async move {
+            let image = drawing::run(Lane::Canvas, move || {
+                let size = job.doc.slide_size;
+                let side = |v: f64| (v * job.scale + 2.0 * margin).ceil().max(1.0) as u32;
+                let prompt = |text: &str| crate::prompt(text);
+                render_slide(
+                    &job.doc,
+                    job.slide,
+                    &RenderOpts {
+                        scale: job.scale,
+                        edit: true,
+                        prompt: Some(&prompt),
+                        editing_text: job.editing,
+                        offset: (margin, margin),
+                        size: Some((side(size.width), side(size.height))),
+                        threads: drawing::threads(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .await;
+            let Some(canvas) = canvas.upgrade() else { return };
+            let imp = canvas.imp();
+            imp.busy.set(false);
+            if let Some(texture) = image.and_then(drawing::texture) {
+                imp.drawn.replace(Some((frame, texture)));
+            }
+            canvas.queue_draw();
+            canvas.refresh();
+        });
+    }
+
+    fn draw(&self, snapshot: &gtk::Snapshot) {
+        let imp = self.imp();
+        let (w, h) = self.slide_size();
+        let ((ox, oy), k) = (imp.origin.get(), imp.scale.get());
+        let page = graphene::Rect::new(ox as f32, oy as f32, (w * k) as f32, (h * k) as f32);
+        let round = gsk::RoundedRect::from_rect(page, 0.0);
+        let shadow = gdk::RGBA::new(0.0, 0.0, 0.0, 0.18);
+        snapshot.append_outset_shadow(&round, &shadow, 0.0, 1.0, 0.0, 5.0);
+        if let Some((frame, texture)) = imp.drawn.borrow().as_ref() {
+            // Mientras llega el dibujo nuevo, el anterior se estira a la escala actual.
+            let ratio = k / frame.scale;
+            let margin = (MARGIN * f64::from(self.scale_factor())).round() * ratio;
+            snapshot.append_texture(
+                texture,
+                &graphene::Rect::new(
+                    (ox - margin) as f32,
+                    (oy - margin) as f32,
+                    (f64::from(texture.width()) * ratio) as f32,
+                    (f64::from(texture.height()) * ratio) as f32,
+                ),
+            );
+        } else {
+            snapshot.append_color(&gdk::RGBA::WHITE, &page);
+        }
+        let bounds = graphene::Rect::new(0.0, 0.0, self.width() as f32, self.height() as f32);
+        let cr = snapshot.append_cairo(&bounds);
+        let accent = adw::StyleManager::default().accent();
+        engine::session(|s| {
+            let tool = s.tool.clone();
+            let points = s.active().filter(|d| d.uid == imp.uid.get()).and_then(|d| tool.editing_points(d));
+            if let Some(state) = s.documents().iter().find(|d| d.uid == imp.uid.get()) {
+                self.draw_selection(&cr, state, &accent, points);
+                self.draw_text_edit(&cr, state, &accent);
+                self.draw_gesture(&cr, &tool, &accent);
+            }
+        });
+    }
+
+    fn draw_selection(&self, cr: &gtk::cairo::Context, st: &DocState, accent: &gdk::RGBA, points: Option<ShapeId>) {
+        let view = self.to_widget();
+        for id in &st.selection.shapes {
+            let Some(shape) = st.shape(*id) else { continue };
+            let x = cmd::xfrm_of(&st.doc, &st.selection, shape);
+            let a = view * x.affine();
+            let editing = st.selection.text.as_ref().is_some_and(|t| t.shape == *id && !t.notes);
+            if points == Some(*id) {
+                for path in cmd::points::slide_vertices(&st.doc, &st.selection, shape) {
+                    for vertex in path {
+                        handle(cr, view * vertex, accent, false);
+                    }
+                }
+                continue;
+            }
+            if shape.is_line() {
+                handle(cr, a * Point::new(0.0, 0.0), accent, false);
+                handle(cr, a * Point::new(x.w, x.h), accent, false);
+                continue;
+            }
+            polygon(cr, [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)].map(|(px, py)| a * Point::new(px, py)));
+            color(cr, accent, 1.0);
+            cr.set_line_width(if editing { 1.0 } else { 1.5 });
+            if editing {
+                cr.set_dash(&[4.0, 3.0], 0.0);
+            }
+            let _ = cr.stroke();
+            cr.set_dash(&[], 0.0);
+            if shape.locked || editing || st.selection.shapes.len() > 8 {
+                continue;
+            }
+            let (corners, rotate) = box_handles(&x);
+            let (top, rotate) = (view * corners[1], view * rotate);
+            color(cr, accent, 1.0);
+            cr.move_to(top.x, top.y);
+            cr.line_to(rotate.x, rotate.y);
+            let _ = cr.stroke();
+            handle(cr, rotate, accent, false);
+            for corner in corners {
+                handle(cr, view * corner, accent, false);
+            }
+            let geometry = deckcraft_engine::render::shape_geometry(shape, x.w, x.h);
+            for adjust in &geometry.handles {
+                handle(cr, a * adjust.pos, accent, true);
+            }
+        }
+        // Celdas elegidas de una tabla, o la que se está escribiendo.
+        let cells = st.selection.cells.or_else(|| {
+            let t = st.selection.text.as_ref()?;
+            t.cell.map(|c| (t.shape, c, c))
+        });
+        if let Some((id, a, b)) = cells
+            && let Some(shape) = st.shape(id)
+            && let Some(frame) = cmd::table::table_frame(st, shape)
+        {
+            let typing = st.selection.text.is_some();
+            for (r, c, rect) in &frame.cells {
+                if (a.0.min(b.0)..=a.0.max(b.0)).contains(r) && (a.1.min(b.1)..=a.1.max(b.1)).contains(c) {
+                    polygon(cr, quad(*rect).map(|p| view * frame.affine * p));
+                    color(cr, accent, if typing { 1.0 } else { 0.25 });
+                    cr.set_line_width(2.0);
+                    let _ = if typing { cr.stroke() } else { cr.fill() };
+                }
+            }
+        }
+    }
+
+    fn draw_text_edit(&self, cr: &gtk::cairo::Context, st: &DocState, accent: &gdk::RGBA) {
+        let Some(target) = st.selection.text.as_ref().filter(|t| !t.notes) else { return };
+        let view = self.to_widget();
+        if target.is_range() {
+            if let Some((layout, transform)) = text::text_frame(st, target) {
+                let (a, b) = target.ordered();
+                let pos = |p: (usize, usize)| Pos { para: p.0, ch: p.1 };
+                color(cr, accent, 0.3);
+                for rect in layout.selection_rects(pos(a), pos(b)) {
+                    polygon(cr, quad(rect).map(|p| view * transform * p));
+                    let _ = cr.fill();
+                }
+            }
+        } else if self.imp().caret.get()
+            && self.has_focus()
+            && let Some((top, bottom)) = text::caret_line(st, target)
+        {
+            let (top, bottom) = (view * top, view * bottom);
+            // Con un borde claro se ve también sobre un fondo oscuro.
+            for (width, shade) in [(3.0, 1.0), (1.5, 0.0)] {
+                cr.set_source_rgba(shade, shade, shade, if shade > 0.5 { 0.6 } else { 1.0 });
+                cr.set_line_width(width);
+                cr.move_to(top.x, top.y);
+                cr.line_to(bottom.x, bottom.y);
+                let _ = cr.stroke();
+            }
+        }
+    }
+
+    fn draw_gesture(&self, cr: &gtk::cairo::Context, tool: &deckcraft_engine::tools::ToolState, accent: &gdk::RGBA) {
+        let view = self.to_widget();
+        cr.set_line_width(1.0);
+        for guide in &tool.guides {
+            let (a, b) = if guide.vertical {
+                (Point::new(guide.pos, guide.from), Point::new(guide.pos, guide.to))
+            } else {
+                (Point::new(guide.from, guide.pos), Point::new(guide.to, guide.pos))
+            };
+            let (a, b) = (view * a, view * b);
+            color(cr, accent, 0.9);
+            cr.move_to(a.x, a.y);
+            cr.line_to(b.x, b.y);
+            let _ = cr.stroke();
+        }
+        if let Some(rect) = tool.marquee {
+            polygon(cr, quad(rect).map(|p| view * p));
+            color(cr, accent, 0.15);
+            let _ = cr.fill_preserve();
+            color(cr, accent, 0.9);
+            let _ = cr.stroke();
+        }
+        if let Some(x) = &tool.preview {
+            let a = view * x.affine();
+            let line = matches!(&tool.kind, ToolKind::Shape { preset } if deckcraft_engine::geom::preset::is_line_like(preset));
+            color(cr, accent, 1.0);
+            if line {
+                let (from, to) = (a * Point::new(0.0, 0.0), a * Point::new(x.w, x.h));
+                cr.move_to(from.x, from.y);
+                cr.line_to(to.x, to.y);
+            } else {
+                polygon(cr, [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)].map(|(px, py)| a * Point::new(px, py)));
+            }
+            let _ = cr.stroke();
+        }
+        for site in &tool.sites {
+            handle(cr, view * *site, accent, false);
+        }
+    }
+
+    // --- Ratón ----------------------------------------------------------------------------
+
+    fn send(&self, kind: PointerKind, x: f64, y: f64, state: gdk::ModifierType) {
+        let p = self.to_slide(x, y);
+        let event = PointerEvent {
+            kind,
+            x: p.x,
+            y: p.y,
+            mods: mods(state),
+            tol: 4.0 / self.imp().scale.get(),
+            pressure: None,
+        };
+        let result = engine::with(self.imp().uid.get(), |s| {
+            s.ui_requests.clear();
+            s.pointer(event).map_err(|e| e.to_string())
+        });
+        if let Err(error) = result {
+            self.fail(&error);
+        }
+    }
+
+    fn connect_pointer(&self) {
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(gdk::BUTTON_PRIMARY);
+        drag.connect_drag_begin(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |gesture, x, y| {
+                canvas.grab_focus();
+                let imp = canvas.imp();
+                let time = gesture.current_event_time();
+                let (last, lx, ly, count) = imp.click.get();
+                let limit = canvas.settings().gtk_double_click_time() as u32;
+                let near = (x - lx).hypot(y - ly) < 6.0;
+                let count = if near && time.wrapping_sub(last) < limit { count % 3 + 1 } else { 1 };
+                imp.click.set((time, x, y, count));
+                canvas.send(PointerKind::Down, x, y, gesture.current_event_state());
+                canvas.wake_caret();
+                canvas.notify_changed();
+            }
+        ));
+        drag.connect_drag_update(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |gesture, dx, dy| {
+                let Some((x, y)) = gesture.start_point() else { return };
+                canvas.send(PointerKind::Drag, x + dx, y + dy, gesture.current_event_state());
+                canvas.refresh();
+            }
+        ));
+        drag.connect_drag_end(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |gesture, dx, dy| {
+                let Some((x, y)) = gesture.start_point() else { return };
+                let state = gesture.current_event_state();
+                canvas.send(PointerKind::Up, x + dx, y + dy, state);
+                match canvas.imp().click.get().3 {
+                    2 => canvas.send(PointerKind::DoubleClick, x + dx, y + dy, state),
+                    3 => canvas.send(PointerKind::TripleClick, x + dx, y + dy, state),
+                    _ => {}
+                }
+                canvas.notify_changed();
+            }
+        ));
+        drag.connect_cancel(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |_, _| {
+                engine::with(canvas.imp().uid.get(), |s| s.cancel_drag());
+                canvas.notify_changed();
+            }
+        ));
+        self.add_controller(drag);
+
+        let secondary = gtk::GestureClick::new();
+        secondary.set_button(gdk::BUTTON_SECONDARY);
+        secondary.connect_pressed(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |gesture, _, x, y| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                canvas.grab_focus();
+                canvas.send(PointerKind::ContextClick, x, y, gesture.current_event_state());
+                canvas.notify_changed();
+                let context = canvas.imp().context.borrow().clone();
+                if let Some(f) = context {
+                    f(x, y);
+                }
+            }
+        ));
+        self.add_controller(secondary);
+
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_motion(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |controller, x, y| {
+                let imp = canvas.imp();
+                imp.pointer.set((x, y));
+                if engine::session(|s| s.tool.dragging()) {
+                    return;
+                }
+                canvas.send(PointerKind::Move, x, y, controller.current_event_state());
+                canvas.set_cursor_from_name(Some(canvas.cursor_name()));
+                if engine::session(|s| !s.tool.sites.is_empty()) {
+                    canvas.queue_draw();
+                }
+            }
+        ));
+        self.add_controller(motion);
+
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let carry = Cell::new(0.0);
+        wheel.connect_scroll(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |controller, _, dy| {
+                if !controller.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+                    return glib::Propagation::Proceed;
+                }
+                let total = carry.get() + dy;
+                if total.abs() >= 1.0 {
+                    canvas.step_zoom(total < 0.0);
+                    canvas.notify_changed();
+                    carry.set(0.0);
+                } else {
+                    carry.set(total);
+                }
+                glib::Propagation::Stop
+            }
+        ));
+        self.add_controller(wheel);
+    }
+
+    fn cursor_name(&self) -> &'static str {
+        engine::session(|s| match (&s.tool.kind, &s.tool.hover) {
+            (ToolKind::Shape { .. } | ToolKind::Ink { .. }, _) => "crosshair",
+            (ToolKind::TextBox, _) => "text",
+            (_, Some(Hit::Resize { id, handle })) => {
+                let turn = s
+                    .active()
+                    .and_then(|d| d.shape(*id).map(|sh| cmd::xfrm_of(&d.doc, &d.selection, sh).rot))
+                    .unwrap_or(0.0);
+                let step = (turn / 45.0).round() as i64;
+                ["nwse-resize", "ns-resize", "nesw-resize", "ew-resize"]
+                    [(i64::from(*handle) + step).rem_euclid(4) as usize]
+            }
+            (_, Some(Hit::Rotate { .. })) => "alias",
+            (_, Some(Hit::TableColumn { .. })) => "col-resize",
+            (_, Some(Hit::TableRow { .. })) => "row-resize",
+            (_, Some(Hit::Adjust { .. } | Hit::Warp { .. } | Hit::LineEnd { .. })) => "pointer",
+            (_, Some(Hit::Vertex { .. } | Hit::Handle { .. })) => "pointer",
+            (_, Some(Hit::Shape { text: true, .. })) => "text",
+            (_, Some(Hit::Shape { .. } | Hit::Frame { .. })) => "move",
+            _ => "default",
+        })
+    }
+
+    // --- Teclado --------------------------------------------------------------------------
+
+    fn connect_keyboard(&self) {
+        let input = gtk::IMMulticontext::new();
+        input.set_client_widget(Some(self));
+        input.connect_commit(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |_, text| {
+                let result = engine::with(canvas.imp().uid.get(), |s| {
+                    let composing = s.active().is_some_and(|d| d.composition.is_some());
+                    if composing { s.commit_text(text) } else { s.type_text(text) }.map_err(|e| e.to_string())
+                });
+                if let Err(error) = result {
+                    canvas.fail(&error);
+                }
+                canvas.wake_caret();
+                canvas.notify_changed();
+            }
+        ));
+        input.connect_preedit_changed(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |input| {
+                let (text, _, _) = input.preedit_string();
+                engine::with(canvas.imp().uid.get(), |s| {
+                    let composing = s.active().is_some_and(|d| d.composition.is_some());
+                    if composing || !text.is_empty() {
+                        let _ = s.compose_text(&text, None);
+                    }
+                });
+                canvas.notify_changed();
+            }
+        ));
+
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            #[weak]
+            input,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |controller, key, _, state| {
+                let typing = engine::read(canvas.imp().uid.get(), |d| {
+                    d.selection.text.is_some() || d.selection.shapes.len() == 1
+                });
+                if typing == Some(true)
+                    && let Some(event) = controller.current_event()
+                    && input.filter_keypress(event)
+                {
+                    return glib::Propagation::Stop;
+                }
+                canvas.press(key, state)
+            }
+        ));
+        self.add_controller(keys);
+
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_enter(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            #[weak]
+            input,
+            move |_| {
+                input.focus_in();
+                canvas.wake_caret();
+            }
+        ));
+        focus.connect_leave(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            #[weak]
+            input,
+            move |_| {
+                input.focus_out();
+                if let Some(source) = canvas.imp().blink.take() {
+                    source.remove();
+                }
+                canvas.queue_draw();
+            }
+        ));
+        self.add_controller(focus);
+        self.imp().input.replace(Some(input));
+    }
+
+    fn press(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+        let name = match key {
+            gdk::Key::Return | gdk::Key::KP_Enter => "Enter".into(),
+            gdk::Key::Escape => "Escape".into(),
+            gdk::Key::BackSpace => "Backspace".into(),
+            gdk::Key::Delete | gdk::Key::KP_Delete => "Delete".into(),
+            gdk::Key::Tab | gdk::Key::ISO_Left_Tab => "Tab".into(),
+            gdk::Key::Left | gdk::Key::KP_Left => "Left".into(),
+            gdk::Key::Right | gdk::Key::KP_Right => "Right".into(),
+            gdk::Key::Up | gdk::Key::KP_Up => "Up".into(),
+            gdk::Key::Down | gdk::Key::KP_Down => "Down".into(),
+            gdk::Key::Home | gdk::Key::KP_Home => "Home".into(),
+            gdk::Key::End | gdk::Key::KP_End => "End".into(),
+            gdk::Key::Page_Up | gdk::Key::KP_Page_Up => "PageUp".into(),
+            gdk::Key::Page_Down | gdk::Key::KP_Page_Down => "PageDown".into(),
+            gdk::Key::F2 => "F2".into(),
+            _ => match key.to_unicode() {
+                Some(c) if !c.is_control() => c.to_string(),
+                _ => return glib::Propagation::Proceed,
+            },
+        };
+        let mods = mods(state);
+        // Los atajos con Ctrl de Petal son acciones de la ventana. Del motor solo se usan aquí
+        // los de texto y objetos, no los que abren sus propios diálogos.
+        if (mods.cmd || mods.alt) && name.chars().count() == 1 {
+            let token = deckcraft_engine::keys::key_token(&name);
+            let found = deckcraft_engine::command_specs()
+                .iter()
+                .find(|c| c.shortcut.is_some_and(|s| deckcraft_engine::keys::shortcut_matches(s, &token, mods)));
+            let known = ["format.", "arrange.", "edit."];
+            let excluded = ["format.fontDialog", "format.painter", "format.painterApply"];
+            if !found.is_some_and(|c| known.iter().any(|k| c.id.starts_with(k)) && !excluded.contains(&c.id)) {
+                return glib::Propagation::Proceed;
+            }
+        }
+        let tool = engine::session(|s| s.tool.kind != ToolKind::Select);
+        if tool && name == "Escape" {
+            engine::session(|s| s.set_tool(ToolKind::Select));
+            self.notify_changed();
+            return glib::Propagation::Stop;
+        }
+        let result = engine::with(self.imp().uid.get(), |s| {
+            s.ui_requests.clear();
+            s.key(&name, mods).map_err(|e| e.to_string())
+        });
+        self.wake_caret();
+        match result {
+            Ok(value) => {
+                self.notify_changed();
+                if value["handled"].as_bool() == Some(true) {
+                    return glib::Propagation::Stop;
+                }
+            }
+            Err(error) => self.fail(&error),
+        }
+        glib::Propagation::Proceed
+    }
+
+    /// El cursor de texto se ve entero tras cada pulsación y luego parpadea.
+    fn wake_caret(&self) {
+        let imp = self.imp();
+        imp.caret.set(true);
+        if let Some(source) = imp.blink.take() {
+            source.remove();
+        }
+        self.place_input();
+        self.queue_draw();
+        if !self.settings().is_gtk_cursor_blink() {
+            return;
+        }
+        let half = Duration::from_millis(self.settings().gtk_cursor_blink_time().max(200) as u64 / 2);
+        let canvas = self.downgrade();
+        let source = glib::timeout_add_local(half, move || {
+            let Some(canvas) = canvas.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let imp = canvas.imp();
+            if engine::read(imp.uid.get(), |d| d.selection.text.is_some()) == Some(true) {
+                imp.caret.set(!imp.caret.get());
+                canvas.queue_draw();
+            }
+            glib::ControlFlow::Continue
+        });
+        imp.blink.replace(Some(source));
+    }
+
+    /// Dice al método de entrada dónde está el cursor.
+    fn place_input(&self) {
+        let view = self.to_widget();
+        let line = engine::read(self.imp().uid.get(), |d| {
+            text::caret_line(d, d.selection.text.as_ref().filter(|t| !t.notes)?)
+        });
+        if let Some(Some((top, bottom))) = line
+            && let Some(input) = self.imp().input.borrow().as_ref()
+        {
+            let (top, bottom) = (view * top, view * bottom);
+            input.set_cursor_location(&gdk::Rectangle::new(
+                top.x as i32,
+                top.y as i32,
+                1,
+                (bottom.y - top.y).max(1.0) as i32,
+            ));
+        }
+    }
+}
+
+trait Accent {
+    fn accent(&self) -> gdk::RGBA;
+}
+impl Accent for adw::StyleManager {
+    /// El azul de Adwaita; libadwaita 1.5 aún no deja leer el color de acento elegido.
+    fn accent(&self) -> gdk::RGBA {
+        gdk::RGBA::new(0.208, 0.518, 0.894, 1.0)
+    }
+}
+
+fn color(cr: &gtk::cairo::Context, c: &gdk::RGBA, alpha: f64) {
+    cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), alpha);
+}
+
+fn quad(r: Rect) -> [Point; 4] {
+    [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)].map(|(x, y)| Point::new(x, y))
+}
+
+fn polygon(cr: &gtk::cairo::Context, points: [Point; 4]) {
+    cr.new_path();
+    for p in points {
+        cr.line_to(p.x, p.y);
+    }
+    cr.close_path();
+}
+
+fn handle(cr: &gtk::cairo::Context, at: Point, accent: &gdk::RGBA, filled: bool) {
+    cr.new_path();
+    cr.arc(at.x, at.y, 4.5, 0.0, std::f64::consts::TAU);
+    if filled {
+        color(cr, accent, 1.0);
+    } else {
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+    }
+    let _ = cr.fill_preserve();
+    if filled {
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+    } else {
+        color(cr, accent, 1.0);
+    }
+    cr.set_line_width(1.5);
+    let _ = cr.stroke();
+}

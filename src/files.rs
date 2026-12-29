@@ -1,0 +1,135 @@
+//! Abrir, guardar y exportar. Leer y escribir se hace fuera del hilo de la interfaz.
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use deckcraft_engine::{cmd::file, model::Presentation};
+use gtk::{gio, prelude::*};
+use serde_json::json;
+
+use crate::{engine, t};
+
+/// Lo que hay que contar tras abrir un archivo.
+pub struct Opened {
+    pub uid: u64,
+    /// Diapositivas que no se pudieron leer.
+    pub lost: usize,
+    pub damaged: bool,
+}
+
+pub async fn open(path: PathBuf) -> Result<Opened, String> {
+    let name = path.to_string_lossy().into_owned();
+    let source = name.clone();
+    let loaded = gio::spawn_blocking(move || file::read_presentation_file(&source).map_err(|e| e.to_string()))
+        .await
+        .map_err(|_| "se interrumpió la lectura".to_string())??;
+    engine::session(|s| {
+        let token = s.stage_loaded(loaded);
+        let reply = s.execute("file.adopt", &json!({"path": name, "token": token})).map_err(|e| e.to_string());
+        s.ui_requests.clear();
+        let reply = reply?;
+        let count = |key: &str| reply[key].as_array().map_or(0, Vec::len);
+        let uid = s.active().map(|d| d.uid).ok_or("no hay documento")?;
+        Ok(Opened {
+            uid,
+            lost: count("lostSlides"),
+            damaged: count("lostSlides") + count("damagedMedia") + count("importWarnings") > 0,
+        })
+    })
+}
+
+pub fn new() -> Result<u64, String> {
+    engine::session(|s| {
+        s.execute("file.new", &json!({})).map_err(|e| e.to_string())?;
+        s.active().map(|d| d.uid).ok_or("no hay documento".into())
+    })
+}
+
+/// Añade `.pptx` si el nombre no trae una extensión que Petal sepa escribir.
+pub fn with_extension(path: PathBuf, extension: &str, known: &[&str]) -> PathBuf {
+    let ok = path.extension().is_some_and(|e| known.iter().any(|k| e.eq_ignore_ascii_case(k)));
+    if ok {
+        return path;
+    }
+    let mut name = path.into_os_string();
+    name.push(".");
+    name.push(extension);
+    name.into()
+}
+
+pub const WRITABLE: [&str; 3] = ["pptx", "potx", "ppsx"];
+
+pub async fn save(uid: u64, path: PathBuf) -> Result<(), String> {
+    let doc = engine::read(uid, |d| d.doc.clone()).ok_or("la presentación está cerrada")?;
+    let format = path.extension().map_or("pptx".into(), |e| e.to_string_lossy().to_lowercase());
+    let snapshot = doc.clone();
+    write(path.clone(), move || file::save_bytes(&doc, &format).map_err(|e| e.to_string())).await?;
+    engine::session(|s| {
+        file::mark_saved_snapshot(s, uid, snapshot, Some(path.to_string_lossy().into_owned())).map_err(|e| e.to_string())
+    })
+}
+
+pub async fn export_pdf(doc: Arc<Presentation>, path: PathBuf) -> Result<(), String> {
+    let options = json!({"layout": "slides", "frame": false});
+    write(path, move || file::pdf_bytes(&doc, &options).map_err(|e| e.to_string())).await
+}
+
+/// Escribe el resultado de `make` de una vez: el archivo anterior sigue entero si algo falla.
+async fn write(path: PathBuf, make: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static) -> Result<(), String> {
+    gio::spawn_blocking(move || {
+        let bytes = make()?;
+        gio::File::for_path(path)
+            .replace_contents(&bytes, None, false, gio::FileCreateFlags::NONE, gio::Cancellable::NONE)
+            .map(|_| ())
+            .map_err(|e| e.message().to_string())
+    })
+    .await
+    .map_err(|_| "se interrumpió la escritura".to_string())?
+}
+
+pub fn presentations() -> gio::ListStore {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(t!("Presentations")));
+    for suffix in ["pptx", "ppt", "potx", "ppsx", "pptm", "pot", "pps"] {
+        filter.add_suffix(suffix);
+    }
+    list(filter)
+}
+
+pub fn images() -> gio::ListStore {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(t!("Images")));
+    filter.add_mime_type("image/*");
+    list(filter)
+}
+
+fn list(filter: gtk::FileFilter) -> gio::ListStore {
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    filters
+}
+
+pub fn is_presentation(path: &Path) -> bool {
+    let known = ["pptx", "ppt", "potx", "ppsx", "pptm", "pot", "pps", "deckcraft"];
+    path.extension().is_some_and(|e| known.iter().any(|k| e.eq_ignore_ascii_case(k)))
+}
+
+/// El nombre que se propone para la copia de un archivo abierto.
+pub fn copy_name(original: &Path) -> String {
+    let stem = original.file_stem().unwrap_or_default().to_string_lossy();
+    format!("{stem} ({}).pptx", t!("copy"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(with_extension("/a/b".into(), "pptx", &WRITABLE), PathBuf::from("/a/b.pptx"));
+        assert_eq!(with_extension("/a/v1.2".into(), "pptx", &WRITABLE), PathBuf::from("/a/v1.2.pptx"));
+        assert_eq!(with_extension("/a/b.PPTX".into(), "pptx", &WRITABLE), PathBuf::from("/a/b.PPTX"));
+        assert!(copy_name(Path::new("/a/Informe.ppt")).starts_with("Informe ("));
+    }
+}

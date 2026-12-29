@@ -1,0 +1,71 @@
+//! La única sesión del motor, compartida por todas las pestañas para que se pueda
+//! copiar de una presentación a otra. El documento, el historial y la selección son suyos.
+use std::cell::RefCell;
+
+use deckcraft_engine::{DocState, Session, UiRequest};
+use serde_json::Value;
+
+thread_local! {
+    static SESSION: RefCell<Session> = RefCell::new(new_session());
+}
+
+fn new_session() -> Session {
+    let mut session = Session::new();
+    session.prefs.author = gtk::glib::real_name().to_string_lossy().into_owned();
+    session.prefs.units = deckcraft_engine::geom::Unit::Centimeters;
+    session
+}
+
+/// Usa la sesión sin cambiar de documento.
+pub fn session<T>(f: impl FnOnce(&mut Session) -> T) -> T {
+    SESSION.with(|s| f(&mut s.borrow_mut()))
+}
+
+/// Usa la sesión con el documento `uid` activo.
+pub fn with<T>(uid: u64, f: impl FnOnce(&mut Session) -> T) -> T {
+    session(|s| {
+        if let Some(i) = s.documents().iter().position(|d| d.uid == uid)
+            && s.active_index() != Some(i)
+        {
+            s.set_active(i);
+        }
+        f(s)
+    })
+}
+
+/// Lee el estado del documento `uid` sin activarlo.
+pub fn read<T>(uid: u64, f: impl FnOnce(&DocState) -> T) -> Option<T> {
+    session(|s| s.documents().iter().find(|d| d.uid == uid).map(f))
+}
+
+/// Ejecuta una orden sobre el documento `uid`.
+pub fn run(uid: u64, command: &str, params: Value) -> Result<Value, String> {
+    let (result, requests) = with(uid, |s| {
+        let result = s.execute(command, &params).map_err(|e| e.to_string());
+        (result, std::mem::take(&mut s.ui_requests))
+    });
+    // Una orden puede contestar con un aviso para la interfaz; sus diálogos no existen aquí.
+    for request in requests {
+        if let UiRequest::Message { text } = request
+            && result.is_ok()
+        {
+            return Err(text);
+        }
+    }
+    result
+}
+
+/// ¿Se puede ejecutar ahora la orden?
+pub fn enabled(uid: u64, command: &str) -> bool {
+    with(uid, |s| {
+        deckcraft_engine::find_command(command).is_some_and(|c| (c.enabled)(s).is_ok())
+    })
+}
+
+pub fn close(uid: u64) {
+    session(|s| {
+        if let Some(i) = s.documents().iter().position(|d| d.uid == uid) {
+            s.close_document(i);
+        }
+    });
+}

@@ -1,0 +1,37 @@
+[package]
+name = "petal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Presentaciones para GNOME, sobre el motor de DeckCraft"
+
+[dependencies]
+# Anclado a la revisión estudiada con archivos reales. Las correcciones propias
+# irán en una copia del motor, como en Leaf.
+deckcraft-engine = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
+deckcraft-anim = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
+deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
+serde_json = "1"
+async-channel = "2"
+gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.8", features = ["v1_5"] }
+
+# Los [patch] de una dependencia no se heredan: hay que repetir el suyo.
+[patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }
+
+# El motor dibuja en la CPU: sin optimizar sería inutilizable.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
