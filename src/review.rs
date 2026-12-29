@@ -22,7 +22,7 @@ use posy_ui::{
 };
 use serde_json::{Value, json};
 
-use crate::{compare::align, engine, files, search, spelling, t, tab::Tab};
+use crate::{engine, files, search, t, tab::Tab};
 
 const COMMENT: usize = 0;
 const SPELLING: usize = 1;
@@ -141,21 +141,6 @@ impl Reviewer {
                 return;
             }
             tab.reviewer.show(&tab, &doc, compared.as_ref(), &found);
-            drop(tab);
-            // Las sugerencias tardan: cada tarjeta se completa cuando llega la suya.
-            let words: Vec<Value> = found.words.iter().take(SHOWN).cloned().collect();
-            let words = Arc::new(words);
-            loop {
-                let job = words.clone();
-                let more = gio::spawn_blocking(move || spelling::suggest_more(&job)).await;
-                let Some(tab) = weak.upgrade().filter(current) else {
-                    return;
-                };
-                if !matches!(more, Ok(true)) {
-                    return;
-                }
-                tab.reviewer.show(&tab, &doc, compared.as_ref(), &found);
-            }
         });
     }
 
@@ -409,25 +394,44 @@ fn search_all(doc: Arc<Presentation>, compared: Option<Compare>, ignored: Vec<St
         let key = |change: Change| (ChangeKey::of(&doc, &change), change);
         changes.into_iter().map(key).collect()
     });
-    let words = spelling::find(&doc, &ignored);
     let mut state = DocState::new(Presentation::default(), None, String::new());
     state.doc = doc;
     let mut session = Session::new();
     session.add_document(state);
-    let issues = session.execute("review.accessibility", &json!({}));
-    Found {
-        words,
-        issues: issues
-            .ok()
+    let mut list = |command, params| {
+        let found = session.execute(command, &params).ok();
+        found
             .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default(),
+            .unwrap_or_default()
+    };
+    Found {
+        words: list(
+            "review.spelling",
+            json!({"lang": language(), "ignore": ignored}),
+        ),
+        issues: list("review.accessibility", json!({})),
         changes,
     }
 }
 
+/// El idioma del texto que no dice el suyo: el del sistema.
+fn language() -> String {
+    let names = glib::language_names();
+    let name = names.first().map_or("", |name| name.as_str());
+    match name.split(['.', '@']).next() {
+        None | Some("" | "C") => "en-US".into(),
+        Some(name) => name.replace('_', "-"),
+    }
+}
+
+fn suggestions(word: &Value) -> Vec<String> {
+    let list = word["suggestions"].as_array().into_iter().flatten();
+    list.filter_map(Value::as_str).map(String::from).collect()
+}
+
 fn misspelling(index: usize, word: &Value) -> Finding {
     let repeated = word["repeated"] == true;
-    let options = spelling::suggestions(word);
+    let options = suggestions(word);
     let mut detail = slide_name(word["slide"].as_u64().unwrap_or(0) as usize);
     if word["notes"] == true {
         detail = format!("{detail}, {}", t!("Speaker Notes"));
@@ -484,7 +488,7 @@ fn correct(tab: &Rc<Tab>, word: &Value, option: usize) {
         number(if repeated { "deleteFrom" } else { "start" }),
         number("end"),
     );
-    let new = spelling::suggestions(word);
+    let new = suggestions(word);
     let new = new.get(option).map_or("", String::as_str);
     let text = engine::read(uid, |d| search::paragraph(&d.doc, &hit(word))).flatten();
     let Some(text) = text else { return };
@@ -637,7 +641,7 @@ fn choose_version(tab: &Rc<Tab>) {
         };
         let loaded = gio::spawn_blocking(move || {
             let mut other = file::read_presentation_file(&read).map_err(|e| e.to_string())?;
-            align(&open, &mut other.doc);
+            compare::align(&open, &mut other.doc);
             Ok::<_, String>(other)
         });
         match loaded.await {

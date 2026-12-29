@@ -1,13 +1,15 @@
 //! Transitions and the animation timing tree.
 
+mod kept;
+
 use crate::anim::{AnimClass, AnimStart, Animation, BuildRole, TextBuild, Transition, build_filled, paragraph_build_roles};
-use crate::{Shape, ShapeId, ShapeKind};
+use crate::{Shape, ShapeId, ShapeKind, Slide};
 
 use super::shapes::IdMap;
 use super::{Exp, Out};
 use craft_drawingml::write as dml;
 use craft_drawingml::xmlx::{A, TagExt};
-use craft_xml::Writer;
+use craft_xml::{El, Writer};
 
 use super::{NS_MC, NS_P14};
 
@@ -123,6 +125,8 @@ struct Eff<'a> {
     start: AnimStart,
     paragraph: Option<u32>,
     grp: u32,
+    /// The time node it was read from, with its build id there.
+    kept: Option<(El, u32)>,
 }
 
 struct Ids(u32);
@@ -151,7 +155,7 @@ fn tgt(w: &mut Writer, spid: u32, para: Option<u32>) {
 
 fn cbhvr(w: &mut Writer, ids: &mut Ids, e: &Eff, dur: u32, delay: Option<u32>, attrs: &[&str], additive: Option<&str>) {
     w.tag("p:cBhvr").attr_opt("additive", additive).open();
-    let a = A::new().a("id", ids.next()).a("dur", dur.max(1)).a("fill", "hold");
+    let a = A::new().a("id", ids.next()).a("dur", dur.max(1)).a("fill", "hold").o("p14:bounceEnd", percent(e.a.bounce_end));
     match delay {
         Some(d) => {
             w.tag("p:cTn").list(a).open();
@@ -188,14 +192,17 @@ fn anim_effect(w: &mut Writer, ids: &mut Ids, e: &Eff, dur: u32, filter: &str, o
     w.close();
 }
 
+/// `attr` going from one value to another. A size of nothing is a number, and those don't add up to
+/// what the shape has.
 fn anim_prop(w: &mut Writer, ids: &mut Ids, e: &Eff, dur: u32, attr: &str, from: &str, to: &str) {
+    let sized = from == "0" || to == "0";
     w.tag("p:anim").attr("calcmode", "lin").attr("valueType", "num").open();
-    cbhvr(w, ids, e, dur, None, &[attr], Some("base"));
+    cbhvr(w, ids, e, dur, None, &[attr], (!sized).then_some("base"));
     w.open("p:tavLst", &[]);
     for (tm, v) in [(0, from), (100_000, to)] {
         w.tag("p:tav").attr("tm", tm).open();
         w.open("p:val", &[]);
-        w.tag("p:strVal").attr("val", v).empty();
+        w.tag(if v == "0" { "p:fltVal" } else { "p:strVal" }).attr("val", v).empty();
         w.close();
         w.close();
     }
@@ -206,10 +213,10 @@ fn anim_prop(w: &mut Writer, ids: &mut Ids, e: &Eff, dur: u32, attr: &str, from:
 fn filter_for(effect: &str, option: &str) -> &'static str {
     match effect {
         "wipe" | "wipeOut" => match option {
-            "t" => "wipe(down)",
-            "l" => "wipe(right)",
-            "r" => "wipe(left)",
-            _ => "wipe(up)",
+            "t" => "wipe(up)",
+            "l" => "wipe(left)",
+            "r" => "wipe(right)",
+            _ => "wipe(down)",
         },
         "split" | "splitOut" => match option {
             "horzOut" => "barn(outHorizontal)",
@@ -340,18 +347,20 @@ fn behaviors(w: &mut Writer, x: &mut Exp, ids: &mut Ids, e: &Eff) {
             match a.effect.as_str() {
                 "disappear" => {}
                 "flyOut" => {
+                    // Leaving starts from what the shape has now, without the `#` of its place on the slide.
                     let (fx, fy) = fly_from(&a.option);
-                    anim_prop(w, ids, e, dur, "ppt_x", "#ppt_x", fx);
-                    anim_prop(w, ids, e, dur, "ppt_y", "#ppt_y", fy);
+                    let (fx, fy) = (fx.replace('#', ""), fy.replace('#', ""));
+                    anim_prop(w, ids, e, dur, "ppt_x", "ppt_x", &fx);
+                    anim_prop(w, ids, e, dur, "ppt_y", "ppt_y", &fy);
                 }
                 "floatOut" | "sinkDown" => {
-                    let to = if a.effect == "sinkDown" || a.option == "d" { "#ppt_y+.1" } else { "#ppt_y-.1" };
-                    anim_prop(w, ids, e, dur, "ppt_y", "#ppt_y", to);
+                    let to = if a.effect == "sinkDown" || a.option == "d" { "ppt_y+.1" } else { "ppt_y-.1" };
+                    anim_prop(w, ids, e, dur, "ppt_y", "ppt_y", to);
                     anim_effect(w, ids, e, dur, "fade", true);
                 }
                 "zoomOut" | "shrinkTurn" | "spinnerOut" | "contract" => {
-                    anim_prop(w, ids, e, dur, "ppt_w", "#ppt_w", "0");
-                    anim_prop(w, ids, e, dur, "ppt_h", "#ppt_h", "0");
+                    anim_prop(w, ids, e, dur, "ppt_w", "ppt_w", "0");
+                    anim_prop(w, ids, e, dur, "ppt_h", "ppt_h", "0");
                     anim_effect(w, ids, e, dur, "fade", true);
                 }
                 other => anim_effect(w, ids, e, dur, filter_for(other, &a.option), true),
@@ -420,6 +429,23 @@ fn behaviors(w: &mut Writer, x: &mut Exp, ids: &mut Ids, e: &Eff) {
                 w.close();
                 w.close();
             }
+            // As PowerPoint writes it: the shape half fades and grows a little, and comes back.
+            "pulse" => {
+                w.tag("p:animEffect").attr("transition", "out").attr("filter", "fade").open();
+                w.open("p:cBhvr", &[]);
+                w.tag("p:cTn").attr("id", ids.next()).attr("dur", dur).attr("tmFilter", "0, 0; .2, .5; .8, .5; 1, 0").empty();
+                tgt(w, e.spid, e.paragraph);
+                w.close();
+                w.close();
+                let by = (a.amount.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.05).clamp(0.01, 100.0) * 100_000.0).round() as i64;
+                w.open("p:animScale", &[]);
+                w.open("p:cBhvr", &[]);
+                w.tag("p:cTn").attr("id", ids.next()).attr("dur", (dur / 2).max(1)).attr("autoRev", 1).attr("fill", "hold").empty();
+                tgt(w, e.spid, e.paragraph);
+                w.close();
+                w.tag("p:by").attr("x", by).attr("y", by).empty();
+                w.close();
+            }
             _ => {
                 let s = a.amount.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(if a.effect == "growShrink" { 1.5 } else { 1.1 });
                 let (sx, sy) = match a.option.as_str() {
@@ -468,44 +494,58 @@ fn behaviors(w: &mut Writer, x: &mut Exp, ids: &mut Ids, e: &Eff) {
     let _ = x;
 }
 
-fn effect_par(w: &mut Writer, x: &mut Exp, ids: &mut Ids, e: &Eff, first_in_click: bool) {
-    let a = e.a;
-    let node = match e.start {
+fn node_type(start: AnimStart) -> &'static str {
+    match start {
         AnimStart::OnClick => "clickEffect",
         AnimStart::WithPrevious => "withEffect",
         AnimStart::AfterPrevious => "afterEffect",
-    };
-    let _ = first_in_click;
+    }
+}
+
+fn repeat_count(n: u32) -> Option<String> {
+    match n {
+        u32::MAX => Some("indefinite".to_string()),
+        0 | 1 => None,
+        n => Some((n.min(10_000) * 1000).to_string()),
+    }
+}
+
+/// A 0–1 share as the file has it, `None` for 0.
+fn percent(v: f64) -> Option<i64> {
+    (v.is_finite() && v > 0.0).then(|| (v.clamp(0.0, 1.0) * 100_000.0).round() as i64).filter(|n| *n > 0)
+}
+
+fn effect_par(w: &mut Writer, x: &mut Exp, ids: &mut Ids, e: &Eff) {
+    let a = e.a;
+    if let Some((ctn, _)) = &e.kept {
+        let mut ctn = ctn.clone();
+        ctn.set_attr("nodeType", node_type(e.start));
+        kept::renumber(&mut ctn, ids);
+        w.open("p:par", &[]);
+        w.tree(&ctn);
+        w.close();
+        return;
+    }
     let preset = crate::maps::preset_for(a);
     let sub = if preset == 47 {
         0
     } else {
         crate::maps::subtype_from_option(&a.effect, &a.option).or(a.preset_subtype.filter(|_| a.preset_id == Some(preset))).unwrap_or(0)
     };
-    let repeat = match a.repeat {
-        u32::MAX => Some("indefinite".to_string()),
-        0 | 1 => None,
-        n => Some((n.min(10_000) * 1000).to_string()),
-    };
-    let accel = (a.smooth_start > 0.0).then(|| (a.smooth_start.clamp(0.0, 1.0) * 100_000.0).round() as i64);
-    let decel = (a.smooth_end > 0.0).then(|| (a.smooth_end.clamp(0.0, 1.0) * 100_000.0).round() as i64);
-    // `bounceEnd` is a positive percentage (100000 = 100%), same scale as accel/decel. The model stores 0–1.
-    let bounce =
-        (a.bounce_end.is_finite() && a.bounce_end > 0.0).then(|| (a.bounce_end.clamp(0.0, 1.0) * 100_000.0).round() as i64).filter(|n| *n > 0);
     w.open("p:par", &[]);
     w.tag("p:cTn")
         .attr("id", ids.next())
         .attr("presetID", preset)
         .attr("presetClass", a.class.xml())
         .attr("presetSubtype", sub)
-        .attr_opt("repeatCount", repeat)
-        .attr_opt("accel", accel)
-        .attr_opt("decel", decel)
-        .attr_opt("bounceEnd", bounce)
+        .attr_opt("repeatCount", repeat_count(a.repeat))
+        .attr_opt("accel", percent(a.smooth_start))
+        .attr_opt("decel", percent(a.smooth_end))
+        .attr_opt("p14:presetBounceEnd", percent(a.bounce_end))
         .attr_opt("autoRev", (a.auto_reverse).then_some(1))
         .attr("fill", if a.rewind { "remove" } else { "hold" })
         .attr("grpId", e.grp)
-        .attr("nodeType", node)
+        .attr("nodeType", node_type(e.start))
         .open();
     w.open("p:stCondLst", &[]);
     w.tag("p:cond").attr("delay", a.delay_ms.min(3_600_000)).empty();
@@ -572,8 +612,8 @@ fn click_pars(w: &mut Writer, x: &mut Exp, ids: &mut Ids, clicks: &Groups, inter
             w.tag("p:cond").attr("delay", t).empty();
             w.close();
             w.open("p:childTnLst", &[]);
-            for (i, e) in g.iter().enumerate() {
-                effect_par(w, x, ids, e, i == 0);
+            for e in g {
+                effect_par(w, x, ids, e);
             }
             w.close();
             w.close();
@@ -602,10 +642,41 @@ fn shape_index<'a>(shapes: &'a [Shape], depth: usize, out: &mut std::collections
 }
 
 /// Write `p:timing` for a slide's animations.
-pub fn timing(w: &mut Writer, x: &mut Exp, anims: &[Animation], shapes: &[Shape], idmap: &IdMap) {
+pub fn timing(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Slide, idmap: &IdMap) {
+    let Some(mut tree) = tree(x, o, s, idmap) else { return };
+    let mut newer = vec![];
+    kept::newer(&tree, 0, &mut newer);
+    if newer.is_empty() {
+        w.tree(&tree);
+        return;
+    }
+    for (p, uri) in [("p14", NS_P14), ("p15", NS_P15), ("p159", NS_P159)] {
+        if newer.iter().any(|n| n == p) && !tree.has_attr(&format!("xmlns:{p}")) {
+            tree.set_attr(&format!("xmlns:{p}"), uri);
+        }
+    }
+    // The choice names the prefixes it needs, which must be declared by then.
+    let needs = |p: &str| newer.iter().any(|n| n.as_str() == p);
+    let ns: Vec<(String, String)> = tree.ns_decls().filter(|(p, _)| needs(p)).map(|(p, uri)| (format!("xmlns:{p}"), uri.to_string())).collect();
+    let ns: Vec<(&str, &str)> = ns.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    w.tag("mc:AlternateContent").attr("xmlns:mc", NS_MC).open();
+    w.tag("mc:Choice").attrs(&ns).attr("Requires", newer.join(" ")).open();
+    w.tree(&tree);
+    w.close();
+    w.open("mc:Fallback", &[]);
+    kept::without(&mut tree, &newer, 0);
+    w.tree(&tree);
+    w.close();
+    w.close();
+}
+
+/// The timing tree of a slide: the one it was read with where the animations still match it, and a
+/// new one for the rest.
+fn tree(x: &mut Exp, o: &mut Out, s: &Slide, idmap: &IdMap) -> Option<El> {
+    let (anims, shapes) = (&s.animations, &s.shapes);
+    let mut kept = s.timing.as_ref().and_then(|k| kept::Kept::open(k, x, o, idmap));
     let mut grp_count: std::collections::HashMap<u32, u32> = Default::default();
-    let mut main: Vec<Eff> = vec![];
-    let mut triggered: Vec<(u32, Vec<Eff>)> = vec![];
+    let mut all: Vec<Eff> = vec![];
     let mut bld: Vec<(u32, u32, bool)> = vec![];
     // The last paragraph effect written: (shape, class, trigger, grpId).
     let mut prev_para: Option<(ShapeId, AnimClass, Option<ShapeId>, u32)> = None;
@@ -678,28 +749,52 @@ pub fn timing(w: &mut Writer, x: &mut Exp, anims: &[Animation], shapes: &[Shape]
                     }
                     break;
                 }
-                effs.push(Eff { a, spid, start, paragraph: Some(pi), grp });
+                effs.push(Eff { a, spid, start, paragraph: Some(pi), grp, kept: None });
             }
         } else {
-            effs.push(Eff { a, spid, start: a.start, paragraph: a.paragraph, grp });
+            effs.push(Eff { a, spid, start: a.start, paragraph: a.paragraph, grp, kept: None });
         }
         effect_count += effs.len();
         if text_sp && !joins {
             bld.push((spid, grp, by_para || para_effect));
         }
-        match a.trigger.and_then(|t| idmap.get(t)) {
+        all.extend(effs);
+    }
+    if let Some(k) = kept.as_mut() {
+        if k.plays(&all) {
+            return k.whole(shapes, idmap);
+        }
+        k.claim(&mut all);
+        // Effects written anew get build ids after the ones in the file.
+        let next = k.next_grp();
+        let shift = |spid: u32, grp: u32| grp.saturating_add(next.get(&spid).copied().unwrap_or(0));
+        let anew: std::collections::HashSet<(u32, u32)> = all.iter().filter(|e| e.kept.is_none()).map(|e| (e.spid, e.grp)).collect();
+        all.iter_mut().filter(|e| e.kept.is_none()).for_each(|e| e.grp = shift(e.spid, e.grp));
+        bld.retain(|(spid, grp, _)| anew.contains(&(*spid, *grp)));
+        bld.iter_mut().for_each(|(spid, grp, _)| *grp = shift(*spid, *grp));
+    }
+    let claimed: std::collections::HashSet<(u32, u32)> = all.iter().filter_map(|e| e.kept.as_ref().map(|(_, g)| (e.spid, *g))).collect();
+    let builds = kept.as_ref().map(|k| k.builds(&|spid, grp| claimed.contains(&(spid, grp)))).unwrap_or_default();
+    let mut main: Vec<Eff> = vec![];
+    let mut triggered: Vec<(u32, Vec<Eff>)> = vec![];
+    for e in all {
+        match e.a.trigger.and_then(|t| idmap.get(t)) {
             Some(t) => match triggered.iter_mut().find(|(s, _)| *s == t) {
-                Some((_, v)) => v.extend(effs),
-                None => triggered.push((t, effs)),
+                Some((_, v)) => v.push(e),
+                None => triggered.push((t, vec![e])),
             },
-            None => main.extend(effs),
+            None => main.push(e),
         }
     }
-    if main.is_empty() && triggered.is_empty() {
-        return;
-    }
+    let mut media = El::new("p:childTnLst");
+    kept.iter().flat_map(|k| k.media()).for_each(|m| media.push(m));
+    let empty = main.is_empty() && triggered.is_empty();
     let mut ids = Ids(0);
-    w.open("p:timing", &[]);
+    let mut out = Writer::new();
+    let w = &mut out;
+    let ns = kept.as_ref().map(|k| k.ns()).unwrap_or_default();
+    let ns: Vec<(&str, &str)> = ns.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    w.open("p:timing", &ns);
     w.open("p:tnLst", &[]);
     w.open("p:par", &[]);
     w.tag("p:cTn").attr("id", ids.next()).attr("dur", "indefinite").attr("restart", "never").attr("nodeType", "tmRoot").open();
@@ -764,12 +859,22 @@ pub fn timing(w: &mut Writer, x: &mut Exp, anims: &[Animation], shapes: &[Shape]
         w.close();
         w.close();
     }
+    let missing = kept::media_nodes(&mut media, shapes, idmap, &mut Ids(0));
+    missing.into_iter().for_each(|m| media.push(m));
+    if empty && media.elements().next().is_none() {
+        return None;
+    }
+    for mut m in media.elements().cloned() {
+        kept::renumber(&mut m, &mut ids);
+        w.tree(&m);
+    }
     w.close();
     w.close();
     w.close();
     w.close();
-    if !bld.is_empty() {
+    if !bld.is_empty() || !builds.is_empty() {
         w.open("p:bldLst", &[]);
+        builds.iter().for_each(|b| w.tree(b));
         for (spid, grp, build_p) in bld {
             w.tag("p:bldP")
                 .attr("spid", spid)
@@ -781,4 +886,6 @@ pub fn timing(w: &mut Writer, x: &mut Exp, anims: &[Animation], shapes: &[Shape]
         w.close();
     }
     w.close();
+    // Kept parts may declare prefixes the new ones use, so the tree is written as one piece.
+    craft_drawingml::xmlx::parse(out.as_str().as_bytes()).ok()
 }

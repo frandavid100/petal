@@ -1,9 +1,12 @@
 //! La presentación a pantalla completa. El orden, los pasos y las animaciones los lleva
 //! `deckcraft-anim`; aquí se dibuja cada fotograma y se atienden el teclado y el ratón.
+mod presenter;
+
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 use adw::subclass::prelude::*;
@@ -19,6 +22,7 @@ use deckcraft_engine::{
     },
 };
 use gtk::{gdk, glib, graphene, prelude::*};
+use presenter::Presenter;
 
 use crate::{
     drawing::{self, Lane},
@@ -41,7 +45,7 @@ struct Transition {
     composed: Option<(Option<Image>, Image, Option<SlideParts>)>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum Picture {
     #[default]
     Black,
@@ -136,6 +140,24 @@ glib::wrapper! {
 }
 
 impl Stage {
+    fn new(ratio: f64) -> Self {
+        let stage: Self = glib::Object::new();
+        stage.imp().ratio.set(ratio);
+        stage
+    }
+
+    fn set_picture(&self, picture: Picture) {
+        self.imp().picture.replace(picture);
+        self.queue_draw();
+    }
+
+    /// Los puntos de ancho con que hay que dibujar la diapositiva.
+    fn pixels(&self) -> u32 {
+        (f64::from(self.page().width()) * f64::from(self.scale_factor()))
+            .round()
+            .max(1.0) as u32
+    }
+
     /// Dónde queda la diapositiva dentro de la pantalla.
     fn page(&self) -> graphene::Rect {
         let (w, h) = (f64::from(self.width()), f64::from(self.height()));
@@ -168,6 +190,12 @@ pub struct Show {
     blank: Cell<bool>,
     last: Cell<Option<usize>>,
     moved: Cell<(f64, f64, f64)>,
+    presenter: RefCell<Option<Rc<Presenter>>>,
+    /// Cuándo se empezó a contar el tiempo del orador.
+    began: Cell<f64>,
+    swapped: Cell<bool>,
+    /// Cómo estaban las pantallas al repartirlas.
+    arranged: RefCell<Vec<gdk::Rectangle>>,
 }
 
 /// Empieza a presentar. `done` avisa de que se ha terminado.
@@ -184,12 +212,8 @@ pub fn start(
     if state.ended {
         return;
     }
-    let stage: Stage = glib::Object::new();
+    let stage = Stage::new(doc.slide_size.width / doc.slide_size.height.max(1.0));
     stage.set_focusable(true);
-    stage
-        .imp()
-        .ratio
-        .set(doc.slide_size.width / doc.slide_size.height.max(1.0));
     let ending = gtk::Label::new(Some(t!("End of the presentation. Click to exit.")));
     ending.add_css_class("show-end");
     ending.set_valign(gtk::Align::Start);
@@ -222,6 +246,10 @@ pub fn start(
         blank: Cell::new(false),
         last: Cell::new(None),
         moved: Cell::new((0.0, 0.0, 0.0)),
+        presenter: RefCell::default(),
+        began: Cell::new(now()),
+        swapped: Cell::new(false),
+        arranged: RefCell::default(),
     });
     let awake = parent.application().and_then(|app| {
         let cookie = app.inhibit(
@@ -231,15 +259,36 @@ pub fn start(
         );
         (cookie > 0).then_some((app, cookie))
     });
-    show.connect_input();
+    show.connect_input(&show.window, &show.stage);
     show.enter(show.state.borrow().slide, None, now());
     // El reloj de los fotogramas es el dueño de la presentación mientras la ventana existe.
     let clock = show.clone();
-    show.stage.add_tick_callback(move |_, _| {
+    let ticking = show.stage.add_tick_callback(move |_, _| {
         clock.tick(now());
         glib::ControlFlow::Continue
     });
+    // Se puede conectar, quitar o duplicar una pantalla a media presentación. GDK lo cuenta con
+    // varias señales y en momentos distintos: es más seguro mirar cómo han quedado.
+    let weak = Rc::downgrade(&show);
+    glib::timeout_add_local(Duration::from_millis(500), move || {
+        let Some(show) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if show.places() != *show.arranged.borrow() {
+            show.arrange();
+        }
+        glib::ControlFlow::Continue
+    });
+    let weak = Rc::downgrade(&show);
+    let ticking = Cell::new(Some(ticking));
     window.connect_close_request(move |_| {
+        if let Some(presenter) = weak.upgrade().and_then(|show| show.presenter.take()) {
+            presenter.window.destroy();
+        }
+        // El reloj y el lienzo se retienen el uno al otro: sin esto no se liberaría nada.
+        if let Some(ticking) = ticking.take() {
+            ticking.remove();
+        }
         if let Some((app, cookie)) = &awake {
             app.uninhibit(*cookie);
         }
@@ -247,8 +296,7 @@ pub fn start(
         glib::Propagation::Proceed
     });
     window.set_default_size(960, 540);
-    window.fullscreen();
-    window.present();
+    show.arrange();
 }
 
 fn now() -> f64 {
@@ -256,7 +304,58 @@ fn now() -> f64 {
 }
 
 impl Show {
-    fn connect_input(self: &Rc<Self>) {
+    /// Las pantallas. Dos que muestran lo mismo cuentan como una.
+    fn monitors(&self) -> Vec<gdk::Monitor> {
+        let display = gtk::prelude::WidgetExt::display(&self.window);
+        let list = display.monitors();
+        let mut monitors: Vec<_> = list.iter::<gdk::Monitor>().flatten().collect();
+        monitors.dedup_by_key(|m| m.geometry());
+        monitors
+    }
+
+    fn places(&self) -> Vec<gdk::Rectangle> {
+        self.monitors().iter().map(|m| m.geometry()).collect()
+    }
+
+    /// Reparte las pantallas: con dos, una es para el público y la otra para el orador.
+    fn arrange(self: &Rc<Self>) {
+        let monitors = self.monitors();
+        self.arranged.replace(self.places());
+        let home = self.window.transient_for().and_then(|parent| {
+            gtk::prelude::WidgetExt::display(&parent).monitor_at_surface(&parent.surface()?)
+        });
+        let known: Vec<_> = monitors
+            .iter()
+            .map(|m| {
+                let name = m.connector().unwrap_or_default();
+                let built_in = ["eDP", "LVDS", "DSI"].iter().any(|k| name.starts_with(k));
+                (built_in, Some(m) == home.as_ref())
+            })
+            .collect();
+        let Some((own, audience)) = presenter::screens(&known, self.swapped.get()) else {
+            if let Some(presenter) = self.presenter.take() {
+                presenter.window.destroy();
+            }
+            self.window.fullscreen();
+            self.window.present();
+            return;
+        };
+        self.window.fullscreen_on_monitor(&monitors[audience]);
+        self.window.present();
+        let presenter = self.presenter.borrow().clone();
+        let presenter = presenter.unwrap_or_else(|| Presenter::new(self));
+        presenter.window.fullscreen_on_monitor(&monitors[own]);
+        presenter.window.present();
+        self.presenter.replace(Some(presenter));
+    }
+
+    fn swap(self: &Rc<Self>) {
+        self.swapped.set(!self.swapped.get());
+        self.arrange();
+    }
+
+    /// Lo mismo vale en la ventana del público y en la del orador.
+    fn connect_input(self: &Rc<Self>, window: &gtk::Window, stage: &Stage) {
         let keys = gtk::EventControllerKey::new();
         let show = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, _| {
@@ -284,34 +383,39 @@ impl Show {
             }
             glib::Propagation::Stop
         });
-        self.window.add_controller(keys);
+        window.add_controller(keys);
 
         let click = gtk::GestureClick::new();
         click.set_button(0);
         let show = Rc::downgrade(self);
+        let on = stage.downgrade();
         click.connect_released(move |gesture, _, x, y| {
-            let Some(show) = show.upgrade() else { return };
+            let (Some(show), Some(stage)) = (show.upgrade(), on.upgrade()) else {
+                return;
+            };
             match gesture.current_button() {
                 gdk::BUTTON_SECONDARY => show.back(),
-                _ if show.follow(x, y) => {}
+                _ if show.follow(&stage, x, y) => {}
                 _ => show.forward(),
             }
         });
-        self.stage.add_controller(click);
+        stage.add_controller(click);
 
         let motion = gtk::EventControllerMotion::new();
         let show = Rc::downgrade(self);
+        let on = stage.downgrade();
         motion.connect_motion(move |_, x, y| {
-            let Some(show) = show.upgrade() else { return };
+            let (Some(show), Some(stage)) = (show.upgrade(), on.upgrade()) else {
+                return;
+            };
             let (lx, ly, _) = show.moved.get();
             if (x - lx).hypot(y - ly) > 2.0 {
                 show.moved.set((x, y, now()));
-                let link = show.link_at(x, y).is_some();
-                show.stage
-                    .set_cursor_from_name(Some(if link { "pointer" } else { "default" }));
+                let link = show.link_at(&stage, x, y).is_some();
+                stage.set_cursor_from_name(Some(if link { "pointer" } else { "default" }));
             }
         });
-        self.stage.add_controller(motion);
+        stage.add_controller(motion);
 
         let wheel = gtk::EventControllerScroll::new(
             gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
@@ -327,11 +431,16 @@ impl Show {
             }
             glib::Propagation::Stop
         });
-        self.stage.add_controller(wheel);
+        stage.add_controller(wheel);
     }
 
-    fn link_at(&self, x: f64, y: f64) -> Option<deckcraft_engine::model::text::Hyperlink> {
-        let page = self.stage.page();
+    fn link_at(
+        &self,
+        stage: &Stage,
+        x: f64,
+        y: f64,
+    ) -> Option<deckcraft_engine::model::text::Hyperlink> {
+        let page = stage.page();
         let k = self.doc.slide_size.width / f64::from(page.width()).max(1.0);
         let p = Point::new((x - f64::from(page.x())) * k, (y - f64::from(page.y())) * k);
         self.links
@@ -342,11 +451,11 @@ impl Show {
             .map(|l| l.link.clone())
     }
 
-    fn follow(self: &Rc<Self>, x: f64, y: f64) -> bool {
+    fn follow(self: &Rc<Self>, stage: &Stage, x: f64, y: f64) -> bool {
         if self.state.borrow().ended {
             return false;
         }
-        let Some(link) = self.link_at(x, y) else {
+        let Some(link) = self.link_at(stage, x, y) else {
             return false;
         };
         let from = self.state.borrow().slide;
@@ -451,9 +560,7 @@ impl Show {
     }
 
     fn size(&self) -> u32 {
-        (f64::from(self.stage.page().width()) * f64::from(self.stage.scale_factor()))
-            .round()
-            .max(1.0) as u32
+        self.stage.pixels()
     }
 
     fn tick(self: &Rc<Self>, time: f64) {
@@ -481,8 +588,17 @@ impl Show {
             self.advance(time);
             self.slide_picture(time)
         };
-        self.stage.imp().picture.replace(picture);
-        self.stage.queue_draw();
+        let presenter = self.presenter.borrow().clone();
+        if let Some(presenter) = presenter {
+            // Con la pantalla en negro, el orador sigue viendo su diapositiva.
+            let own = if self.blank.get() && !ended {
+                self.slide_picture(time)
+            } else {
+                picture.clone()
+            };
+            presenter.update(self, own, time);
+        }
+        self.stage.set_picture(picture);
     }
 
     /// Termina el paso en curso o pasa de diapositiva si tiene un tiempo fijado.
