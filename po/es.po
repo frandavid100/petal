@@ -321,9 +321,6 @@ msgstr "Usar en todas"
 msgid "Font"
 msgstr "Tipo de letra"
 
-msgid "Size"
-msgstr "Tamaño"
-
 msgid "Strikethrough"
 msgstr "Tachado"
 
@@ -516,9 +513,6 @@ msgstr "No se ha podido exportar el PDF"
 msgid "Print…"
 msgstr "Imprimir…"
 
-msgid "Print"
-msgstr "Imprimir"
-
 msgid "Presentation sent to print"
 msgstr "Presentación enviada a imprimir"
 
@@ -539,9 +533,6 @@ msgstr "Archivo"
 
 msgid "Editing"
 msgstr "Edición"
-
-msgid "View"
-msgstr "Vista"
 
 msgid "Type Text"
 msgstr "Escribir texto"
@@ -713,3 +704,201 @@ msgstr "El archivo ya no está en su carpeta."
 
 msgid "This test version can still lose some content when saving."
 msgstr "Esta versión de prueba todavía puede perder parte del contenido al guardar."
+
+msgid "Accessibility"
+msgstr "Accesibilidad"
+
+msgid "Add"
+msgstr "Añadir"
+
+msgid "Add them from the ⋮ menu of the bottom bar"
+msgstr "Se añaden desde el menú ⋮ de la barra inferior"
+
+msgid "Add to Dictionary"
+msgstr "Añadir al diccionario"
+
+msgid "Added Slide"
+msgstr "Diapositiva añadida"
+
+msgid "Apply"
+msgstr "Aplicar"
+
+msgid "Changed Slide"
+msgstr "Diapositiva cambiada"
+
+msgid "Chart"
+msgstr "Gráfico"
+
+msgid "Charts"
+msgstr "Gráficos"
+
+msgid "Comments"
+msgstr "Comentarios"
+
+msgid "Comment…"
+msgstr "Comentario…"
+
+msgid "Compare with an Earlier Version"
+msgstr "Comparar con una versión anterior"
+
+msgid "Could not open the Templates folder."
+msgstr "No se ha podido abrir la carpeta de plantillas."
+
+msgid "Deleted Slide"
+msgstr "Diapositiva eliminada"
+
+msgid "Describe…"
+msgstr "Describir…"
+
+msgid "Differences"
+msgstr "Diferencias"
+
+msgid "Ignore"
+msgstr "Ignorar"
+
+msgid "Interface"
+msgstr "Interfaz"
+
+msgid "It may be misspelled"
+msgstr "Puede tener una falta"
+
+msgid "Keep"
+msgstr "Conservar"
+
+msgid "New Comment"
+msgstr "Comentario nuevo"
+
+msgid "No Accessibility Issues"
+msgstr "Sin avisos de accesibilidad"
+
+msgid "No Comments"
+msgstr "No hay comentarios"
+
+msgid "No Differences"
+msgstr "Sin diferencias"
+
+msgid "No Misspellings"
+msgstr "No hay faltas"
+
+msgid "Object without a description"
+msgstr "Objeto sin descripción"
+
+msgid "Remove"
+msgstr "Quitar"
+
+msgid "Reopen"
+msgstr "Reabrir"
+
+msgid "Repeated word"
+msgstr "Palabra repetida"
+
+msgid "Resolve"
+msgstr "Resolver"
+
+msgid "Restore"
+msgstr "Recuperar"
+
+msgid "Slide without a title"
+msgstr "Diapositiva sin título"
+
+msgid "Slide {number}"
+msgstr "Diapositiva {number}"
+
+msgid "Spelling"
+msgstr "Ortografía"
+
+msgid "Suggestion: {word}"
+msgstr "Sugerencia: {word}"
+
+msgid "Table without a header row"
+msgstr "Tabla sin fila de encabezado"
+
+msgid "Tables"
+msgstr "Tablas"
+
+msgid "Text hard to read on its background"
+msgstr "Texto difícil de leer sobre su fondo"
+
+msgid "The description is a file name"
+msgstr "La descripción es el nombre de un archivo"
+
+msgid "The link text doesn’t say where it leads"
+msgstr "El texto del enlace no dice adónde lleva"
+
+msgid "The reading order may not match the slide"
+msgstr "El orden de lectura puede no coincidir con el de la diapositiva"
+
+msgid "The recovery copy is damaged."
+msgstr "La copia de recuperación está dañada."
+
+msgid "There is no Templates folder."
+msgstr "No hay ninguna carpeta de plantillas."
+
+msgid "They are listed as you correct these."
+msgstr "Aparecen al corregir estas."
+
+msgid "Titles"
+msgstr "Títulos"
+
+msgid "added"
+msgstr "añadido"
+
+msgid "animations"
+msgstr "animaciones"
+
+msgid "background"
+msgstr "fondo"
+
+msgid "deleted"
+msgstr "eliminado"
+
+msgid "flipped"
+msgstr "reflejado"
+
+msgid "formatting"
+msgstr "formato"
+
+msgid "image"
+msgstr "imagen"
+
+msgid "layout"
+msgstr "diseño"
+
+msgid "moved"
+msgstr "movido"
+
+msgid "order of objects"
+msgstr "orden de los objetos"
+
+msgid "properties"
+msgstr "propiedades"
+
+msgid "resized"
+msgstr "cambio de tamaño"
+
+msgid "rotated"
+msgstr "girado"
+
+msgid "shape"
+msgstr "forma"
+
+msgid "speaker notes"
+msgstr "notas del orador"
+
+msgid "text"
+msgstr "texto"
+
+msgid "text formatting"
+msgstr "formato del texto"
+
+msgid "transition"
+msgstr "transición"
+
+msgid "was hidden"
+msgstr "estaba oculta"
+
+msgid "wasn’t hidden"
+msgstr "no estaba oculta"
+
+msgid "{count} more words"
+msgstr "{count} palabras más"

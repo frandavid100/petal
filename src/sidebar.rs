@@ -164,10 +164,14 @@ impl Sidebar {
             let (Some(list), Some(row)) = (list.upgrade(), row.upgrade()) else {
                 return;
             };
+            // La lista está dentro del panel, que es quien la desplaza, debajo de su selector.
             let scroll = list
                 .ancestor(gtk::ScrolledWindow::static_type())
                 .and_downcast::<gtk::ScrolledWindow>();
-            if let (Some(scroll), Some(at)) = (scroll, row.compute_bounds(&list)) {
+            let page = list
+                .ancestor(gtk::Viewport::static_type())
+                .and_then(|view| view.first_child());
+            if let (Some(scroll), Some(at)) = (scroll, page.and_then(|p| row.compute_bounds(&p))) {
                 scroll
                     .vadjustment()
                     .clamp_page(f64::from(at.y()), f64::from(at.y() + at.height()));

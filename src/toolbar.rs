@@ -414,6 +414,8 @@ impl Toolbar {
                 &Self::arrange_menu(),
                 Some("arrange.align"),
             ),
+            Self::action("comment", icons::COMMENT, t!("Comment…"), "deck.comment")
+                .placed(Placement::More),
         ];
         vec![
             Group::new(t!("Text"), text),

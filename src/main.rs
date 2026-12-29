@@ -1,5 +1,6 @@
 //! Petal: presentaciones para GNOME sobre el motor de DeckCraft.
 mod canvas;
+mod compare;
 mod drawing;
 mod engine;
 mod files;
@@ -7,9 +8,14 @@ mod history;
 mod i18n;
 mod print;
 mod recent;
+mod recovery;
+mod review;
 mod search;
 mod show;
 mod sidebar;
+mod spelling;
+mod start;
+mod structure;
 mod tab;
 mod theme;
 mod toolbar;
@@ -89,6 +95,7 @@ fn main() -> glib::ExitCode {
         );
         gtk::Window::set_default_icon_name(APP_ID);
         theme::restore();
+        recovery::start();
         let quit = gio::SimpleAction::new("quit", None);
         quit.connect_activate(|_, _| {
             glib::spawn_future_local(window::Window::quit());
@@ -101,5 +108,7 @@ fn main() -> glib::ExitCode {
         window.window.present();
         window.open(list.iter().filter_map(|f| f.path()).collect());
     });
-    app.run()
+    let code = app.run();
+    recovery::finish();
+    code
 }
