@@ -461,7 +461,10 @@ impl Show {
         }
         let under = self.under(at);
         if matches!(under.pick, Pick::Nothing) {
-            return self.forward();
+            if hits::click_advances(&self.doc, &self.state.borrow()) {
+                self.forward();
+            }
+            return;
         }
         self.keep();
         let from = self.state.borrow().slide;
