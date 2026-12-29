@@ -36,3 +36,6 @@ button.table-cell.marked { background: @accent_bg_color; }
 .unsaved-mark { padding: 0; }
 .document-title windowtitle .title, .document-title windowtitle .subtitle { padding: 0 6px; }
 button.shape-cell { padding: 2px; min-width: 0; min-height: 0; }
+
+.animations { background: none; }
+.animations > row { padding: 4px 8px 4px 4px; border-radius: 6px; }

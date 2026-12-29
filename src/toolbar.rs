@@ -14,7 +14,7 @@ use gtk::{gio, glib, prelude::*};
 use posy_ui::{ElementMenu, Group, Page, Palette, Placement, Tool, Toolbar as Bar, icons};
 use serde_json::{Value, json};
 
-use crate::{colors, engine, preferences, sidebar, t, ui};
+use crate::{animations::Animations, colors, engine, preferences, sidebar, t, ui};
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
 
@@ -86,6 +86,11 @@ fn shape_label(preset: &str) -> &'static str {
     }
 }
 
+/// El nombre de una forma, si es de las que se ofrecen.
+pub fn known_shape(preset: &str) -> Option<&'static str> {
+    SHAPES.contains(&preset).then(|| shape_label(preset))
+}
+
 /// Un botón de estado que refleja el documento: pulsarlo manda la orden, y el documento
 /// decide si queda pulsado.
 struct Toggle {
@@ -109,6 +114,7 @@ pub struct Toolbar {
     uid: Cell<u64>,
     bar: OnceCell<Rc<Bar>>,
     run: Run,
+    pub animations: Rc<Animations>,
     syncing: Rc<Cell<bool>>,
     toggles: RefCell<Vec<Toggle>>,
     /// Lo que solo se puede usar cuando la orden lo está.
@@ -145,6 +151,7 @@ impl Toolbar {
         let this = Rc::new(Self {
             uid: Cell::new(uid),
             bar: OnceCell::new(),
+            animations: Animations::new(uid, run.clone()),
             run,
             syncing: Rc::default(),
             toggles: RefCell::default(),
@@ -440,6 +447,12 @@ impl Toolbar {
                 "petal-arrange-symbolic",
                 &Self::arrange_menu(),
                 Some("arrange.align"),
+            ),
+            self.menu(
+                "animation",
+                "petal-animation-symbolic",
+                &self.animations.menu,
+                None,
             ),
             Self::action("comment", icons::COMMENT, t!("Comment…"), "deck.comment")
                 .placed(Placement::More),
@@ -928,6 +941,7 @@ impl Toolbar {
 
     pub fn set_document(&self, uid: u64) {
         self.uid.set(uid);
+        self.animations.set_document(uid);
     }
 
     /// Pone cada control como está el documento, sin mandar nada.
@@ -1025,6 +1039,7 @@ impl Toolbar {
         self.textbox
             .set_active(engine::session(|s| s.tool.kind == ToolKind::TextBox));
         self.syncing.set(false);
+        self.animations.sync();
     }
 }
 
