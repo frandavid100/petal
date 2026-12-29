@@ -1,7 +1,6 @@
 //! Petal: presentaciones para GNOME sobre el motor de DeckCraft.
 mod canvas;
 mod colors;
-mod compare;
 mod drawing;
 mod engine;
 mod files;
@@ -16,7 +15,6 @@ mod review;
 mod search;
 mod show;
 mod sidebar;
-mod spelling;
 mod start;
 mod structure;
 mod tab;
