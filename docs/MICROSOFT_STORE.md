@@ -55,6 +55,7 @@ Petal es un proyecto independiente, sin relación con Microsoft. PowerPoint es u
 1. Escribe directamente en la diapositiva
 2. Crea gráficos y edita los que ya trae un archivo
 3. Escribe en las tablas, con tema claro u oscuro
+4. Combina formas y texto
 
 ## Ficha en inglés
 
@@ -92,3 +93,4 @@ Petal is an independent project, not related to Microsoft. PowerPoint is a trade
 1. Write directly on the slide
 2. Create charts and edit the ones a file already has
 3. Write in tables, in light or dark style
+4. Combine shapes and text
