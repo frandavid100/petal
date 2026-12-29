@@ -7,7 +7,7 @@ use std::{
 };
 
 use adw::prelude::*;
-use deckcraft_engine::model::Presentation;
+use deckcraft_engine::model::{PhType, Presentation, ShapeId};
 use gtk::{gdk, gio, glib};
 use posy_ui::{
     History, Search, Sidebar as Panel, View, Zoom,
@@ -20,7 +20,7 @@ use crate::{
     canvas::Canvas,
     engine, files,
     history::{self, Repeat},
-    recent,
+    placeholder, recent,
     review::{self, Reviewer},
     search,
     sidebar::{self, Sidebar},
@@ -132,6 +132,16 @@ impl Tab {
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
+            let reveal = gio::SimpleAction::new("reveal", Some(glib::VariantTy::STRING));
+            reveal.connect_activate({
+                let weak = weak.clone();
+                move |_, id| {
+                    if let (Some(tab), Some(id)) = (weak.upgrade(), id.and_then(|v| v.str())) {
+                        tab.reviewer.reveal(&tab, id);
+                    }
+                }
+            });
+            group.add_action(&reveal);
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
@@ -608,7 +618,19 @@ impl Tab {
         if command.is_empty() {
             self.canvas.grab_focus();
         } else {
-            match engine::run(self.uid.get(), command, params.clone()) {
+            let uid = self.uid.get();
+            let kind = match command {
+                "insert.table" => Some(PhType::Table),
+                "insert.picture" => Some(PhType::Picture),
+                _ => None,
+            };
+            let spot = kind.and_then(|kind| placeholder::find(uid, kind));
+            let result = engine::run(uid, command, params.clone());
+            if let (Some(spot), Ok(new)) = (spot, &result) {
+                let id = new["id"].as_u64().unwrap_or(0) as u32;
+                placeholder::fill(uid, spot, ShapeId(id));
+            }
+            match result {
                 Err(error) => self.refuse(&error),
                 // Una tabla nueva queda lista para escribir en su primera celda.
                 Ok(new) if command == "insert.table" => {
@@ -642,6 +664,7 @@ impl Tab {
         self.pending.set(false);
         let uid = self.uid.get();
         self.canvas.refresh();
+        self.canvas.show_pins();
         self.sidebar.sync();
         self.toolbar.sync();
         for (action, command) in &self.gates {
