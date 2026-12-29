@@ -723,7 +723,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 [[package]]
 name = "deckcraft-anim"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "deckcraft-geom",
  "deckcraft-model",
@@ -733,7 +733,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-color"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft-drawingml",
 ]
@@ -741,7 +741,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-engine"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "chrono",
  "craft-metafile",
@@ -770,7 +770,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-fonts"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft",
  "epaint_default_fonts",
@@ -784,7 +784,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-format"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft-deckcraft-format",
  "craft-rtf",
@@ -794,7 +794,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-geom"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft-drawingml",
  "kurbo",
@@ -804,7 +804,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-media"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft-audio",
  "craft-media",
@@ -818,7 +818,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-model"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft-drawingml",
  "deckcraft-color",
@@ -832,7 +832,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-pdf"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft-pdf",
  "deckcraft-fonts",
@@ -849,7 +849,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-ppt"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "deckcraft-color",
  "deckcraft-geom",
@@ -862,7 +862,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-pptx"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft-audio",
  "craft-cfb",
@@ -879,7 +879,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-render"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "craft-metafile",
  "deckcraft-anim",
@@ -899,7 +899,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-text"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=434f064ac60843baca68c3165d63eb6d8bedeb10#434f064ac60843baca68c3165d63eb6d8bedeb10"
+source = "git+https://github.com/frandavid100/deckcraft?rev=95fd9b2ee50b67b2cafb560de8cde2728e6e0cae#95fd9b2ee50b67b2cafb560de8cde2728e6e0cae"
 dependencies = [
  "chrono",
  "craft",
@@ -2454,7 +2454,7 @@ dependencies = [
 [[package]]
 name = "posy-ui"
 version = "0.1.0"
-source = "git+https://github.com/frandavid100/posy-ui?rev=368f15df3c31350bb49bc9f4de3d77a520eeb614#368f15df3c31350bb49bc9f4de3d77a520eeb614"
+source = "git+https://github.com/frandavid100/posy-ui?rev=da015325ae750dd0e9bb583376e5d371108386e4#da015325ae750dd0e9bb583376e5d371108386e4"
 dependencies = [
  "gtk4",
  "libadwaita",

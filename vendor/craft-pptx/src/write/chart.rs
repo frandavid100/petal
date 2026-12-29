@@ -10,9 +10,9 @@ use craft_xml::Local;
 
 use crate::chart::{Chart, ChartPart, ChartRel};
 
-/// A fresh name for a kept part: `ppt/<folder>/keptN.<ext>`. The writer generates no `kept…`
-/// names and `n` is unique within the package, so a kept part never lands on (or duplicates) a
-/// part the writer makes, whatever the source file called it.
+/// A fresh name for a kept part: `ppt/<folder>/keptN.<ext>`, or `themeOverrideN.xml` for a theme.
+/// The writer generates no such names and `n` is unique within the package, so a kept part never
+/// lands on (or duplicates) a part the writer makes, whatever the source file called it.
 fn kept_name(original: &str, n: u32) -> String {
     let norm = craft_opc::normalize(original);
     let area = norm.split('/').nth(1).unwrap_or("embeddings");
@@ -23,6 +23,10 @@ fn kept_name(original: &str, n: u32) -> String {
         .map(|(_, e)| e)
         .filter(|e| !e.is_empty() && e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or("bin");
+    if area == "theme" {
+        // Known by its name when the file is read again.
+        return format!("ppt/theme/themeOverride{n}.xml");
+    }
     format!("ppt/{area}/kept{n}.{ext}")
 }
 

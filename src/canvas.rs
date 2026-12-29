@@ -22,6 +22,7 @@ use crate::{
     drawing::{self, Lane},
     engine,
     motion::{self, Motion},
+    pins::{self, Pin},
 };
 
 /// Espacio alrededor de la diapositiva, donde se ven los objetos que se salen de ella.
@@ -71,6 +72,7 @@ pub struct Inner {
     blink: Cell<Option<i64>>,
     shown: Cell<bool>,
     ticking: Cell<bool>,
+    pins: RefCell<Vec<(Pin, gtk::Button)>>,
     pointer: Cell<(f64, f64)>,
     click: Cell<(u32, f64, f64, u32)>,
 }
@@ -100,6 +102,9 @@ impl ObjectImpl for Inner {
     }
 
     fn dispose(&self) {
+        for (_, button) in self.pins.take() {
+            button.unparent();
+        }
         if let Some(input) = self.input.take() {
             input.set_client_widget(None::<&gtk::Widget>);
         }
@@ -121,8 +126,14 @@ impl WidgetImpl for Inner {
         (size, size, -1, -1)
     }
 
-    fn size_allocate(&self, _width: i32, _height: i32, _baseline: i32) {
+    fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
         self.obj().place();
+        let view = self.obj().to_widget();
+        engine::read(self.uid.get(), |d| {
+            for (pin, button) in self.pins.borrow().iter() {
+                pins::allocate(button, pin.place(d, |p| view * p), (width, height));
+            }
+        });
         // El menú contextual cuelga del lienzo: GTK deja su colocación en manos de este.
         let mut child = self.obj().first_child();
         while let Some(widget) = child {
@@ -135,6 +146,9 @@ impl WidgetImpl for Inner {
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
         self.obj().draw(snapshot);
+        for (_, button) in self.pins.borrow().iter() {
+            self.obj().snapshot_child(button, snapshot);
+        }
     }
 }
 
@@ -277,6 +291,30 @@ impl Canvas {
     fn to_widget(&self) -> Affine {
         let (ox, oy) = self.imp().origin.get();
         Affine::translate(Vec2::new(ox, oy)) * Affine::scale(self.imp().scale.get())
+    }
+
+    /// Pone al día las marcas de los comentarios.
+    pub fn show_pins(&self) {
+        let pins = engine::read(self.imp().uid.get(), pins::of).unwrap_or_default();
+        let mut shown = self.imp().pins.borrow_mut();
+        if !shown.iter().map(|(pin, _)| pin).eq(&pins) {
+            for (_, button) in shown.drain(..) {
+                button.unparent();
+            }
+            for pin in pins {
+                let button = pin.button();
+                button.set_parent(self);
+                shown.push((pin, button));
+            }
+        }
+        drop(shown);
+        self.place_pins();
+    }
+
+    fn place_pins(&self) {
+        if !self.imp().pins.borrow().is_empty() {
+            self.queue_allocate();
+        }
     }
 
     // --- Dibujo ---------------------------------------------------------------------------
@@ -638,6 +676,12 @@ impl Canvas {
             #[weak(rename_to = canvas)]
             self,
             move |gesture, x, y| {
+                // Pulsar la marca de un comentario no cambia lo elegido.
+                let at = canvas.pick(x, y, gtk::PickFlags::DEFAULT);
+                if at.is_some_and(|widget| widget != canvas) {
+                    gesture.set_state(gtk::EventSequenceState::Denied);
+                    return;
+                }
                 canvas.grab_focus();
                 let imp = canvas.imp();
                 let time = gesture.current_event_time();
@@ -673,6 +717,7 @@ impl Canvas {
                     canvas.set_cursor_from_name(Some("move"));
                 }
                 canvas.refresh();
+                canvas.place_pins();
             }
         ));
         drag.connect_drag_end(glib::clone!(

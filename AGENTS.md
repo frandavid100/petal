@@ -18,9 +18,11 @@
 | `recent.rs`, `theme.rs`, `preferences.rs` | Presentaciones recientes, tema claro u oscuro y lo que se recuerda |
 | `start.rs`, `recovery.rs` | Inicio: plantillas y copias de recuperación, que se guardan cada 30 segundos |
 | `structure.rs` | Estructura: secciones, títulos, tablas, imágenes y gráficos |
-| `review.rs`, `spelling.rs`, `compare.rs` | Revisión: comentarios, ortografía, accesibilidad y comparar con otra versión |
+| `review.rs` | Revisión: comentarios, ortografía, accesibilidad y comparar con otra versión |
 | `canvas.rs` | Lienzo: dibujo, ratón, teclado |
+| `pins.rs` | Marcas de los comentarios sobre la diapositiva |
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
+| `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |

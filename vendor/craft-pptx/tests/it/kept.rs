@@ -146,6 +146,8 @@ fn an_unchanged_chart_keeps_its_own_theme() {
     assert_eq!(behind(&out, "package"), b"the workbook");
     let rels = rels_of(&out, "ppt/charts/chart1.xml");
     assert!(rels.list.iter().any(|r| r.external && r.target_raw.contains("Children's")), "a link with an apostrophe");
+    // And finds it again on the next save.
+    assert_eq!(behind(&export(&import(&out)), "themeOverride"), b"<a:themeOverride/>");
 }
 
 #[test]
