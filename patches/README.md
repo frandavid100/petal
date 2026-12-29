@@ -48,6 +48,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/bar-series-order` | El orden de las series en las barras horizontales y en la leyenda de al lado | deckcraft |
 | espera a deckcraft 255 y 2828 | Los gráficos dibujados como dice su archivo: relieve, porciones separadas, colores, sitio y letra de cada parte, etiquetas, trazos y niveles de categorías | deckcraft |
 | `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
+| `fix/spelling-units` | La ortografía: ni letras sueltas ni unidades tras un número («20 m») son faltas, y ninguna sugerencia está vacía | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
