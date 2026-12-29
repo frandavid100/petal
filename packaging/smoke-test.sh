@@ -64,7 +64,9 @@ assert text == ["Prueba", "Una frase corriente editada"], text
 print("Guardado:", text)
 FIN
 }
+# Sin gestor de ventanas en marcha, la ventana sale en otro sitio y sin el teclado.
 openbox &
+timeout 30 sh -c 'until xdotool get_desktop; do sleep 0.2; done' >/dev/null 2>&1
 start "$deck"
 use dist-captura.png
 check "$deck"
