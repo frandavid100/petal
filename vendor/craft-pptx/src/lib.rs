@@ -496,6 +496,8 @@ pub struct Shape {
     /// layout gives, as a group of shapes without an id. Only for showing it; a save writes the
     /// graphic as it came.
     ///
+    /// On a chart: what was drawn over it (`c:userShapes`), which the chart keeps as a part.
+    ///
     /// On a shape with an equation: the picture of the whole shape that the file has for programs
     /// that can't lay out equations, as a shape filled with it. Its text and its size are those it
     /// is a picture of: once the shape has others, it is out of date.

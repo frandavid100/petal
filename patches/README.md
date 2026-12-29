@@ -42,6 +42,11 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | espera a que acepten `fix/compare-pptx` | Comparar: los nombres internos de las imágenes de un gráfico no son un cambio | deckcraft |
 | `fix/new-table-style` | Las tablas nuevas, con la definición del estilo que trae el archivo | deckcraft |
 | `fix/placeholder-outline` | Los marcadores de una diapositiva nueva, con la forma que tienen en su diseño | deckcraft |
+| `fix/chart-title-without-text` | El título automático de un gráfico: el nombre de su serie, no «Chart Title» | craft-libs |
+| `fix/chart-category-levels` | Los nombres de las categorías en varios niveles, que se corrían de sitio si faltaba uno | craft-libs |
+| `fix/pptx-chart-shapes` | Los textos y flechas puestos encima de un gráfico, que no se veían (va encima de `fix/pptx-diagram-layout`) | craft-libs y deckcraft |
+| `fix/bar-series-order` | El orden de las series en las barras horizontales y en la leyenda de al lado | deckcraft |
+| espera a deckcraft 255 y 2828 | Los gráficos dibujados como dice su archivo: relieve, porciones separadas, colores, sitio y letra de cada parte, etiquetas, trazos y niveles de categorías | deckcraft |
 | `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
