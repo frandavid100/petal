@@ -173,8 +173,11 @@ function Open-Example([string]$Language, [string]$Path, [string]$Theme) {
 }
 function Close-Example { Get-Process petal | Stop-Process -Force; Start-Sleep 2; Remove-Item "$private\recovery" -Recurse -Force -ErrorAction SilentlyContinue }
 foreach ($language in 'en', 'es') {
-    $name = @{ en = 'Greener streets'; es = 'Calles más verdes' }[$language]
-    $path = Join-Path $documents "$name.pptx"
+    $name = @{ en = 'Greener streets'; es = 'Calles verdes' }[$language]
+    # Una carpeta corta: la ruta sale debajo del título.
+    $folder = @{ en = 'C:\Presentations'; es = 'C:\Presentaciones' }[$language]
+    New-Item $folder -ItemType Directory -Force | Out-Null
+    $path = Join-Path $folder "$name.pptx"
     Copy-Item "$Samples\$language.pptx" $path
     Open-Example $language $path 'light'
     [Shell]::Click(560, 390); Start-Sleep 1
@@ -184,6 +187,10 @@ foreach ($language in 'en', 'es') {
     [Shell]::Click(920, 470); Start-Sleep 1
     [Shell]::Move(1590, 450); Start-Sleep 2
     Save-Screen "ficha-$language-2"
+    Send '{ESC}'; Send '{PGUP}' 2
+    [Shell]::Click(178, 837); Start-Sleep 5
+    [Shell]::Move(1590, 450); Start-Sleep 2
+    Save-Screen "ficha-$language-4"
     Close-Example
     Open-Example $language $path 'dark'
     Send '{PGDN}'; Send '{PGDN}'; Send '{PGDN}' 2
