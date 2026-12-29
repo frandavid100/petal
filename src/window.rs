@@ -13,7 +13,7 @@ use posy_ui::{
 };
 use serde_json::json;
 
-use crate::{APP_ID, engine, files, print, recent, show, start, t, tab::Tab};
+use crate::{APP_ID, engine, files, losses, print, recent, show, start, t, tab::Tab};
 
 thread_local! {
     static WINDOWS: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
@@ -495,8 +495,7 @@ impl Window {
             Ok(opened) => {
                 let tab = self.place(opened.uid);
                 recent::remember(&path);
-                tab.original.replace(Some(path));
-                tab.update();
+                tab.set_original(Some(path));
                 if opened.lost > 0 {
                     tab.toast(t!("Some slides couldn’t be read and are missing."));
                 } else if opened.damaged {
@@ -529,8 +528,8 @@ impl Window {
         });
     }
 
-    /// Guarda y dice si quedó guardada. Un archivo abierto nunca se sobrescribe: el motor
-    /// todavía pierde algunas cosas al guardar, así que la primera vez se hace una copia.
+    /// Guarda y dice si quedó guardada. Si el archivo abierto perdería algo, la primera vez
+    /// pregunta antes de escribir encima.
     async fn save(self: &Rc<Self>, tab: &Rc<Tab>, mut choose: bool) -> bool {
         loop {
             match self.try_save(tab, choose).await {
@@ -543,15 +542,26 @@ impl Window {
     /// Un intento de guardar. Nada si ha fallado y hay que elegir otro sitio.
     async fn try_save(self: &Rc<Self>, tab: &Rc<Tab>, choose: bool) -> Option<bool> {
         let original = tab.original.borrow().clone();
+        // Sin ruta en el motor, el archivo está dañado: ese no se sobrescribe nunca.
         let current = engine::read(tab.uid.get(), |d| d.path.clone())
             .flatten()
-            .filter(|_| original.is_none());
-        let path = match current {
-            Some(path) if !choose => PathBuf::from(path),
-            current => {
-                if original.is_some() && !choose && !self.explain_copy().await {
-                    return Some(false);
+            .map(PathBuf::from)
+            .filter(|path| files::is_writable(path));
+        let mut choose = choose || current.is_none();
+        if original.is_some() && !choose {
+            let lost = tab.lost().await;
+            if !lost.is_empty() {
+                let reason = losses::reason();
+                match dialogs::ask_losses(&self.window, reason, &lost, true).await {
+                    Losses::Cancel => return Some(false),
+                    Losses::Copy => choose = true,
+                    Losses::Overwrite => {}
                 }
+            }
+        }
+        let path = match current.clone() {
+            Some(path) if !choose => path,
+            _ => {
                 let name = match &original {
                     Some(original) => files::copy_name(original),
                     None => format!("{}.pptx", tab.stem()),
@@ -567,7 +577,7 @@ impl Window {
                     .build();
                 let folder = original
                     .clone()
-                    .or(current.map(PathBuf::from))
+                    .or(current.clone())
                     .and_then(|p| p.parent().map(gio::File::for_path));
                 dialog.set_initial_folder(folder.as_ref());
                 let Ok(file) = dialog.save_future(Some(&self.window)).await else {
@@ -579,14 +589,14 @@ impl Window {
                 files::with_extension(path, "pptx", &files::WRITABLE)
             }
         };
-        if original.as_ref().is_some_and(|o| same_file(o, &path)) {
+        let same = original.as_ref().is_some_and(|o| same_file(o, &path));
+        if choose && same && (current.is_none() || !tab.lost().await.is_empty()) {
             tab.toast(t!("Choose another name to keep the original intact."));
             return Some(false);
         }
         match files::save(tab.uid.get(), path.clone()).await {
             Ok(()) => {
-                tab.original.replace(None);
-                tab.update();
+                tab.set_original(None);
                 recent::remember(&path);
                 Some(true)
             }
@@ -597,11 +607,6 @@ impl Window {
                 (!elsewhere).then_some(false)
             }
         }
-    }
-
-    async fn explain_copy(&self) -> bool {
-        let reason = t!("This test version can still lose some content when saving.");
-        dialogs::ask_losses(&self.window, reason, &[], false).await == Losses::Copy
     }
 
     /// ¿Se puede cerrar la pestaña? Pregunta si hay cambios sin guardar.

@@ -2,7 +2,7 @@
 
 Presentaciones para GNOME. Abre y edita archivos de PowerPoint con una interfaz sencilla, hermana de [Leaf](https://github.com/frandavid100/leaf).
 
-Es una versión de prueba. El motor todavía pierde algunas cosas al guardar, así que Petal nunca escribe sobre el archivo que abres: guarda una copia.
+Es una versión de prueba. Al abrir un archivo, Petal lo compara con lo que escribiría en su lugar. Si guardar encima perdería algo, lo avisa y ofrece guardar una copia.
 
 ## Compilar
 

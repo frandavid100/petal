@@ -2571,6 +2571,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "posy-ui",
+ "quick-xml",
  "roxmltree",
  "serde_json",
  "zip",
