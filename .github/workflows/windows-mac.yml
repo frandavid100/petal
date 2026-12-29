@@ -4,6 +4,11 @@
 name: Petal para Windows y Mac
 on:
   workflow_dispatch:
+    inputs:
+      system:
+        description: Para qué sistema (a veces GitHub tarda en tener un Mac libre)
+        type: choice
+        options: [los dos, windows, mac]
   pull_request:
     paths:
       - .github/workflows/windows-mac.yml
@@ -16,7 +21,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-mac-${{ github.ref }}
+  group: windows-mac-${{ github.ref }}-${{ inputs.system }}
   cancel-in-progress: true
 env:
   # Para ver la ventana sin bajar el artefacto.
@@ -41,6 +46,7 @@ jobs:
           retention-days: 5
 
   windows:
+    if: inputs.system != 'mac'
     needs: common
     runs-on: windows-2022
     timeout-minutes: 120
@@ -133,6 +139,7 @@ jobs:
             dist/VERSION
 
   mac:
+    if: inputs.system != 'windows'
     needs: common
     runs-on: macos-15
     timeout-minutes: 120

@@ -28,15 +28,17 @@ jobs:
           jq -e '.conclusion == "success" and .head_branch == "main" and .event == "workflow_dispatch"
             and .path == ".github/workflows/windows-mac.yml"' run.json
           echo "SOURCE=$(jq -r .head_sha run.json)" >> "$GITHUB_ENV"
-          for system in windows mac; do
-            gh run download "$RUN" --name "petal-$system" --dir "$system"
-            (cd "$system" && sha256sum --check SHA256SUMS)
+          # Puede ser de los dos sistemas o solo de uno.
+          gh run download "$RUN" --pattern 'petal-*' --dir packages
+          for folder in packages/petal-*; do
+            (cd "$folder" && sha256sum --check SHA256SUMS)
           done
       - name: Publicar sus paquetes
         run: |
           publish() {
-            local version base
-            version=$(cat "$1/VERSION")
+            local version base files=packages/petal-$1
+            [ -d "$files" ] || return 0
+            version=$(cat "$files/VERSION")
             base=${version%-*.*}
             {
               cat "$1.md"
@@ -47,9 +49,9 @@ jobs:
           Same program as [Petal $base](https://github.com/$GH_REPO/releases/tag/v$base) for Linux. Versions for this system are occasional and do not arrive by themselves.
           FIN
             } > notes.md
-            rm "$1/VERSION"
+            rm "$files/VERSION"
             gh release create "v$version" --prerelease --latest=false --target "$SOURCE" \
-              --title "Petal $base for $2" --notes-file notes.md -- "$1"/*
+              --title "Petal $base for $2" --notes-file notes.md -- "$files"/*
           }
           cat > windows.md <<'FIN'
           For Windows 10 and 11 on x86_64. Download the file ending in `setup.exe` and open it; it does not need administrator rights. Or extract the ZIP and open `bin\petal.exe`. Nothing else has to be installed.
