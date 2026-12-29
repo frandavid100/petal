@@ -12,6 +12,7 @@
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
 - Windows y Mac: versiones ocasionales y experimentales, como en Leaf. `windows-mac.yml` compila, empaqueta y prueba (a mano, o en las propuestas que tocan los paquetes); `publish-windows-mac.yml` publica una ejecución a mano de `main` que haya pasado. Si se repite para la misma versión, sube `SEQUENCE` en `packaging/package.py`.
+- Microsoft Store: `packaging/microsoft-store` envuelve el paquete de Windows y `microsoft-store.yml` lo prueba; la ficha y los pasos, en `docs/MICROSOFT_STORE.md`. Si Petal empieza a guardar o enviar algo más, actualiza `docs/PRIVACY.md`.
 
 | Archivo | Qué hace |
 | --- | --- |
