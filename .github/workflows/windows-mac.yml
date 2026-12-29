@@ -113,6 +113,14 @@ jobs:
           Expand-Archive "dist/Petal-$version-x86_64-portable.zip" $folder
           python packaging/test-package.py "$folder\Petal-$version-x86_64\bin\petal.exe" common/samples
           if ($LASTEXITCODE -ne 0) { throw 'El paquete no funciona' }
+      - name: Probar la ventana
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install --quiet python-pptx
+          $folder = "$env:RUNNER_TEMP\zip ñ con espacios\Petal-$(Get-Content dist/VERSION)-x86_64"
+          python packaging/windows/test-window.py "$folder\bin\petal.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'La ventana no conserva su tamaño' }
       - name: Probar el instalador
         shell: pwsh
         run: |
