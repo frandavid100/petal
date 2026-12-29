@@ -166,9 +166,7 @@ async fn recover(window: &Rc<Window>, id: String) {
         Ok(Some((copy, Ok(doc)))) => {
             if recovery::adopt(&copy, doc) {
                 let tab = window.place(copy.uid);
-                // Como un archivo recién abierto: el original no se toca.
-                tab.original.replace(copy.path);
-                tab.update();
+                tab.set_original(copy.path);
             }
         }
         Ok(Some((copy, Err(error)))) => {

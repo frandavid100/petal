@@ -669,9 +669,6 @@ msgstr "El archivo puede estar dañado o no ser una presentación."
 msgid "The file is no longer in its folder."
 msgstr "El archivo ya no está en su carpeta."
 
-msgid "This test version can still lose some content when saving."
-msgstr "Esta versión de prueba todavía puede perder parte del contenido al guardar."
-
 msgid "Accessibility"
 msgstr "Accesibilidad"
 
@@ -1154,3 +1151,57 @@ msgstr "{number} de {count}"
 
 msgid "This slide has no notes."
 msgstr "Esta diapositiva no tiene notas."
+
+msgid "Objects on the slides"
+msgstr "Objetos de las diapositivas"
+
+msgid "SmartArt diagrams"
+msgstr "Diagramas SmartArt"
+
+msgid "Videos and sounds"
+msgstr "Vídeos y sonidos"
+
+msgid "Embedded files"
+msgstr "Archivos incrustados"
+
+msgid "Interactive controls"
+msgstr "Controles interactivos"
+
+msgid "Equations"
+msgstr "Ecuaciones"
+
+msgid "3D models"
+msgstr "Modelos 3D"
+
+msgid "Ink drawings"
+msgstr "Dibujos a mano"
+
+msgid "Animations"
+msgstr "Animaciones"
+
+msgid "Transitions"
+msgstr "Transiciones"
+
+msgid "Links"
+msgstr "Enlaces"
+
+msgid "Sections"
+msgstr "Secciones"
+
+msgid "Custom shows"
+msgstr "Presentaciones personalizadas"
+
+msgid "Embedded fonts"
+msgstr "Fuentes incrustadas"
+
+msgid "Macros"
+msgstr "Macros"
+
+msgid "Digital signature"
+msgstr "Firma digital"
+
+msgid "Details of some objects"
+msgstr "Detalles de algunos objetos"
+
+msgid "Petal leaves out or changes these parts of the presentation when saving it."
+msgstr "Petal omite o cambia estas partes de la presentación al guardarla."
