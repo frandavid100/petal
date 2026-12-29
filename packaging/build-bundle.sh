@@ -16,6 +16,8 @@ install -Dm0644 "data/$id.metainfo.xml" "$share/metainfo/$id.metainfo.xml"
 mkdir -p "$share/icons"
 cp -R data/icons/hicolor "$share/icons/"
 install -Dm0644 LICENSE "$share/licenses/$id/LICENSE"
+install -Dm0644 vendor/craft-pptx/LICENSE-MIT "$share/licenses/$id/craft-pptx-MIT.txt"
+install -Dm0644 vendor/craft-pptx/LICENSE-APACHE "$share/licenses/$id/craft-pptx-APACHE.txt"
 # Los tipos de letra con las medidas de los de Office, y el de las presentaciones nuevas.
 # Todos son libres (OFL o Apache); su licencia va con ellos.
 for package in fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter; do

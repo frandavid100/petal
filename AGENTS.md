@@ -4,6 +4,7 @@
 - Pocas opciones. Cada elemento tiene un solo menú: arriba se cambia el elegido y abajo se añade otro. Lo que no se puede usar se ve en gris. No repitas en un menú lo que ya hace otra herramienta.
 - El documento, el historial y la selección son del motor. La interfaz manda órdenes (`engine::run`) y se redibuja con lo que el motor dice.
 - Nunca se escribe sobre un archivo abierto mientras el motor pierda contenido al guardar (`Window::save`).
+- El motor no se toca salvo en `vendor/craft-pptx`; cada arreglo se anota en `patches/README.md` y se propone a sus autores (la propuesta la abre David).
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
 - Una sola sesión del motor para todas las pestañas (`engine.rs`). Dibujo fuera del hilo de la interfaz (`drawing.rs`).
 - `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG.

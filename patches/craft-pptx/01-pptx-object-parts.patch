@@ -1,0 +1,277 @@
+diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
+index 0029d2c9..72405109 100644
+--- a/crates/pptx/src/read/shapes.rs
++++ b/crates/pptx/src/read/shapes.rs
+@@ -502,26 +502,49 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
+     } else {
+         uri.rsplit('/').next().unwrap_or("Object").to_string()
+     };
+-    // Keep the parts it points to so a save writes it back whole. A part with relationships
+-    // of its own, or an external link, can't be carried: the save then falls back to the preview.
+-    let parts = xmlx::rel_refs(e)
+-        .into_iter()
+-        .map(|id| {
+-            let rel = part.rels.by_id(&id).filter(|r| !r.external)?;
+-            let pkg = imp.pkg;
+-            if *imp.has_rels.entry(craft_opc::normalize(&rel.target)).or_insert_with(|| !pkg.rels(&rel.target).list.is_empty()) {
+-                return None;
+-            }
+-            let (kind, target) = (rel.ty.clone(), rel.target.clone());
+-            let media = if rel.kind() == "diagramData" { diagram_data(imp, &target) } else { imp.media_for(&target) };
+-            Some((id, kind, media?))
+-        })
+-        .collect::<Option<Vec<_>>>()
+-        .unwrap_or_default();
++    // Keep the parts it points to so a save writes it back whole, with the parts those point to
++    // (a diagram's pictures) and external links (a linked workbook). When one can't be carried,
++    // the save falls back to the preview.
++    let mut parts = Vec::new();
++    let whole = xmlx::rel_refs(e).into_iter().all(|id| part.rels.by_id(&id).is_some_and(|rel| opaque_part(imp, rel, id, 0, &mut parts)));
++    if !whole {
++        parts.clear();
++    }
+     s.kind = ShapeKind::Opaque { xml: part.keep(e), preview, label, parts };
+     s
+ }
+ 
++/// Parts and links one unmodelled object may bring along.
++const MAX_OPAQUE_PARTS: usize = 256;
++
++/// Adds the part (or external link) `rel` names to `parts` under `id`, then what that part points
++/// at, each under its holder's id, a `/` and its own: `rId3/rId1` is `rId1` of the part the object
++/// calls `rId3`. `false` when it can't be carried.
++fn opaque_part(imp: &mut Imp, rel: &craft_opc::Rel, id: String, depth: usize, parts: &mut Vec<(String, String, crate::MediaId)>) -> bool {
++    if depth > 4 || parts.len() >= MAX_OPAQUE_PARTS {
++        return false;
++    }
++    let kind = rel.ty.clone();
++    if rel.external {
++        let m = imp.media_link(&rel.target_raw);
++        parts.push((id, kind, m));
++        return true;
++    }
++    // Slides, layouts and the like are written by the writer, never carried as an object's part.
++    if matches!(rel.kind(), "slide" | "slideLayout" | "slideMaster" | "notesSlide" | "theme" | "vmlDrawing") {
++        return false;
++    }
++    let target = rel.target.clone();
++    let media = if rel.kind() == "diagramData" { diagram_data(imp, &target) } else { imp.media_for(&target) };
++    let Some(media) = media else { return false };
++    parts.push((id.clone(), kind, media));
++    let pkg = imp.pkg;
++    if !*imp.has_rels.entry(craft_opc::normalize(&target)).or_insert_with(|| !pkg.rels(&target).list.is_empty()) {
++        return true;
++    }
++    pkg.rels(&target).list.iter().all(|r| opaque_part(imp, r, format!("{id}/{}", r.id), depth + 1, parts))
++}
++
+ /// The preview picture of an old-style embedded object (`p:oleObj spid` with no `p:pic`): the
+ /// `v:imagedata` of the legacy VML drawing shape with that id, as PowerPoint 2007 wrote them.
+ fn vml_preview(imp: &mut Imp, part: &Part, spid: &str) -> Option<crate::MediaId> {
+diff --git a/crates/pptx/src/write.rs b/crates/pptx/src/write.rs
+index c116587f..7e6b2285 100644
+--- a/crates/pptx/src/write.rs
++++ b/crates/pptx/src/write.rs
+@@ -88,6 +88,8 @@ pub struct Exp<'a> {
+     /// The ids in `table_styles`, for checking membership without a scan.
+     pub table_style_set: std::collections::HashSet<String>,
+     placeholder: Option<String>,
++    /// Parts of unmodelled objects whose own relationships are written.
++    sub_rels_done: std::collections::HashSet<MediaId>,
+ }
+ 
+ /// A part being written: its name and relationships.
+@@ -231,6 +233,44 @@ impl<'a> Exp<'a> {
+         let part = self.media_part(id)?;
+         Some(o.rels.add(kind, &craft_opc::relative(&o.name, &part), false))
+     }
++    /// Writes the relationships of the parts an unmodelled object brought along: the entries whose
++    /// id is a part's own, a `/` and the id that part uses (see the reader's `opaque_part`).
++    fn sub_rels(&mut self, parts: &[(String, String, MediaId)]) {
++        let held: HashMap<&str, MediaId> = parts.iter().map(|(id, _, m)| (id.as_str(), *m)).collect();
++        let mut by_part: Vec<(MediaId, RelsOut)> = Vec::new();
++        for (id, kind, m) in parts {
++            let Some((holder, own)) = id.rsplit_once('/') else { continue };
++            let Some(&holder) = held.get(holder) else { continue };
++            // Objects that share a part share its relationships.
++            if self.sub_rels_done.contains(&holder) {
++                continue;
++            }
++            let Some(from) = self.media_part(holder) else { continue };
++            let Some(item) = self.media(*m) else { continue };
++            let (target, external) = match &item.link {
++                Some(l) if item.data.is_empty() => (l.clone(), true),
++                _ => match self.media_part(*m) {
++                    Some(p) => (craft_opc::relative(&from, &p), false),
++                    None => continue,
++                },
++            };
++            let rel = craft_opc::RelOut { id: own.to_string(), ty: kind.clone(), target, external };
++            match by_part.iter_mut().find(|(h, _)| *h == holder) {
++                Some((_, rels)) => rels.items.push(rel),
++                None => {
++                    let mut rels = RelsOut::default();
++                    rels.items.push(rel);
++                    by_part.push((holder, rels));
++                }
++            }
++        }
++        for (holder, rels) in by_part {
++            if let Some(name) = self.media_part(holder) {
++                self.pkg.rels(&name, &rels);
++                self.sub_rels_done.insert(holder);
++            }
++        }
++    }
+     /// A tiny transparent PNG for pictures whose image is missing.
+     pub fn placeholder_rel(&mut self, o: &mut Out) -> String {
+         let part = match &self.placeholder {
+@@ -589,6 +629,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str, comment_
+         table_styles: vec![],
+         table_style_set: Default::default(),
+         placeholder: None,
++        sub_rels_done: Default::default(),
+     };
+     for (i, s) in p.slides.iter().enumerate() {
+         x.slide_parts.insert(s.id, format!("ppt/slides/slide{}.xml", i + 1));
+diff --git a/crates/pptx/src/write/shapes.rs b/crates/pptx/src/write/shapes.rs
+index bc61494b..bef08970 100644
+--- a/crates/pptx/src/write/shapes.rs
++++ b/crates/pptx/src/write/shapes.rs
+@@ -913,6 +913,7 @@ fn opaque(
+             })
+             .collect::<Option<std::collections::HashMap<_, _>>>()
+         {
++            x.sub_rels(parts);
+             let mut root = doc.root;
+             set_rel_ids(&mut root, &ids, 0);
+             ole_fallback(&mut root, x, o, preview);
+diff --git a/crates/pptx/tests/it/main.rs b/crates/pptx/tests/it/main.rs
+index 3c5df5ea..13c3c812 100644
+--- a/crates/pptx/tests/it/main.rs
++++ b/crates/pptx/tests/it/main.rs
+@@ -6,6 +6,7 @@ mod common;
+ mod aspect_locks;
+ mod comments;
+ mod notes;
++mod object_parts;
+ mod read;
+ mod timing;
+ mod write;
+diff --git a/crates/pptx/tests/it/object_parts.rs b/crates/pptx/tests/it/object_parts.rs
+new file mode 100644
+index 00000000..18ba37eb
+--- /dev/null
++++ b/crates/pptx/tests/it/object_parts.rs
+@@ -0,0 +1,111 @@
++//! The parts and links behind objects the model does not hold.
++
++use super::common;
++
++use common::{bytes_of, deck, export, import, part, rewrite};
++
++const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
++const OFF: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
++const PKG: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
++
++fn rel(id: &str, kind: &str, target: &str, external: bool) -> String {
++    let mode = if external { r#" TargetMode="External""# } else { "" };
++    format!(r#"<Relationship Id="{id}" Type="{OFF}/{kind}" Target="{target}"{mode}/>"#)
++}
++
++/// A one-slide deck with `frame` on the slide, `rels` added to it and the `extra` parts.
++fn with_frame(frame: &str, rels: &str, extra: &[(&str, &str)]) -> Vec<u8> {
++    let base = export(&deck());
++    rewrite(
++        &base,
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            Some(match name {
++                "ppt/slides/slide1.xml" => s.replace("</p:spTree>", &format!("{frame}</p:spTree>")).into_bytes(),
++                "ppt/slides/_rels/slide1.xml.rels" => s.replace("</Relationships>", &format!("{rels}</Relationships>")).into_bytes(),
++                "[Content_Types].xml" => s
++                    .replacen(
++                        "<Override",
++                        r#"<Default Extension="png" ContentType="image/png"/><Default Extension="xlsx" ContentType="application/x-xlsx"/><Override"#,
++                        1,
++                    )
++                    .into_bytes(),
++                _ => data.to_vec(),
++            })
++        },
++        extra,
++    )
++}
++
++fn frame(uri: &str, inner: &str) -> String {
++    format!(
++        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm><a:graphic><a:graphicData uri="{uri}">{inner}</a:graphicData></a:graphic></p:graphicFrame>"#
++    )
++}
++
++fn rels_of(pptx: &[u8], name: &str) -> craft_opc::Rels {
++    craft_opc::Package::open(pptx, &craft_pptx::LIMITS).unwrap().rels(name)
++}
++
++/// A diagram with no saved drawing is drawn from its data, whose pictures are parts of its own.
++#[test]
++fn a_diagram_without_a_drawing_keeps_its_pictures_and_links() {
++    let ids = frame(DGM, &format!(r#"<dgm:relIds xmlns:dgm="{DGM}" r:dm="rId90" r:lo="rId91" r:qs="rId92" r:cs="rId93"/>"#));
++    let rels = [
++        ("rId90", "diagramData", "data1"),
++        ("rId91", "diagramLayout", "layout1"),
++        ("rId92", "diagramQuickStyle", "quickStyle1"),
++        ("rId93", "diagramColors", "colors1"),
++    ]
++    .map(|(id, k, t)| rel(id, k, &format!("../diagrams/{t}.xml"), false))
++    .concat();
++    let data = format!(
++        r#"<dgm:dataModel xmlns:dgm="{DGM}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="{OFF}"><dgm:ptLst><dgm:pt modelId="1"><dgm:spPr><a:blipFill><a:blip r:embed="rId1"/></a:blipFill></dgm:spPr></dgm:pt></dgm:ptLst></dgm:dataModel>"#
++    );
++    let data_rels = format!(
++        r#"<Relationships xmlns="{PKG}">{}{}</Relationships>"#,
++        rel("rId1", "image", "../media/pic.png", false),
++        rel("rId2", "hyperlink", "https://example.org/a?b=1&amp;c=2", true)
++    );
++    let pptx = with_frame(
++        &ids,
++        &rels,
++        &[
++            ("ppt/diagrams/data1.xml", &data),
++            ("ppt/diagrams/_rels/data1.xml.rels", &data_rels),
++            ("ppt/diagrams/layout1.xml", "<layout/>"),
++            ("ppt/diagrams/quickStyle1.xml", "<style/>"),
++            ("ppt/diagrams/colors1.xml", "<colors/>"),
++            ("ppt/media/pic.png", "the picture"),
++        ],
++    );
++    // Twice: what is written must read back the same way.
++    let mut out = pptx;
++    for _ in 0..2 {
++        out = export(&import(&out));
++        assert!(part(&out, "ppt/slides/slide1.xml").contains("relIds"));
++        let slide = rels_of(&out, "ppt/slides/slide1.xml");
++        let data = slide.list.iter().find(|r| r.kind() == "diagramData").expect("the diagram's data").target.clone();
++        let own = rels_of(&out, &data);
++        let pic = own.by_id("rId1").expect("the picture's relationship");
++        assert_eq!(bytes_of(&out, &pic.target), b"the picture");
++        let link = own.by_id("rId2").unwrap();
++        assert!(link.external);
++        assert_eq!(link.target_raw, "https://example.org/a?b=1&c=2");
++    }
++}
++
++#[test]
++fn a_linked_object_stays_linked() {
++    let ole = frame(
++        "http://schemas.openxmlformats.org/presentationml/2006/ole",
++        r#"<p:oleObj name="Sheet" r:id="rId90" imgW="1" imgH="1" progId="Excel.Sheet.12"><p:link updateAutomatic="1"/><p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId91"/></p:blipFill><p:spPr/></p:pic></p:oleObj>"#,
++    );
++    let rels = rel("rId90", "oleObject", "file:///C:/data/book.xlsx", true) + &rel("rId91", "image", "../media/pic.png", false);
++    let out = export(&import(&with_frame(&ole, &rels, &[("ppt/media/pic.png", "the picture")])));
++    assert!(part(&out, "ppt/slides/slide1.xml").contains("p:link"));
++    let slide = rels_of(&out, "ppt/slides/slide1.xml");
++    let link = slide.list.iter().find(|r| r.kind() == "oleObject").expect("the link");
++    assert!(link.external);
++    assert_eq!(link.target_raw, "file:///C:/data/book.xlsx");
++}

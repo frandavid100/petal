@@ -8,8 +8,7 @@ publish = false
 description = "Presentaciones para GNOME, sobre el motor de DeckCraft"
 
 [dependencies]
-# Anclado a la revisión estudiada con archivos reales. Las correcciones propias
-# irán en una copia del motor, como en Leaf.
+# Anclado a la revisión estudiada con archivos reales.
 deckcraft-engine = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
 deckcraft-anim = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
 deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "28d8cb941f6c330bcd67bcef0a93632717a86956" }
@@ -21,6 +20,10 @@ adw = { package = "libadwaita", version = "0.8", features = ["v1_5"] }
 # Los [patch] de una dependencia no se heredan: hay que repetir el suyo.
 [patch.crates-io]
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }
+
+# La lectura y escritura de PPTX, con nuestros arreglos: patches/README.md.
+[patch."https://github.com/storytold/craft-libs"]
+craft-pptx = { path = "vendor/craft-pptx" }
 
 # El motor dibuja en la CPU: sin optimizar sería inutilizable.
 [profile.dev]

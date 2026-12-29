@@ -2,3 +2,5 @@ target/
 flatpak-build/
 flatpak-repo/
 dist/
+vendor/*/Cargo.lock
+vendor/*/target/

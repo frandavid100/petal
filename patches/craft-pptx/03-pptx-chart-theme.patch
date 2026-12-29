@@ -1,0 +1,158 @@
+diff --git a/crates/pptx/src/read/chart.rs b/crates/pptx/src/read/chart.rs
+index b5f8de59..d80ccba5 100644
+--- a/crates/pptx/src/read/chart.rs
++++ b/crates/pptx/src/read/chart.rs
+@@ -3,11 +3,11 @@
+ 
+ use craft_drawingml::chart::chartex::read_chartex_xml;
+ use craft_drawingml::chart::read::{MAX_CHART_DECODE_BYTES, point_count, read_chart_xml};
+-use craft_drawingml::chart::write::sidecar_part;
+ 
+ pub(crate) use craft_drawingml::chart::read::MAX_PRESENTATION_CHART_POINTS;
+ 
+ use crate::chart::Chart;
++use crate::write::chart::kept_part;
+ 
+ /// The chart a graphic frame points at. A chart that would cross the presentation's point or
+ /// decode limits is not modelled: it is kept as its original part with the relationships it
+@@ -130,7 +130,7 @@ fn copy_part(
+     if let Some(ok) = seen.get(&key) {
+         return *ok;
+     }
+-    if !sidecar_part(part) {
++    if !kept_part(part) {
+         log::warn!("pptx: chart relationship target {part} is not kept");
+         seen.insert(key, false);
+         return false;
+@@ -141,7 +141,7 @@ fn copy_part(
+         return false;
+     };
+     let name = pkg.original_name(part).unwrap_or(part).trim_start_matches('/').to_string();
+-    if !sidecar_part(&name) {
++    if !kept_part(&name) {
+         log::warn!("pptx: chart part name {name} is not kept");
+         seen.insert(key, false);
+         return false;
+@@ -157,7 +157,7 @@ fn copy_part(
+     out.push(ChartPart { name, content_type, bytes: stored_bytes, native_entry: None });
+     seen.insert(key, true);
+     let rels_name = craft_opc::rels_path(part);
+-    if sidecar_part(&rels_name)
++    if kept_part(&rels_name)
+         && seen.get(&craft_opc::normalize(&rels_name)).is_none()
+         && let Some(rels_bytes) = pkg.get(&rels_name)
+     {
+diff --git a/crates/pptx/src/write/chart.rs b/crates/pptx/src/write/chart.rs
+index 8f0cbd27..74228e23 100644
+--- a/crates/pptx/src/write/chart.rs
++++ b/crates/pptx/src/write/chart.rs
+@@ -16,7 +16,7 @@ use crate::chart::{Chart, ChartPart, ChartRel};
+ fn kept_name(original: &str, n: u32) -> String {
+     let norm = craft_opc::normalize(original);
+     let area = norm.split('/').nth(1).unwrap_or("embeddings");
+-    let area = if matches!(area, "embeddings" | "charts" | "drawings" | "media") { area } else { "embeddings" };
++    let area = if matches!(area, "embeddings" | "charts" | "drawings" | "media" | "theme") { area } else { "embeddings" };
+     let file = craft_opc::file_of(&norm);
+     let ext = file
+         .rsplit_once('.')
+@@ -93,11 +93,19 @@ pub fn write_kept(pkg: &mut craft_opc::PackageOut, chart_name: &str, c: &Chart,
+ 
+ /// A kept part to write itself (relationships parts are rewritten from the relationships).
+ fn kept_payload(name: &str) -> bool {
+-    !name.to_ascii_lowercase().ends_with(".rels") && sidecar_part(name)
++    !name.to_ascii_lowercase().ends_with(".rels") && kept_part(name)
++}
++
++/// A part a chart carries along: a sidecar part, or the theme its own colours come from
++/// (`ppt/theme/themeOverrideN.xml`), without which its theme colours turn into the slide's.
++pub fn kept_part(name: &str) -> bool {
++    let n = craft_opc::normalize(name);
++    let theme = n.strip_prefix("ppt/theme/").map(|f| f.strip_prefix("_rels/").and_then(|f| f.strip_suffix(".rels")).unwrap_or(f));
++    sidecar_part(name) || theme.is_some_and(|f| f.starts_with("themeoverride") && f.ends_with(".xml") && !f.contains('/'))
+ }
+ 
+ /// A chart written from the model because something in it changed, with what the model does not
+-/// hold: its workbook and drawn-over shapes. The workbook is the file's while
++/// hold: the colour map and theme of its own, and its workbook. The workbook is the file's while
+ /// the data is what the file had; else it is a new one with the chart's data. Returns the chart
+ /// part and a chart whose `kept` is what to write beside it.
+ pub fn edited_chart(c: &Chart) -> Option<(Vec<u8>, Chart)> {
+@@ -141,6 +149,18 @@ pub fn edited_chart(c: &Chart) -> Option<(Vec<u8>, Chart)> {
+ 
+     let (xml, _) = chart_xml(&out);
+     let mut xml = String::from_utf8(xml).ok()?;
++    let own_theme = out.kept.rels.iter().any(|r| r.rel_type.ends_with("/themeOverride") && kept_id(&r.id));
++    let map = match child("clrMapOvr") {
++        Some(map) => Some(xmlx::keep_xml(map, &root.as_ref().map(xmlx::ns_decls).unwrap_or_default())),
++        // An application that dropped the original part: the map PowerPoint gives a chart's theme.
++        None if own_theme && root.is_none() => Some(PLAIN_MAP.to_string()),
++        None => None,
++    };
++    if let Some(map) = map {
++        // `c:clrMapOvr` follows `c:style`.
++        let at = xml.find("<c:style ").and_then(|i| xml[i..].find("/>").map(|j| i + j + 2))?;
++        xml.insert_str(at, &map);
++    }
+     let mut tail = String::new();
+     if let Some(id) = data_id {
+         let id = craft_xml::esc_attr(&id);
+@@ -155,6 +175,9 @@ pub fn edited_chart(c: &Chart) -> Option<(Vec<u8>, Chart)> {
+     Some((xml.into_bytes(), out))
+ }
+ 
++/// Each colour name on the theme colour it stands for.
++const PLAIN_MAP: &str = r#"<c:clrMapOvr bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>"#;
++
+ fn kept_has(c: &Chart, part: &str) -> bool {
+     let n = craft_opc::normalize(part);
+     c.kept.parts.iter().any(|p| kept_payload(&p.name) && craft_opc::normalize(&p.name) == n)
+diff --git a/crates/pptx/tests/it/chart_parts.rs b/crates/pptx/tests/it/chart_parts.rs
+index 720d1548..7c9885e9 100644
+--- a/crates/pptx/tests/it/chart_parts.rs
++++ b/crates/pptx/tests/it/chart_parts.rs
+@@ -85,13 +85,22 @@ fn behind(out: &[u8], kind: &str) -> Vec<u8> {
+ }
+ 
+ #[test]
+-fn a_new_title_keeps_the_workbook_and_its_ranges() {
++fn an_unchanged_chart_keeps_its_own_theme() {
++    let out = export(&chart_deck());
++    assert_eq!(behind(&out, "themeOverride"), b"<a:themeOverride/>");
++    assert_eq!(behind(&out, "package"), b"the workbook");
++}
++
++#[test]
++fn a_new_title_keeps_the_workbook_its_ranges_and_the_colours() {
+     let mut p = chart_deck();
+     edit(&mut p, |c| c.title = Some("New".into()));
+     let out = export(&p);
+     let xml = part(&out, "ppt/charts/chart1.xml");
+     assert!(xml.contains("New") && xml.contains("Data!$C$5:$C$6") && xml.contains("Data!$B$5:$B$6"), "{xml}");
++    assert!(xml.contains("clrMapOvr") && xml.contains("externalData"), "{xml}");
+     assert_eq!(behind(&out, "package"), b"the workbook");
++    assert_eq!(behind(&out, "themeOverride"), b"<a:themeOverride/>");
+ }
+ 
+ #[test]
+@@ -112,6 +121,21 @@ fn new_numbers_get_a_workbook_that_holds_them() {
+     assert_eq!(behind(&again, "package"), book);
+ }
+ 
++/// The application may forget the part the chart was read from when it edits it.
++#[test]
++fn a_chart_edited_without_its_original_part_keeps_its_colours_and_editable_data() {
++    let mut p = chart_deck();
++    edit(&mut p, |c| {
++        c.title = Some("New".into());
++        c.raw = None;
++    });
++    let out = export(&p);
++    let xml = part(&out, "ppt/charts/chart1.xml");
++    assert!(xml.contains("clrMapOvr") && xml.contains("Sheet1!$B$2:$B$3"), "{xml}");
++    assert_eq!(behind(&out, "themeOverride"), b"<a:themeOverride/>");
++    assert!(part(&behind(&out, "package"), "xl/worksheets/sheet1.xml").contains("North"));
++}
++
+ /// Bubble series have columns of their own for x, y and size, so none overwrites another's.
+ #[test]
+ fn a_new_bubble_chart_gets_a_workbook_with_a_column_per_vector() {
