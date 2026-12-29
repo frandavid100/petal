@@ -12,9 +12,16 @@
 
 | Archivo | Qué hace |
 | --- | --- |
-| `window.rs`, `tab.rs` | Ventana, pestañas, cabecera, notas, búsqueda, portapapeles |
+| `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
+| `search.rs`, `history.rs` | Buscar y reemplazar en el panel; deshacer y rehacer con lista de pasos |
+| `recent.rs`, `theme.rs` | Presentaciones recientes y tema claro u oscuro |
 | `canvas.rs` | Lienzo: dibujo, ratón, teclado |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `ui.rs` | Barra inferior y piezas de los menús |
 | `show.rs` | Presentar a pantalla completa |
 | `files.rs` | Abrir, guardar, PDF |
+
+## De otras aplicaciones
+
+- `src/theme-selector.css`: del Editor de textos de GNOME (Christian Hergert y otros, GPL-3.0-or-later), a través de Leaf.
+- `nautilus-search-filters-symbolic.svg`: de Archivos de GNOME (GPL-3.0-or-later), sin cambios.

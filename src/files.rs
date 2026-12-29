@@ -177,3 +177,36 @@ mod tests {
         assert!(copy_name(Path::new("/a/Informe.ppt")).starts_with("Informe ("));
     }
 }
+
+/// La carpeta de un archivo, como se enseña bajo el título. En Flatpak, el portal da al archivo
+/// una ruta propia y guarda la verdadera en un atributo. Igual que en Leaf.
+pub fn folder_label(path: &Path) -> String {
+    let portal = path.starts_with("/run/flatpak/doc")
+        || (path.starts_with("/run/user")
+            && path
+                .components()
+                .nth(4)
+                .is_some_and(|c| c.as_os_str() == "doc"));
+    let real = if portal {
+        let attribute = "xattr::document-portal.host-path";
+        gio::File::for_path(path)
+            .query_info(
+                attribute,
+                gio::FileQueryInfoFlags::NONE,
+                gio::Cancellable::NONE,
+            )
+            .ok()
+            .and_then(|info| info.attribute_as_string(attribute))
+            .map(|path| PathBuf::from(path.trim_end_matches("\\x00")))
+    } else {
+        Some(path.to_path_buf())
+    };
+    let Some(folder) = real.as_deref().and_then(Path::parent) else {
+        return String::new();
+    };
+    match folder.strip_prefix(gtk::glib::home_dir()) {
+        Ok(inside) if inside.as_os_str().is_empty() => "~".into(),
+        Ok(inside) => format!("~/{}", inside.display()),
+        Err(_) => folder.display().to_string(),
+    }
+}

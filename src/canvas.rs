@@ -9,7 +9,7 @@ use std::{
 
 use adw::subclass::prelude::*;
 use deckcraft_engine::{
-    DocState, Mods, PointerEvent, PointerKind, ToolKind,
+    DocState, Mods, PointerEvent, PointerKind, Selection, Session, ToolKind,
     cmd::{self, text},
     geom::{Affine, Point, Rect, Vec2},
     model::{Presentation, ShapeId, ShapeKind},
@@ -52,6 +52,8 @@ impl Frame {
 pub struct Inner {
     uid: Cell<u64>,
     zoom: Cell<Option<f64>>,
+    /// Dónde quedó el cursor tras la última letra, y si fue un espacio.
+    typed: RefCell<Option<(Selection, bool)>>,
     scale: Cell<f64>,
     origin: Cell<(f64, f64)>,
     drawn: RefCell<Option<(Frame, gdk::Texture)>>,
@@ -726,6 +728,27 @@ impl Canvas {
         })
     }
 
+    /// El motor apunta un paso de deshacer por cada letra: aquí se juntan las de una palabra.
+    fn join_typing(&self, session: &mut Session, text: &str) {
+        let Some(doc) = session.active_mut() else {
+            return;
+        };
+        let last = self.imp().typed.take();
+        let steps = &mut doc.history.undo;
+        if let ([.., before, new], Some((place, space))) = (steps.as_slice(), last)
+            && before.label == "Type Text"
+            && new.label == "Type Text"
+            && new.selection == place
+            && !(space && !text.starts_with(char::is_whitespace))
+        {
+            steps.pop();
+        }
+        let space = text.ends_with(char::is_whitespace);
+        self.imp()
+            .typed
+            .replace(Some((doc.selection.clone(), space)));
+    }
+
     // --- Teclado --------------------------------------------------------------------------
 
     fn connect_keyboard(&self) {
@@ -748,12 +771,13 @@ impl Canvas {
                             s.execute("text.edit", &serde_json::json!({"id": id, "cell": [0, 0]}));
                     }
                     let composing = s.active().is_some_and(|d| d.composition.is_some());
-                    if composing {
+                    let result = if composing {
                         s.commit_text(text)
                     } else {
                         s.type_text(text)
-                    }
-                    .map_err(|e| e.to_string())
+                    };
+                    canvas.join_typing(s, text);
+                    result.map_err(|e| e.to_string())
                 });
                 if let Err(error) = result {
                     canvas.fail(&error);

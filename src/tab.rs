@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
-    engine, files,
+    engine, files, history, recent,
+    search::Search,
     sidebar::{self, Sidebar},
-    t,
+    t, theme,
     toolbar::{self, Run, Toolbar},
     ui,
     window::Window,
@@ -28,10 +29,14 @@ pub struct Tab {
     pub group: gio::SimpleActionGroup,
     /// El archivo del que viene, mientras no se haya guardado una copia. Nunca se escribe en él.
     pub original: RefCell<Option<PathBuf>>,
-    window: std::rc::Weak<Window>,
+    window: RefCell<std::rc::Weak<Window>>,
     sidebar: Rc<Sidebar>,
     toolbar: Rc<Toolbar>,
     title: adw::WindowTitle,
+    modified: gtk::Label,
+    /// La ruta y su carpeta: preguntarla al portal en cada tecla sería lento.
+    folder: RefCell<(Option<PathBuf>, String)>,
+    bar: adw::TabBar,
     toasts: adw::ToastOverlay,
     toast: RefCell<Option<adw::Toast>>,
     gates: Vec<(gio::SimpleAction, &'static str)>,
@@ -39,11 +44,9 @@ pub struct Tab {
     alt: gio::SimpleAction,
     notes: gtk::TextView,
     notes_area: gtk::Box,
-    search: gtk::SearchBar,
-    entry: gtk::SearchEntry,
-    count: gtk::Label,
-    found: RefCell<(Vec<Value>, usize)>,
-    zoom: gtk::Button,
+    search: Rc<Search>,
+    find: gtk::ToggleButton,
+    zoom: gtk::Label,
     syncing: Cell<bool>,
     pending: Cell<bool>,
 }
@@ -108,8 +111,20 @@ impl Tab {
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
+            let travel =
+                gio::SimpleAction::new("travel", Some(&<(bool, u32)>::static_variant_type()));
+            travel.connect_activate({
+                let weak = weak.clone();
+                move |_, value| {
+                    let value = value.and_then(|v| v.get::<(bool, u32)>());
+                    if let (Some(tab), Some((redo, steps))) = (weak.upgrade(), value) {
+                        tab.travel(redo, steps);
+                    }
+                }
+            });
+            group.add_action(&travel);
 
-            // Contenido: búsqueda, lienzo y notas.
+            // Contenido: lienzo y notas.
             let scroll = gtk::ScrolledWindow::new();
             scroll.set_child(Some(&canvas));
             scroll.set_vexpand(true);
@@ -143,54 +158,74 @@ impl Tab {
             paned.set_shrink_start_child(false);
             paned.set_shrink_end_child(false);
 
-            let entry = gtk::SearchEntry::new();
-            entry.set_hexpand(true);
-            entry.set_placeholder_text(Some(t!("Search in slides")));
-            let count = gtk::Label::new(None);
-            count.add_css_class("dim-label");
-            count.add_css_class("numeric");
-            let previous = ui::icon_button("go-up-symbolic", t!("Previous Result"));
-            let next = ui::icon_button("go-down-symbolic", t!("Next Result"));
-            let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            line.append(&entry);
-            line.append(&count);
-            line.append(&previous);
-            line.append(&next);
-            let clamp = adw::Clamp::new();
-            clamp.set_maximum_size(480);
-            clamp.set_child(Some(&line));
-            clamp.set_hexpand(true);
-            let search = gtk::SearchBar::new();
-            search.set_child(Some(&clamp));
-            search.connect_entry(&entry);
+            let search = Search::new(
+                uid,
+                {
+                    let weak = weak.clone();
+                    move |hit| {
+                        if let Some(tab) = weak.upgrade() {
+                            tab.go_to(hit);
+                        }
+                    }
+                },
+                {
+                    let weak = weak.clone();
+                    move |result| {
+                        if let Some(tab) = weak.upgrade() {
+                            tab.replaced(result);
+                        }
+                    }
+                },
+            );
 
             // Cabecera del documento.
             let title = adw::WindowTitle::new("", "");
             let header = adw::HeaderBar::new();
-            header.set_title_widget(Some(&title));
+            let modified = gtk::Label::new(Some("•"));
+            modified.add_css_class("title");
+            modified.add_css_class("unsaved-mark");
+            modified.set_tooltip_text(Some(t!("Unsaved Changes")));
+            modified.set_visible(false);
+            let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            title_box.set_halign(gtk::Align::Center);
+            title_box.add_css_class("document-title");
+            title_box.append(&modified);
+            title_box.append(&title);
+            header.set_title_widget(Some(&title_box));
             let side = ui::icon_toggle("sidebar-show-symbolic", t!("Slides"));
             header.pack_start(&side);
-            for (icon, label, name) in [
-                ("edit-undo-symbolic", t!("Undo"), "deck.undo"),
-                ("edit-redo-symbolic", t!("Redo"), "deck.redo"),
-            ] {
-                let button = ui::icon_button(icon, label);
-                button.set_action_name(Some(name));
-                header.pack_start(&button);
-            }
-            let (menu, zoom) = document_menu();
+            // Con el panel cerrado, la búsqueda y el menú principal pasan a esta cabecera.
+            let compact_find = ui::icon_button("edit-find-symbolic", t!("Search"));
+            compact_find.set_action_name(Some("win.find"));
+            header.pack_start(&compact_find);
+            let (steps, arrows) = history::buttons({
+                let weak = weak.clone();
+                move || weak.upgrade().map_or(0, |tab| tab.uid.get())
+            });
+            header.pack_start(&steps);
+            let compact_main = main_menu();
+            header.pack_end(&compact_main);
+            let (menu, zoom, steps_menu, show_menu) = document_menu();
             header.pack_end(&menu);
+            // Ajustado a la ventana, el zoom cambia con ella: se pone al día al abrir el menú.
+            menu.connect_active_notify({
+                let weak = weak.clone();
+                move |_| {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.show_zoom();
+                    }
+                }
+            });
             let present = ui::icon_button("petal-present-symbolic", t!("Present"));
             present.set_action_name(Some("win.present"));
             header.pack_end(&present);
 
             let bars = ui::column(0);
             bars.append(&header);
-            let tabs = adw::TabBar::new();
-            tabs.set_view(Some(&window.tabs));
-            tabs.set_autohide(true);
-            bars.append(&tabs);
-            bars.append(&search);
+            let bar = adw::TabBar::new();
+            bar.set_view(Some(&window.tabs));
+            bar.set_autohide(true);
+            bars.append(&bar);
             let toasts = adw::ToastOverlay::new();
             toasts.set_child(Some(&paned));
             let content = adw::ToolbarView::new();
@@ -203,20 +238,12 @@ impl Tab {
             // Panel de diapositivas.
             let side_header = adw::HeaderBar::new();
             side_header.set_show_end_title_buttons(false);
-            side_header.set_title_widget(Some(&adw::WindowTitle::new(t!("Slides"), "")));
-            let find = ui::icon_toggle("system-search-symbolic", t!("Search"));
-            find.bind_property("active", &search, "search-mode-enabled")
-                .bidirectional()
-                .sync_create()
-                .build();
+            let side_title = adw::WindowTitle::new(t!("Slides"), "");
+            side_header.set_title_widget(Some(&side_title));
+            let find = ui::icon_toggle("edit-find-symbolic", t!("Search"));
             side_header.pack_start(&find);
-            let main = gtk::MenuButton::builder()
-                .icon_name("open-menu-symbolic")
-                .tooltip_text(t!("Main Menu"))
-                .primary(true)
-                .menu_model(&main_menu())
-                .build();
-            side_header.pack_end(&main);
+            let side_main = main_menu();
+            side_header.pack_end(&side_main);
             let slides = gtk::ScrolledWindow::new();
             slides.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
             slides.set_child(Some(&sidebar.list));
@@ -252,8 +279,30 @@ impl Tab {
             add.add_css_class("new-slide");
             let panel = adw::ToolbarView::new();
             panel.add_top_bar(&side_header);
-            panel.set_content(Some(&slides));
+            let pages = gtk::Stack::new();
+            pages.set_transition_type(gtk::StackTransitionType::Crossfade);
+            pages.add_named(&slides, Some("slides"));
+            pages.add_named(&search.root, Some("search"));
+            panel.set_content(Some(&pages));
             panel.add_bottom_bar(&add);
+            find.connect_toggled({
+                let (weak, panel) = (weak.clone(), panel.downgrade());
+                move |find| {
+                    let (Some(tab), Some(panel)) = (weak.upgrade(), panel.upgrade()) else {
+                        return;
+                    };
+                    let on = find.is_active();
+                    pages.set_visible_child_name(if on { "search" } else { "slides" });
+                    side_title.set_title(if on { t!("Search") } else { t!("Slides") });
+                    panel.set_reveal_bottom_bars(!on);
+                    if on {
+                        tab.search.sync();
+                        tab.search.entry.grab_focus();
+                    } else {
+                        tab.canvas.grab_focus();
+                    }
+                }
+            });
 
             let split = adw::OverlaySplitView::new();
             split.set_sidebar(Some(&panel));
@@ -268,13 +317,61 @@ impl Tab {
             let root = adw::BreakpointBin::new();
             root.set_size_request(360, 320);
             root.set_child(Some(&split));
-            let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-                adw::BreakpointConditionLengthType::MaxWidth,
-                760.0,
-                adw::LengthUnit::Sp,
-            ));
-            narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-            root.add_breakpoint(narrow);
+            for button in [
+                compact_find.upcast_ref::<gtk::Widget>(),
+                compact_main.upcast_ref(),
+            ] {
+                split
+                    .bind_property("show-sidebar", button, "visible")
+                    .invert_boolean()
+                    .sync_create()
+                    .build();
+            }
+            // F10 abre el menú principal que esté a la vista.
+            split
+                .bind_property("show-sidebar", &side_main, "primary")
+                .sync_create()
+                .build();
+            split
+                .bind_property("show-sidebar", &compact_main, "primary")
+                .invert_boolean()
+                .sync_create()
+                .build();
+            // Vale el último que se cumple, así que cada tramo repite lo de los anteriores.
+            for width in [760.0, 560.0, 480.0, 400.0] {
+                let point = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+                    adw::BreakpointConditionLengthType::MaxWidth,
+                    width,
+                    adw::LengthUnit::Sp,
+                ));
+                point.add_setter(&split, "collapsed", Some(&true.to_value()));
+                if width <= 560.0 {
+                    for arrow in &arrows {
+                        point.add_setter(arrow, "visible", Some(&false.to_value()));
+                    }
+                }
+                // Lo que ya no cabe pasa al menú: primero deshacer y rehacer, y luego presentar.
+                if width <= 480.0 {
+                    point.add_setter(&steps, "visible", Some(&false.to_value()));
+                    let menu = steps_menu.clone();
+                    point.connect_apply(move |_| {
+                        menu.append(Some(t!("Undo")), Some("deck.undo"));
+                        menu.append(Some(t!("Redo")), Some("deck.redo"));
+                    });
+                    let menu = steps_menu.clone();
+                    point.connect_unapply(move |_| menu.remove_all());
+                }
+                if width <= 400.0 {
+                    point.add_setter(&present, "visible", Some(&false.to_value()));
+                    let menu = show_menu.clone();
+                    point.connect_apply(move |_| {
+                        menu.insert(1, Some(t!("Present")), Some("win.present"));
+                    });
+                    let menu = show_menu.clone();
+                    point.connect_unapply(move |_| menu.remove(1));
+                }
+                root.add_breakpoint(point);
+            }
 
             let on = |f: fn(&Rc<Tab>)| {
                 let weak = weak.clone();
@@ -284,20 +381,8 @@ impl Tab {
                     }
                 }
             };
-            let f = on(Tab::find);
-            entry.connect_search_changed(move |_| f());
-            let f = on(|t| t.step_result(1));
-            entry.connect_activate(move |_| f());
-            let f = on(|t| t.step_result(1));
-            next.connect_clicked(move |_| f());
-            let f = on(|t| t.step_result(-1));
-            previous.connect_clicked(move |_| f());
-            entry.connect_stop_search({
-                let canvas = canvas.clone();
-                move |_| {
-                    canvas.grab_focus();
-                }
-            });
+            let f = on(|t| t.find.set_active(false));
+            search.entry.connect_stop_search(move |_| f());
             let f = on(Tab::write_notes);
             notes.buffer().connect_changed(move |_| f());
             connect_clipboard_keys(weak, canvas.upcast_ref(), false);
@@ -312,10 +397,13 @@ impl Tab {
                 canvas,
                 group,
                 original: RefCell::new(None),
-                window: Rc::downgrade(window),
+                window: RefCell::new(Rc::downgrade(window)),
                 sidebar,
                 toolbar,
                 title,
+                modified,
+                folder: RefCell::default(),
+                bar,
                 toasts,
                 toast: RefCell::default(),
                 gates,
@@ -324,9 +412,7 @@ impl Tab {
                 notes,
                 notes_area,
                 search,
-                entry,
-                count,
-                found: RefCell::default(),
+                find,
                 zoom,
                 syncing: Cell::new(false),
                 pending: Cell::new(false),
@@ -340,6 +426,7 @@ impl Tab {
         self.sidebar.set_document(uid);
         self.toolbar.set_document(uid);
         self.canvas.set_document(uid);
+        self.search.set_document(uid);
         engine::close(old);
         self.update();
     }
@@ -353,23 +440,47 @@ impl Tab {
         engine::read(self.uid.get(), |d| d.is_dirty()) == Some(true)
     }
 
+    /// El archivo de la presentación, sea el original o el que se guardó.
+    pub fn path(&self) -> Option<PathBuf> {
+        let original = self.original.borrow().clone();
+        original.or_else(|| {
+            engine::read(self.uid.get(), |d| d.path.clone())
+                .flatten()
+                .map(PathBuf::from)
+        })
+    }
+
     pub fn name(&self) -> String {
-        if let Some(original) = self.original.borrow().as_ref() {
-            return original
-                .file_stem()
+        match self.path() {
+            Some(path) => path
+                .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
-                .into_owned();
+                .into_owned(),
+            None => t!("New Presentation").into(),
         }
-        let path = engine::read(self.uid.get(), |d| d.path.clone()).flatten();
-        match path {
-            Some(path) => PathBuf::from(path)
+    }
+
+    /// El nombre sin extensión, para proponer otro archivo.
+    pub fn stem(&self) -> String {
+        match self.path() {
+            Some(path) => path
                 .file_stem()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
             None => t!("New Presentation").into(),
         }
+    }
+
+    fn window(&self) -> Option<Rc<Window>> {
+        self.window.borrow().upgrade()
+    }
+
+    /// La pestaña se ha soltado en otra ventana.
+    pub fn move_to(&self, window: &Rc<Window>) {
+        self.window.replace(Rc::downgrade(window));
+        self.bar.set_view(Some(&window.tabs));
     }
 
     pub fn toast(&self, text: &str) {
@@ -438,18 +549,30 @@ impl Tab {
         self.alt
             .set_enabled(engine::read(uid, |d| d.selection.shapes.len() == 1) == Some(true));
         let (name, dirty) = (self.name(), self.is_dirty());
-        let shown = if dirty {
-            format!("● {name}")
-        } else {
-            name.clone()
-        };
-        self.title.set_title(&shown);
-        if let Some(page) = self.page.get() {
-            page.set_title(&shown);
+        let path = self.path();
+        if self.folder.borrow().0 != path {
+            let label = path.as_deref().map(files::folder_label);
+            self.folder.replace((path, label.unwrap_or_default()));
         }
-        if let Some(window) = self.window.upgrade() {
+        let folder = self.folder.borrow().1.clone();
+        self.title.set_title(&name);
+        self.title.set_subtitle(&folder);
+        self.modified.set_visible(dirty);
+        if let Some(page) = self.page.get() {
+            page.set_title(&name);
+            page.set_tooltip(&glib::markup_escape_text(&if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            }));
+            let unsaved = gio::ThemedIcon::new("unsaved-symbolic");
+            page.set_indicator_icon(dirty.then_some(&unsaved));
+            page.set_indicator_tooltip(t!("Unsaved Changes"));
+        }
+        if let Some(window) = self.window() {
             window.retitle();
         }
+        self.search.sync();
         let notes = engine::read(uid, |d| {
             d.doc.slides.get(d.selection.slide).map(|s| s.notes_text())
         })
@@ -461,6 +584,10 @@ impl Tab {
             buffer.set_text(&notes);
             self.syncing.set(false);
         }
+        self.show_zoom();
+    }
+
+    fn show_zoom(&self) {
         self.zoom
             .set_label(&format!("{:.0} %", self.canvas.zoom() * 100.0));
     }
@@ -471,8 +598,10 @@ impl Tab {
         self.canvas.step_zoom(up);
         self.changed();
     }
-    pub fn fit(self: &Rc<Self>) {
-        self.canvas.set_zoom(None);
+    /// El zoom en tanto por ciento, o 0 para ajustarlo a la ventana.
+    pub fn set_zoom(self: &Rc<Self>, percent: i32) {
+        self.canvas
+            .set_zoom((percent > 0).then_some(f64::from(percent) / 100.0));
         self.changed();
     }
 
@@ -494,49 +623,20 @@ impl Tab {
 
     // --- Búsqueda -------------------------------------------------------------------------
 
-    pub fn start_search(&self) {
-        self.search.set_search_mode(true);
-        self.entry.grab_focus();
-    }
-
-    fn find(self: &Rc<Self>) {
-        let text = self.entry.text();
-        let hits = if text.is_empty() {
-            vec![]
-        } else {
-            engine::run(self.uid.get(), "text.find", json!({"text": text.as_str()}))
-                .ok()
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default()
-        };
-        self.count
-            .set_label(if text.is_empty() || !hits.is_empty() {
-                ""
-            } else {
-                t!("No results")
-            });
-        let some = !hits.is_empty();
-        self.found.replace((hits, 0));
-        if some {
-            self.step_result(0);
+    pub fn start_search(&self, replace: bool) {
+        if replace {
+            self.search.replacing.set_active(true);
         }
+        self.split.set_show_sidebar(true);
+        self.find.set_active(true);
+        self.search.entry.grab_focus();
     }
 
-    fn step_result(self: &Rc<Self>, by: isize) {
-        let (hit, at, total) = {
-            let mut found = self.found.borrow_mut();
-            let n = found.0.len();
-            if n == 0 {
-                return;
-            }
-            found.1 = (found.1 as isize + by).rem_euclid(n as isize) as usize;
-            (found.0[found.1].clone(), found.1 + 1, n)
-        };
-        self.count.set_label(&format!("{at}/{total}"));
+    fn go_to(self: &Rc<Self>, hit: &Value) {
         let uid = self.uid.get();
         let _ = engine::run(uid, "slide.go", json!({"index": hit["slide"]}));
         if hit["shape"].is_null() {
-            if let Some(window) = self.window.upgrade() {
+            if let Some(window) = self.window() {
                 window.set_notes(true);
             }
         } else {
@@ -551,7 +651,35 @@ impl Tab {
                 json!({"anchor": [hit["para"], hit["start"]], "caret": [hit["para"], hit["end"]]}),
             );
         }
+        // En una ventana estrecha el panel tapa la diapositiva.
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
         self.changed();
+    }
+
+    fn replaced(self: &Rc<Self>, result: Result<u64, String>) {
+        match result {
+            Ok(1) => {}
+            Ok(count) => {
+                self.toast(&t!("{count} replaced").replace("{count}", &count.to_string()));
+            }
+            Err(error) => self.refuse(&error),
+        }
+        self.changed();
+    }
+
+    /// Deshace o rehace varios pasos de una vez.
+    fn travel(self: &Rc<Self>, redo: bool, steps: u32) {
+        let command = if redo { "edit.redo" } else { "edit.undo" };
+        for _ in 0..steps {
+            if let Err(error) = engine::run(self.uid.get(), command, json!({})) {
+                self.refuse(&error);
+                break;
+            }
+        }
+        self.changed();
+        self.canvas.grab_focus();
     }
 
     // --- Portapapeles, imágenes y menú contextual -----------------------------------------
@@ -634,7 +762,7 @@ impl Tab {
                 .title(t!("Choose an Image"))
                 .filters(&files::images())
                 .build();
-            let window = tab.window.upgrade().map(|w| w.window.clone());
+            let window = tab.window().map(|w| w.window.clone());
             if let Ok(file) = dialog.open_future(window.as_ref()).await
                 && let Some(path) = file.path()
             {
@@ -748,7 +876,7 @@ fn connect_drop(tab: &std::rc::Weak<Tab>, canvas: &Canvas) {
         for path in images {
             tab.command("insert.picture", json!({"path": path.to_string_lossy()}));
         }
-        if let Some(window) = tab.window.upgrade() {
+        if let Some(window) = tab.window() {
             window.open(decks);
         }
         true
@@ -756,26 +884,46 @@ fn connect_drop(tab: &std::rc::Weak<Tab>, canvas: &Canvas) {
     canvas.add_controller(drop);
 }
 
-fn main_menu() -> gio::Menu {
+fn main_menu() -> gtk::MenuButton {
     let menu = gio::Menu::new();
+    let theme = gio::MenuItem::new(None, None);
+    theme.set_attribute_value("custom", Some(&"theme".to_variant()));
+    menu.append_item(&theme);
     let file = gio::Menu::new();
     file.append(Some(t!("New")), Some("win.new"));
+    file.append(Some(t!("New Window")), Some("win.new-window"));
     file.append(Some(t!("Open…")), Some("win.open"));
+    file.append_submenu(Some(t!("Open Recent")), &recent::menu());
     menu.append_section(None, &file);
     let help = gio::Menu::new();
     help.append(Some(t!("Keyboard Shortcuts")), Some("win.shortcuts"));
     help.append(Some(t!("About Petal")), Some("win.about"));
     menu.append_section(None, &help);
-    menu
+    let popover = gtk::PopoverMenu::from_model(Some(&menu));
+    popover.add_child(&theme::selector(), "theme");
+    gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .tooltip_text(t!("Main Menu"))
+        .popover(&popover)
+        .build()
 }
 
-fn document_menu() -> (gtk::MenuButton, gtk::Button) {
+/// El menú del documento, la etiqueta del zoom y las secciones que cambian con el ancho: la de
+/// deshacer, que está vacía mientras los botones quepan en la cabecera, y la de presentar.
+fn document_menu() -> (gtk::MenuButton, gtk::Label, gio::Menu, gio::Menu) {
     let menu = gio::Menu::new();
-    let view = gio::Menu::new();
-    let zoom = gio::MenuItem::new(None, None);
-    zoom.set_attribute_value("custom", Some(&"zoom".to_variant()));
-    view.append_item(&zoom);
-    menu.append_section(None, &view);
+    let zoom = gio::Menu::new();
+    let item = gio::MenuItem::new(None, None);
+    item.set_attribute_value("custom", Some(&"zoom".to_variant()));
+    zoom.append_item(&item);
+    menu.append_section(None, &zoom);
+    let steps = gio::Menu::new();
+    menu.append_section(None, &steps);
+    let file = gio::Menu::new();
+    file.append(Some(t!("Save")), Some("win.save"));
+    file.append(Some(t!("Save As…")), Some("win.save-as"));
+    file.append(Some(t!("Export to PDF…")), Some("win.export-pdf"));
+    menu.append_section(None, &file);
     let show = gio::Menu::new();
     show.append(Some(t!("Speaker Notes")), Some("win.notes"));
     show.append(
@@ -783,34 +931,73 @@ fn document_menu() -> (gtk::MenuButton, gtk::Button) {
         Some("win.present-here"),
     );
     menu.append_section(None, &show);
-    let file = gio::Menu::new();
-    file.append(Some(t!("Save")), Some("win.save"));
-    file.append(Some(t!("Save As…")), Some("win.save-as"));
-    file.append(Some(t!("Export as PDF…")), Some("win.export-pdf"));
-    menu.append_section(None, &file);
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
-    let controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    controls.set_halign(gtk::Align::Center);
-    let out = ui::icon_button("zoom-out-symbolic", t!("Zoom Out"));
-    out.set_action_name(Some("win.zoom-out"));
-    out.add_css_class("circular");
-    let level = gtk::Button::with_label("100 %");
-    level.add_css_class("flat");
-    level.add_css_class("numeric");
-    level.set_width_request(76);
-    level.set_tooltip_text(Some(t!("Fit to Window")));
-    level.set_action_name(Some("win.zoom-fit"));
-    let more = ui::icon_button("zoom-in-symbolic", t!("Zoom In"));
-    more.set_action_name(Some("win.zoom-in"));
-    more.add_css_class("circular");
-    controls.append(&out);
-    controls.append(&level);
-    controls.append(&more);
-    popover.add_child(&controls, "zoom");
+    let (row, level) = zoom_row();
+    popover.add_child(&row, "zoom");
     let button = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
         .tooltip_text(t!("Document Menu"))
         .popover(&popover)
         .build();
-    (button, level)
+    (button, level, steps, show)
+}
+
+/// El zoom, con su nombre delante y todas las opciones en una lista, como en Leaf.
+fn zoom_row() -> (gtk::Box, gtk::Label) {
+    let list = ui::column(2);
+    let popover = gtk::Popover::builder().child(&list).build();
+    popover.add_css_class("petal-popover");
+    // Los dos pasos van primero y no cierran la lista, para poder repetirlos.
+    let level = gtk::Label::new(Some("100 %"));
+    level.add_css_class("numeric");
+    let value = gtk::Label::new(None);
+    value.add_css_class("numeric");
+    value.set_hexpand(true);
+    level
+        .bind_property("label", &value, "label")
+        .sync_create()
+        .build();
+    let out = ui::icon_button("list-remove-symbolic", t!("Zoom Out"));
+    out.set_action_name(Some("win.zoom-out"));
+    let more = ui::icon_button("list-add-symbolic", t!("Zoom In"));
+    more.set_action_name(Some("win.zoom-in"));
+    let steps = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    steps.append(&out);
+    steps.append(&value);
+    steps.append(&more);
+    list.append(&steps);
+    let add = |label: &str, percent: i32| {
+        let row = ui::row(label, None, false);
+        row.set_action_name(Some("win.zoom"));
+        row.set_action_target_value(Some(&percent.to_variant()));
+        let popover = popover.downgrade();
+        row.connect_clicked(move |_| {
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
+        });
+        list.append(&row);
+    };
+    list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    add(t!("Fit to Window"), 0);
+    list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    for percent in [50, 75, 100, 125, 150, 200] {
+        add(&format!("{percent} %"), percent);
+    }
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    content.append(&level);
+    content.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+    let button = gtk::MenuButton::builder()
+        .child(&content)
+        .popover(&popover)
+        .tooltip_text(t!("Choose the Zoom"))
+        .build();
+    let name = gtk::Label::new(Some(t!("Zoom")));
+    name.set_xalign(0.0);
+    name.set_hexpand(true);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.add_css_class("zoom-row");
+    row.append(&name);
+    row.append(&button);
+    (row, level)
 }

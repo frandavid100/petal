@@ -2,14 +2,18 @@
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::json;
 
-use crate::{APP_ID, engine, files, show, t, tab::Tab};
+use crate::{APP_ID, engine, files, recent, show, t, tab::Tab};
+
+thread_local! {
+    static WINDOWS: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
+}
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
@@ -19,13 +23,16 @@ pub struct Window {
     closing: Cell<bool>,
 }
 
-const SHORTCUTS: [(&str, &[&str]); 20] = [
+const SHORTCUTS: [(&str, &[&str]); 23] = [
     ("win.new", &["<Control>n", "<Control>t"]),
+    ("win.new-window", &["<Control><Shift>n"]),
+    ("app.quit", &["<Control>q"]),
     ("win.open", &["<Control>o"]),
     ("win.save", &["<Control>s"]),
     ("win.save-as", &["<Control><Shift>s"]),
     ("win.close", &["<Control>w"]),
     ("win.find", &["<Control>f"]),
+    ("win.replace", &["<Control>h"]),
     ("win.present", &["F5"]),
     ("win.present-here", &["<Shift>F5"]),
     (
@@ -33,7 +40,7 @@ const SHORTCUTS: [(&str, &[&str]); 20] = [
         &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
     ),
     ("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
-    ("win.zoom-fit", &["<Control>0", "<Control>KP_0"]),
+    ("win.zoom(0)", &["<Control>0", "<Control>KP_0"]),
     ("win.sidebar", &["F9"]),
     ("win.shortcuts", &["<Control>question"]),
     ("win.fullscreen", &["F11"]),
@@ -65,7 +72,9 @@ impl Window {
             notes,
             closing: Cell::new(false),
         });
+        WINDOWS.with(|w| w.borrow_mut().push(Rc::downgrade(&this)));
         this.connect_actions();
+        this.connect_moves();
         for (action, keys) in SHORTCUTS {
             app.set_accels_for_action(action, keys);
         }
@@ -74,10 +83,7 @@ impl Window {
             this,
             move |_| {
                 if let Some(tab) = this.current() {
-                    this.window.insert_action_group("deck", Some(&tab.group));
-                    tab.show_notes(this.notes.state().and_then(|s| s.get()) == Some(true));
-                    tab.update();
-                    tab.canvas.grab_focus();
+                    this.show_tab(&tab);
                 }
             }
         ));
@@ -104,10 +110,6 @@ impl Window {
                         this.open.borrow_mut().retain(|t| !Rc::ptr_eq(t, &tab));
                         engine::close(tab.uid.get());
                     }
-                    if tabs.n_pages() == 0 {
-                        this.closing.set(true);
-                        this.window.close();
-                    }
                 });
                 glib::Propagation::Stop
             }
@@ -124,20 +126,8 @@ impl Window {
             }
             let window = window.clone();
             glib::spawn_future_local(async move {
-                let dirty: Vec<Rc<Tab>> = this
-                    .open
-                    .borrow()
-                    .iter()
-                    .filter(|t| t.is_dirty())
-                    .cloned()
-                    .collect();
-                for tab in dirty {
-                    if let Some(page) = tab.page.get() {
-                        this.tabs.set_selected_page(page);
-                    }
-                    if !this.confirm(&tab).await {
-                        return;
-                    }
+                if !this.settle().await {
+                    return;
                 }
                 this.closing.set(true);
                 window.close();
@@ -145,6 +135,124 @@ impl Window {
             glib::Propagation::Stop
         });
         this
+    }
+
+    /// Las ventanas abiertas, de la más antigua a la más reciente.
+    fn all() -> Vec<Rc<Window>> {
+        WINDOWS.with(|w| {
+            let mut windows = w.borrow_mut();
+            windows.retain(|w| w.strong_count() > 0);
+            windows.iter().filter_map(Weak::upgrade).collect()
+        })
+    }
+
+    /// La ventana en uso, o una nueva si no hay ninguna.
+    pub fn active(app: &adw::Application) -> Rc<Self> {
+        let front = app.active_window();
+        let mut windows = Self::all();
+        let at = windows
+            .iter()
+            .position(|w| Some(w.window.upcast_ref()) == front.as_ref());
+        match at.or(windows.len().checked_sub(1)) {
+            Some(at) => windows.swap_remove(at),
+            None => {
+                let window = Self::new(app);
+                window.new_tab();
+                window
+            }
+        }
+    }
+
+    /// Cierra todas las ventanas, si en todas se resuelven los cambios sin guardar.
+    pub async fn quit() {
+        for window in Self::all() {
+            if !window.settle().await {
+                return;
+            }
+        }
+        for window in Self::all() {
+            window.closing.set(true);
+            window.window.close();
+        }
+    }
+
+    /// Pregunta por cada pestaña con cambios. Falso si se cancela.
+    async fn settle(self: &Rc<Self>) -> bool {
+        let dirty: Vec<Rc<Tab>> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|t| t.is_dirty())
+            .cloned()
+            .collect();
+        for tab in dirty {
+            self.window.present();
+            if let Some(page) = tab.page.get() {
+                self.tabs.set_selected_page(page);
+            }
+            if !self.confirm(&tab).await {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn show_tab(&self, tab: &Rc<Tab>) {
+        self.window.insert_action_group("deck", Some(&tab.group));
+        tab.show_notes(self.notes.state().and_then(|s| s.get()) == Some(true));
+        tab.update();
+        tab.canvas.grab_focus();
+    }
+
+    /// Una pestaña se puede arrastrar a otra ventana, o fuera para que tenga la suya.
+    fn connect_moves(self: &Rc<Self>) {
+        let app = self.window.application().and_downcast::<adw::Application>();
+        self.tabs.connect_create_window(move |_| {
+            let window = Window::new(app.as_ref()?);
+            window.window.present();
+            Some(window.tabs.clone())
+        });
+        self.tabs.connect_page_attached(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_, page, _| {
+                let from = Self::all().into_iter().find_map(|window| {
+                    let mut open = window.open.borrow_mut();
+                    let at = open.iter().position(|t| t.page.get() == Some(page))?;
+                    Some(open.remove(at))
+                });
+                let Some(tab) = from else { return };
+                this.open.borrow_mut().push(tab.clone());
+                // Su barra de pestañas aún está soltando el arrastre.
+                glib::idle_add_local_once(move || {
+                    tab.move_to(&this);
+                    this.show_tab(&tab);
+                });
+            }
+        ));
+        // Una ventana sin pestañas se cierra, pero no mientras se arrastra la última.
+        let close_empty = |this: &Rc<Self>| {
+            let weak = Rc::downgrade(this);
+            glib::idle_add_local_once(move || {
+                if let Some(this) = weak.upgrade()
+                    && this.tabs.n_pages() == 0
+                    && !this.tabs.is_transferring_page()
+                {
+                    this.closing.set(true);
+                    this.window.close();
+                }
+            });
+        };
+        self.tabs.connect_page_detached(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_, _, _| close_empty(&this)
+        ));
+        self.tabs.connect_is_transferring_page_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| close_empty(&this)
+        ));
     }
 
     fn connect_actions(self: &Rc<Self>) {
@@ -158,6 +266,14 @@ impl Window {
             self.window.add_action(&action);
         };
         add("new", |w, _| w.new_tab());
+        add("new-window", |w, _| {
+            if let Some(app) = w.window.application().and_downcast::<adw::Application>() {
+                let window = Window::new(&app);
+                window.new_tab();
+                window.window.present();
+            }
+        });
+        add("clear-recent", |_, _| recent::clear());
         add("open", |w, _| w.choose());
         add("save", |w, t| w.save_action(t, false));
         add("save-as", |w, t| w.save_action(t, true));
@@ -172,7 +288,12 @@ impl Window {
         });
         add("find", |_, t| {
             if let Some(t) = t {
-                t.start_search();
+                t.start_search(false);
+            }
+        });
+        add("replace", |_, t| {
+            if let Some(t) = t {
+                t.start_search(true);
             }
         });
         add("present", |w, t| w.present(t, false));
@@ -187,11 +308,6 @@ impl Window {
                 t.step_zoom(false);
             }
         });
-        add("zoom-fit", |_, t| {
-            if let Some(t) = t {
-                t.fit();
-            }
-        });
         add("sidebar", |_, t| {
             if let Some(t) = t {
                 t.split.set_show_sidebar(!t.split.shows_sidebar());
@@ -202,6 +318,29 @@ impl Window {
         });
         add("shortcuts", |w, _| shortcuts(&w.window));
         add("about", |w, _| about(&w.window));
+        let with_value =
+            |name: &str, kind: &glib::VariantTy, f: fn(&Rc<Window>, &glib::Variant)| {
+                let action = gio::SimpleAction::new(name, Some(kind));
+                action.connect_activate(glib::clone!(
+                    #[weak(rename_to = this)]
+                    self,
+                    move |_, value| {
+                        if let Some(value) = value {
+                            f(&this, value);
+                        }
+                    }
+                ));
+                self.window.add_action(&action);
+            };
+        with_value("zoom", glib::VariantTy::INT32, |w, percent| {
+            if let (Some(tab), Some(percent)) = (w.current(), percent.get()) {
+                tab.set_zoom(percent);
+            }
+        });
+        with_value("open-recent", glib::VariantTy::STRING, |w, uri| {
+            let path = uri.str().and_then(|uri| gio::File::for_uri(uri).path());
+            w.open(path.into_iter().collect());
+        });
         self.notes.connect_activate(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -285,16 +424,16 @@ impl Window {
     }
 
     async fn open_one(self: &Rc<Self>, path: PathBuf) {
-        let same = |t: &&Rc<Tab>| {
-            t.original.borrow().as_ref() == Some(&path)
-                || engine::read(t.uid.get(), |d| d.path.as_deref() == path.to_str()) == Some(true)
-        };
-        let already = self.open.borrow().iter().find(same).cloned();
-        if let Some(tab) = already {
-            if let Some(page) = tab.page.get() {
-                self.tabs.set_selected_page(page);
+        for window in Self::all() {
+            let open = window.open.borrow();
+            let same = open.iter().find(|t| t.path().as_ref() == Some(&path));
+            if let Some(page) = same.and_then(|t| t.page.get()) {
+                let page = page.clone();
+                drop(open);
+                window.tabs.set_selected_page(&page);
+                window.window.present();
+                return;
             }
-            return;
         }
         match files::open(path.clone()).await {
             Ok(opened) => {
@@ -306,6 +445,7 @@ impl Window {
                     }
                     None => self.add(opened.uid),
                 };
+                recent::remember(&path);
                 tab.original.replace(Some(path));
                 tab.update();
                 if opened.lost > 0 {
@@ -353,7 +493,7 @@ impl Window {
                 }
                 let name = match &original {
                     Some(original) => files::copy_name(original),
-                    None => format!("{}.pptx", tab.name()),
+                    None => format!("{}.pptx", tab.stem()),
                 };
                 let dialog = gtk::FileDialog::builder()
                     .title(if original.is_some() {
@@ -382,11 +522,11 @@ impl Window {
             tab.toast(t!("Choose another name to keep the original intact."));
             return false;
         }
-        match files::save(tab.uid.get(), path).await {
+        match files::save(tab.uid.get(), path.clone()).await {
             Ok(()) => {
                 tab.original.replace(None);
                 tab.update();
-                tab.toast(t!("Presentation saved"));
+                recent::remember(&path);
                 true
             }
             Err(error) => {
@@ -424,8 +564,10 @@ impl Window {
             return true;
         }
         let dialog = adw::AlertDialog::new(
-            Some(t!("Save Changes?")),
-            Some(t!("Changes that aren’t saved will be permanently lost.")),
+            Some(&t!("Save Changes to “{name}”?").replace("{name}", &tab.name())),
+            Some(t!(
+                "If you continue without saving, your changes will be lost."
+            )),
         );
         dialog.add_responses(&[
             ("cancel", t!("Cancel")),
@@ -449,8 +591,8 @@ impl Window {
         };
         glib::spawn_future_local(async move {
             let dialog = gtk::FileDialog::builder()
-                .title(t!("Export as PDF"))
-                .initial_name(format!("{}.pdf", tab.name()))
+                .title(t!("Export to PDF"))
+                .initial_name(format!("{}.pdf", tab.stem()))
                 .build();
             let Ok(file) = dialog.save_future(Some(&this.window)).await else {
                 return;
@@ -511,14 +653,6 @@ fn about(window: &adw::ApplicationWindow) {
 }
 
 fn shortcuts(window: &adw::ApplicationWindow) {
-    let dialog = gtk::ShortcutsWindow::builder()
-        .transient_for(window)
-        .modal(true)
-        .build();
-    let section = gtk::ShortcutsSection::builder()
-        .section_name("petal")
-        .max_height(12)
-        .build();
     let groups: [(&str, &[(&str, &str)]); 4] = [
         (
             t!("Presentation"),
@@ -533,10 +667,12 @@ fn shortcuts(window: &adw::ApplicationWindow) {
             t!("File"),
             &[
                 (t!("New"), "<Control>n"),
+                (t!("New Window"), "<Control><Shift>n"),
                 (t!("Open…"), "<Control>o"),
                 (t!("Save"), "<Control>s"),
                 (t!("Save As…"), "<Control><Shift>s"),
                 (t!("Close"), "<Control>w"),
+                (t!("Quit"), "<Control>q"),
             ],
         ),
         (
@@ -545,6 +681,7 @@ fn shortcuts(window: &adw::ApplicationWindow) {
                 (t!("Undo"), "<Control>z"),
                 (t!("Redo"), "<Control><Shift>z"),
                 (t!("Search"), "<Control>f"),
+                (t!("Replace"), "<Control>h"),
                 (t!("Duplicate"), "<Control>d"),
                 (t!("Group"), "<Control>g"),
                 (t!("Bold"), "<Control>b"),
@@ -555,25 +692,57 @@ fn shortcuts(window: &adw::ApplicationWindow) {
         (
             t!("View"),
             &[
+                (t!("Show or Hide Sidebar"), "F9"),
                 (t!("Zoom In"), "<Control>plus"),
                 (t!("Zoom Out"), "<Control>minus"),
                 (t!("Fit to Window"), "<Control>0"),
-                (t!("Slides"), "F9"),
+                (t!("Full Screen"), "F11"),
+                (t!("Main Menu"), "F10"),
+                (t!("Keyboard Shortcuts"), "<Control>question"),
             ],
         ),
     ];
+    // Como en Leaf: el diálogo de libadwaita 1.8 si está, y si no la ventana de GTK.
+    let modern = adw::minor_version() >= 8;
+    let (group, item) = if modern {
+        ("AdwShortcutsSection", "AdwShortcutsItem")
+    } else {
+        ("GtkShortcutsGroup", "GtkShortcutsShortcut")
+    };
+    let mut body = String::new();
     for (title, items) in groups {
-        let group = gtk::ShortcutsGroup::builder().title(title).build();
+        let title = glib::markup_escape_text(title);
+        body +=
+            &format!(r#"<child><object class="{group}"><property name="title">{title}</property>"#);
         for (title, keys) in items {
-            group.add_shortcut(
-                &gtk::ShortcutsShortcut::builder()
-                    .title(*title)
-                    .accelerator(*keys)
-                    .build(),
+            let (title, keys) = (
+                glib::markup_escape_text(title),
+                glib::markup_escape_text(keys),
+            );
+            body += &format!(
+                r#"<child><object class="{item}"><property name="title">{title}</property><property name="accelerator">{keys}</property></object></child>"#
             );
         }
-        section.add_group(&group);
+        body += "</object></child>";
     }
-    dialog.add_section(&section);
-    dialog.present();
+    let (open, close) = if modern {
+        (r#"<object class="AdwShortcutsDialog" id="shortcuts">"#, "")
+    } else {
+        (
+            r#"<object class="GtkShortcutsWindow" id="shortcuts"><property name="modal">true</property><child><object class="GtkShortcutsSection"><property name="section-name">all</property><property name="max-height">14</property>"#,
+            "</object></child>",
+        )
+    };
+    let builder = gtk::Builder::new();
+    if let Err(error) = builder.add_from_string(&format!(
+        "<interface>{open}{body}{close}</object></interface>"
+    )) {
+        eprintln!("petal: {error}");
+    } else if let Some(dialog) = builder.object::<adw::Dialog>("shortcuts") {
+        dialog.set_title(t!("Keyboard Shortcuts"));
+        dialog.present(Some(window));
+    } else if let Some(dialog) = builder.object::<gtk::Window>("shortcuts") {
+        dialog.set_transient_for(Some(window));
+        dialog.present();
+    }
 }

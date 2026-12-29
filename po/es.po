@@ -93,12 +93,6 @@ msgstr "Notas del orador"
 msgid "Search in slides"
 msgstr "Buscar en las diapositivas"
 
-msgid "Previous Result"
-msgstr "Resultado anterior"
-
-msgid "Next Result"
-msgstr "Resultado siguiente"
-
 msgid "Undo"
 msgstr "Deshacer"
 
@@ -122,9 +116,6 @@ msgstr "Presentación nueva"
 
 msgid "That can’t be done here."
 msgstr "Eso no se puede hacer aquí."
-
-msgid "No results"
-msgstr "Sin resultados"
 
 msgid "Choose an Image"
 msgstr "Elegir una imagen"
@@ -170,9 +161,6 @@ msgstr "Presentar desde esta diapositiva"
 
 msgid "Save As…"
 msgstr "Guardar como…"
-
-msgid "Export as PDF…"
-msgstr "Exportar como PDF…"
 
 msgid "Zoom Out"
 msgstr "Alejar"
@@ -531,9 +519,6 @@ msgstr "Guardar presentación"
 msgid "Choose another name to keep the original intact."
 msgstr "Elige otro nombre para conservar intacto el original."
 
-msgid "Presentation saved"
-msgstr "Presentación guardada"
-
 msgid "Could Not Save"
 msgstr "No se ha podido guardar"
 
@@ -546,17 +531,8 @@ msgstr "Esta versión de prueba todavía puede perder contenido al guardar, como
 msgid "Save a Copy…"
 msgstr "Guardar una copia…"
 
-msgid "Save Changes?"
-msgstr "¿Guardar los cambios?"
-
-msgid "Changes that aren’t saved will be permanently lost."
-msgstr "Los cambios que no guardes se perderán para siempre."
-
 msgid "Discard"
 msgstr "Descartar"
-
-msgid "Export as PDF"
-msgstr "Exportar como PDF"
 
 msgid "Exporting…"
 msgstr "Exportando…"
@@ -584,3 +560,174 @@ msgstr "Edición"
 
 msgid "View"
 msgstr "Vista"
+
+msgid "Type Text"
+msgstr "Escribir texto"
+
+msgid "Delete Text"
+msgstr "Borrar texto"
+
+msgid "Duplicate Slide"
+msgstr "Duplicar diapositiva"
+
+msgid "Delete Slide"
+msgstr "Eliminar diapositiva"
+
+msgid "Move Slide"
+msgstr "Mover diapositiva"
+
+msgid "Hide or Show Slide"
+msgstr "Ocultar o mostrar diapositiva"
+
+msgid "Insert Shape"
+msgstr "Insertar forma"
+
+msgid "Insert Text Box"
+msgstr "Insertar cuadro de texto"
+
+msgid "Insert Image"
+msgstr "Insertar imagen"
+
+msgid "Insert Table"
+msgstr "Insertar tabla"
+
+msgid "Move"
+msgstr "Mover"
+
+msgid "Resize"
+msgstr "Cambiar el tamaño"
+
+msgid "Rotate"
+msgstr "Girar"
+
+msgid "Adjust Shape"
+msgstr "Ajustar la forma"
+
+msgid "Replace Image"
+msgstr "Sustituir imagen"
+
+msgid "Reset Image"
+msgstr "Restablecer imagen"
+
+msgid "Distribute"
+msgstr "Distribuir"
+
+msgid "Font Size"
+msgstr "Tamaño de letra"
+
+msgid "Vertical Alignment"
+msgstr "Alineación vertical"
+
+msgid "Copy Formatting"
+msgstr "Copiar formato"
+
+msgid "Table Design"
+msgstr "Diseño de la tabla"
+
+msgid "Cell Fill"
+msgstr "Relleno de la celda"
+
+msgid "AutoCorrect"
+msgstr "Corrección automática"
+
+msgid "Replace"
+msgstr "Reemplazar"
+
+msgid "{action} ({count} steps)"
+msgstr "{action} ({count} pasos)"
+
+msgid "Undo History"
+msgstr "Historial de deshacer"
+
+msgid "Redo History"
+msgstr "Historial de rehacer"
+
+msgid "No Recent Presentations"
+msgstr "No hay presentaciones recientes"
+
+msgid "Clear Recent Presentations"
+msgstr "Borrar presentaciones recientes"
+
+msgid "Open Recent"
+msgstr "Abrir reciente"
+
+msgid "New Window"
+msgstr "Ventana nueva"
+
+msgid "Follow System"
+msgstr "Seguir el sistema"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Dark"
+msgstr "Oscuro"
+
+msgid "Search Options"
+msgstr "Opciones de búsqueda"
+
+msgid "Case Sensitive"
+msgstr "Distinguir mayúsculas"
+
+msgid "Whole Words"
+msgstr "Palabras completas"
+
+msgid "Replace With"
+msgstr "Reemplazar por"
+
+msgid "Replace All Matches"
+msgstr "Reemplazar todos los resultados"
+
+msgid "Replace This Match"
+msgstr "Reemplazar esta coincidencia"
+
+msgid "Results"
+msgstr "Resultados"
+
+msgid "Search the Presentation"
+msgstr "Buscar en la presentación"
+
+msgid "Every place where the text appears is listed here"
+msgstr "Aquí se ven todos los sitios donde aparece el texto"
+
+msgid "No Results Found"
+msgstr "No se han encontrado resultados"
+
+msgid "Try a different search"
+msgstr "Prueba con otra búsqueda"
+
+msgid "{count} results. The first {shown} are listed."
+msgstr "{count} resultados. Se ven los primeros {shown}."
+
+msgid "{count} replaced"
+msgstr "{count} reemplazados"
+
+msgid "Unsaved Changes"
+msgstr "Cambios sin guardar"
+
+msgid "Export to PDF…"
+msgstr "Exportar a PDF…"
+
+msgid "Export to PDF"
+msgstr "Exportar a PDF"
+
+msgid "Choose the Zoom"
+msgstr "Elegir el zoom"
+
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "Save Changes to “{name}”?"
+msgstr "¿Guardar los cambios de «{name}»?"
+
+msgid "If you continue without saving, your changes will be lost."
+msgstr "Si continúas sin guardar, se perderán los cambios de la presentación."
+
+msgid "Quit"
+msgstr "Salir"
+
+msgid "Show or Hide Sidebar"
+msgstr "Mostrar u ocultar el panel lateral"
+
+msgid "Full Screen"
+msgstr "Pantalla completa"

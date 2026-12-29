@@ -3,19 +3,19 @@ mod canvas;
 mod drawing;
 mod engine;
 mod files;
+mod history;
 mod i18n;
+mod recent;
+mod search;
 mod show;
 mod sidebar;
 mod tab;
+mod theme;
 mod toolbar;
 mod ui;
 mod window;
 
-use std::{
-    cell::RefCell,
-    path::PathBuf,
-    rc::{Rc, Weak},
-};
+use std::path::PathBuf;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -71,35 +71,32 @@ fn main() -> glib::ExitCode {
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
-    app.connect_startup(|_| {
+    app.connect_startup(|app| {
         let Some(display) = gdk::Display::default() else {
             return;
         };
         load_icons(&display);
         let css = gtk::CssProvider::new();
-        css.load_from_string(include_str!("style.css"));
+        css.load_from_string(concat!(
+            include_str!("style.css"),
+            include_str!("theme-selector.css")
+        ));
         gtk::style_context_add_provider_for_display(
             &display,
             &css,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
         gtk::Window::set_default_icon_name(APP_ID);
+        theme::restore();
+        let quit = gio::SimpleAction::new("quit", None);
+        quit.connect_activate(|_, _| {
+            glib::spawn_future_local(window::Window::quit());
+        });
+        app.add_action(&quit);
     });
-    let window: Rc<RefCell<Weak<window::Window>>> = Rc::default();
-    let known = window.clone();
-    let get = Rc::new(move |app: &adw::Application| {
-        let open = known.borrow().upgrade();
-        open.unwrap_or_else(|| {
-            let window = window::Window::new(app);
-            window.new_tab();
-            known.replace(Rc::downgrade(&window));
-            window
-        })
-    });
-    let make = get.clone();
-    app.connect_activate(move |app| make(app).window.present());
-    app.connect_open(move |app, list, _| {
-        let window = get(app);
+    app.connect_activate(|app| window::Window::active(app).window.present());
+    app.connect_open(|app, list, _| {
+        let window = window::Window::active(app);
         window.window.present();
         window.open(list.iter().filter_map(|f| f.path()).collect());
     });
