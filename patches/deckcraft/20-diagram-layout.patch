@@ -1,0 +1,165 @@
+From e46cabe3cfd606de14d0848318423408c755184c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 17:22:55 +0000
+Subject: [PATCH] SmartArt from a file with no drawing of it is drawn by its
+ layout
+
+PowerPoint 2007 saves SmartArt as its data, layout and colours only. craft-pptx works out the shapes
+from them; the renderer draws those shapes in the frame of the graphic. A save writes the graphic as
+it came.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAz9YC7YQtBFYKZBR7r
+---
+ crates/engine/src/media_refs.rs    |  3 +++
+ crates/model/src/lib.rs            |  5 +++++
+ crates/pptx/src/convert.rs         |  3 +++
+ crates/render/src/lib.rs           |  3 +++
+ crates/render/src/renderer.rs      | 14 ++++++++++++
+ crates/render/src/tests_drawing.rs | 36 ++++++++++++++++++++++++++++++
+ 6 files changed, 64 insertions(+)
+ create mode 100644 crates/render/src/tests_drawing.rs
+
+diff --git a/crates/engine/src/media_refs.rs b/crates/engine/src/media_refs.rs
+index bc1ce9d7..7bf88b45 100644
+--- a/crates/engine/src/media_refs.rs
++++ b/crates/engine/src/media_refs.rs
+@@ -186,6 +186,9 @@ macro_rules! walkers {
+             }
+             link(&$($m)? s.click, f);
+             link(&$($m)? s.hover, f);
++            if let Some(d) = &$($m)? s.drawing {
++                shape_at(d, f, depth + 1);
++            }
+             if let Some(d) = &$($m)? s.diagram {
+                 for n in &$($m)? d.nodes {
+                     if let Some(p) = &$($m)? n.picture {
+diff --git a/crates/model/src/lib.rs b/crates/model/src/lib.rs
+index 1798e37c..685cb644 100644
+--- a/crates/model/src/lib.rs
++++ b/crates/model/src/lib.rs
+@@ -371,6 +371,10 @@ pub struct Shape {
+     /// On a SmartArt group: the diagram's text outline, from which its shapes are regenerated.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub diagram: Option<Diagram>,
++    /// On a SmartArt graphic from a file with no drawing of it: the one its layout gives, as a
++    /// group. Only for showing it: a save writes the graphic as it came.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub drawing: Option<Box<Shape>>,
+ }
+ 
+ /// A SmartArt diagram's data: its layout and its outline of nodes (the Text Pane).
+@@ -446,6 +450,7 @@ impl Default for Shape {
+             tags: vec![],
+             raw_ext: None,
+             diagram: None,
++            drawing: None,
+         }
+     }
+ }
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index 0eb5b38d..613a9083 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -1919,6 +1919,8 @@ fn shape_to(s: &deckcraft_model::Shape) -> craft_pptx::Shape {
+         tags: s.tags.clone(),
+         raw_ext: s.raw_ext.clone(),
+         diagram: s.diagram.as_ref().map(diagram_to),
++        // Only shown, never written.
++        drawing: None,
+     }
+ }
+ 
+@@ -1952,6 +1954,7 @@ fn shape_from(s: craft_pptx::Shape) -> deckcraft_model::Shape {
+         tags: s.tags,
+         raw_ext: s.raw_ext,
+         diagram: s.diagram.map(diagram_from),
++        drawing: s.drawing.map(|d| Box::new(shape_from(*d))),
+     }
+ }
+ 
+diff --git a/crates/render/src/lib.rs b/crates/render/src/lib.rs
+index ad2baa3b..09faafce 100644
+--- a/crates/render/src/lib.rs
++++ b/crates/render/src/lib.rs
+@@ -100,6 +100,9 @@ mod tests_effect_holes;
+ #[cfg(test)]
+ mod tests_placed_group;
+ 
++#[cfg(test)]
++mod tests_drawing;
++
+ #[cfg(test)]
+ mod mt_tests {
+     use super::*;
+diff --git a/crates/render/src/renderer.rs b/crates/render/src/renderer.rs
+index 4e4072ca..fd443596 100644
+--- a/crates/render/src/renderer.rs
++++ b/crates/render/src/renderer.rs
+@@ -447,7 +447,21 @@ impl Renderer {
+             let clip = st.clip.map(|[l, t, r, b]| Rect::new(l * x.w, t * x.h, r * x.w, b * x.h).to_path(0.1));
+             ctx.push_layer(clip.as_ref(), None, Some(st.opacity.clamp(0.0, 1.0) as f32), None, None);
+         }
++        // SmartArt kept as it came, by the drawing its layout gives.
++        let drawing = match s.drawing.as_ref().map(|d| &d.kind) {
++            Some(ShapeKind::Group { children, child }) => Some((children, child)),
++            _ => None,
++        };
+         match &s.kind {
++            ShapeKind::Opaque { .. } if drawing.is_some() => {
++                if let Some((children, child)) = drawing {
++                    let ch = Rect::new(child.x, child.y, child.x + child.w, child.y + child.h);
++                    let gm = m * x.affine().inverse() * deckcraft_geom::group_child_affine(&x, ch);
++                    for c in children {
++                        self.shape(ctx, f, rctx, c, gm, depth + 1);
++                    }
++                }
++            }
+             ShapeKind::Group { children, child } => {
+                 let ch = Rect::new(child.x, child.y, child.x + child.w, child.y + child.h);
+                 let gm = parent * deckcraft_geom::group_child_affine(&x, ch);
+diff --git a/crates/render/src/tests_drawing.rs b/crates/render/src/tests_drawing.rs
+new file mode 100644
+index 00000000..ab80b7d4
+--- /dev/null
++++ b/crates/render/src/tests_drawing.rs
+@@ -0,0 +1,36 @@
++//! SmartArt from a file with no drawing of it is drawn by the one its layout gives.
++
++use super::{Fill, RenderOpts, Rgba, render_slide};
++use deckcraft_model::style::ColorRef;
++use deckcraft_model::{Presentation, Shape, ShapeId, ShapeKind, Xfrm};
++
++/// A graphic of 100 × 50 points at (100, 100), kept as it came, with the drawing of a box in its
++/// left half.
++fn graphic() -> Shape {
++    let red = Rgba::rgb(255, 0, 0);
++    let half = Shape { xfrm: Some(Xfrm::new(0.0, 0.0, 50.0, 50.0)), fill: Some(Fill::solid(ColorRef::rgb(red))), ..Default::default() };
++    let frame = Some(Xfrm::new(100.0, 100.0, 100.0, 50.0));
++    let drawing =
++        Shape { xfrm: frame, kind: ShapeKind::Group { children: vec![half], child: Xfrm::new(0.0, 0.0, 100.0, 50.0) }, ..Default::default() };
++    let kind = ShapeKind::Opaque { xml: String::new(), preview: None, label: "SmartArt".into(), parts: vec![] };
++    Shape { id: ShapeId(700), xfrm: frame, kind, drawing: Some(Box::new(drawing)), ..Default::default() }
++}
++
++fn red_at(shape: Shape, points: [(u32, u32); 4]) -> [bool; 4] {
++    let mut p = Presentation::default();
++    std::sync::Arc::make_mut(&mut p.slides[0]).shapes = vec![shape];
++    let img = render_slide(&p, 0, &RenderOpts { scale: 1.0, ..Default::default() });
++    points.map(|(x, y)| img.pixel(x, y) == [255, 0, 0, 255])
++}
++
++#[test]
++fn a_graphic_without_a_drawing_is_drawn_by_its_layout() {
++    assert_eq!(red_at(graphic(), [(105, 105), (145, 145), (155, 125), (95, 125)]), [true, true, false, false]);
++}
++
++#[test]
++fn the_drawing_follows_the_graphic() {
++    // Moved and made twice as wide.
++    let moved = Shape { xfrm: Some(Xfrm::new(300.0, 200.0, 200.0, 50.0)), ..graphic() };
++    assert_eq!(red_at(moved, [(305, 205), (395, 245), (405, 225), (105, 105)]), [true, true, false, false]);
++}
+-- 
+2.43.0
+
