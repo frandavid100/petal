@@ -47,6 +47,15 @@ public static class Shell {
   [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ShellExecuteExW(ref Info info);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+  [StructLayout(LayoutKind.Sequential)] struct Rect { public int left, top, right, bottom; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Rect rect);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
+  public static int[] Place(IntPtr window) { Rect r; GetWindowRect(window, out r); return new[] { r.left, r.top, r.right - r.left, r.bottom - r.top }; }
+  public static string Describe(IntPtr window) {
+    Rect r, c; GetWindowRect(window, out r); GetClientRect(window, out c);
+    return string.Format("maximizada {0}, ventana {1},{2} {3}x{4}, dentro {5}x{6}", IsZoomed(window), r.left, r.top, r.right - r.left, r.bottom - r.top, c.right, c.bottom);
+  }
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
   public static void Move(int x, int y) { SetCursorPos(x, y); }
@@ -167,9 +176,17 @@ function Open-Example([string]$Language, [string]$Path, [string]$Theme) {
     Set-Content "$private\preferences.ini" "[interface]`ntheme=$Theme" -Encoding utf8NoBOM
     Invoke-Inside "ficha-$Language-$Theme" $Language "`"$Path`""
     $window = Wait-For { Find-Window "*$([IO.Path]::GetFileNameWithoutExtension($Path))*" } 'la presentación de ejemplo'
-    [void][Shell]::ShowWindow($window.MainWindowHandle, 3)
-    [void][Shell]::SetForegroundWindow($window.MainWindowHandle)
-    Start-Sleep 5
+    $script:handle = $window.MainWindowHandle
+    [void][Shell]::SetForegroundWindow($handle)
+    Start-Sleep 3
+    if ($Theme -eq 'light') {
+        # Como la gente: con dos clics en la cabecera, entre los botones y el título.
+        $place = [Shell]::Place($handle)
+        $x, $y = ($place[0] + [int]($place[2] * 0.45)), ($place[1] + 40)
+        [Shell]::Click($x, $y); Start-Sleep -Milliseconds 80; [Shell]::Click($x, $y)
+    } else { [void][Shell]::ShowWindow($handle, 3) }
+    Start-Sleep 3
+    "Al maximizar: $([Shell]::Describe($handle))"
 }
 function Close-Example { Get-Process petal | Stop-Process -Force; Start-Sleep 2; Remove-Item "$private\recovery" -Recurse -Force -ErrorAction SilentlyContinue }
 foreach ($language in 'en', 'es') {
@@ -188,7 +205,9 @@ foreach ($language in 'en', 'es') {
     [Shell]::Move(1590, 450); Start-Sleep 2
     Save-Screen "ficha-$language-2"
     Send '{ESC}'; Send '{PGUP}' 2
+    "Antes de Revisión: $([Shell]::Describe($handle))"
     [Shell]::Click(178, 837); Start-Sleep 5
+    "En Revisión: $([Shell]::Describe($handle))"
     [Shell]::Move(1590, 450); Start-Sleep 2
     Save-Screen "ficha-$language-4"
     Close-Example
@@ -197,6 +216,9 @@ foreach ($language in 'en', 'es') {
     [Shell]::Click(720, 400); Start-Sleep 1; [Shell]::Click(720, 400); Start-Sleep 1
     [Shell]::Move(1590, 450); Start-Sleep 2
     Save-Screen "ficha-$language-3"
+    [Shell]::Click(178, 837); Start-Sleep 5
+    "En Revisión, maximizada desde fuera: $([Shell]::Describe($handle))"
+    Save-Screen "revision-$language"
     Close-Example
 }
 
