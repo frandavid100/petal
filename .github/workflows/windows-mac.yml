@@ -153,7 +153,7 @@ jobs:
       - name: Dependencias
         run: |
           brew update --quiet
-          brew install --quiet pkgconf gettext gtk4 libadwaita adwaita-icon-theme hicolor-icon-theme librsvg gstreamer
+          brew install --quiet pkgconf gettext gtk4 libadwaita adwaita-icon-theme hicolor-icon-theme librsvg gstreamer meson ninja
           echo "LIBRARY_PATH=$(brew --prefix gettext)/lib" >> "$GITHUB_ENV"
           echo "RUSTFLAGS=-L native=$(brew --prefix gettext)/lib -C link-arg=-Wl,-headerpad_max_install_names" >> "$GITHUB_ENV"
           rustup toolchain install stable --profile minimal
@@ -180,6 +180,8 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/disco"
           python3 packaging/test-package.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app/Contents/MacOS/petal" common/samples
       - name: Pruebas
+        # También si falla lo anterior: los Macs de GitHub escasean y conviene saberlo todo.
+        if: ${{ !cancelled() }}
         run: cargo test --release --locked
       - name: Sumas
         run: cd dist && shasum -a 256 *.zip *.dmg > SHA256SUMS && ls -l && cat SHA256SUMS

@@ -38,7 +38,7 @@ for language, word in (("es", "En blanco"), ("en", "Blank")):
     good = code == 0 and "PETAL_PACKAGE_OK" in text and word in text and not outside
     failed |= not good
     picture = folder / "ventana.png"
-    if picture.exists() and "VER_CAPTURA" in os.environ:
+    if picture.exists() and os.environ.get("VER_CAPTURA"):
         # Los artefactos no se pueden bajar desde los hilos del proyecto; el registro, sí.
         data = base64.b64encode(picture.read_bytes()).decode()
         for i in range(0, len(data), 4000):

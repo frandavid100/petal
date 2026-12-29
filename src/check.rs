@@ -3,7 +3,10 @@
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -29,12 +32,12 @@ pub fn run(app: &adw::Application, folder: PathBuf, media: Vec<PathBuf>) -> glib
             let window = Window::active(&app);
             window.window.present();
             let code = match all(&window, &folder, &media).await {
-                Ok(()) => {
+                Ok(()) if !FAILED.load(Ordering::Relaxed) => {
                     println!("PETAL_PACKAGE_OK");
                     0
                 }
-                Err(error) => {
-                    println!("PETAL_PACKAGE_FAILED {error}");
+                result => {
+                    println!("PETAL_PACKAGE_FAILED {result:?}");
                     1
                 }
             };
@@ -45,9 +48,14 @@ pub fn run(app: &adw::Application, folder: PathBuf, media: Vec<PathBuf>) -> glib
     app.run_with_args::<&str>(&[])
 }
 
-fn ensure(what: &str, good: bool) -> Result<(), String> {
+static FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Apunta lo que falla y sigue, para saberlo todo de una vez.
+fn ensure(what: &str, good: bool) {
     println!("{what}: {}", if good { "bien" } else { "MAL" });
-    good.then_some(()).ok_or(what.into())
+    if !good {
+        FAILED.store(true, Ordering::Relaxed);
+    }
 }
 
 async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<(), String> {
@@ -59,7 +67,7 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
         "tools-check-spelling-symbolic",
         "window-close-symbolic",
     ] {
-        ensure(name, icons.has_icon(name))?;
+        ensure(name, icons.has_icon(name));
     }
 
     let path = folder.join("Presentación ñ.pptx");
@@ -70,11 +78,11 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     engine::run(uid, "text.exit", json!({}))?;
     let words = engine::run(uid, "review.spelling", json!({"lang": "es-ES"}))?;
     let found = words.as_array().is_some_and(|w| w.len() == 1);
-    ensure("ortografía", found && words[0]["word"] == "palabrra")?;
+    ensure("ortografía", found && words[0]["word"] == "palabrra");
     let context = window.window.pango_context();
     crate::platform::add_fonts(&context);
     let families = context.list_families();
-    ensure("Carlito", families.iter().any(|f| f.name() == "Carlito"))?;
+    ensure("Carlito", families.iter().any(|f| f.name() == "Carlito"));
     let video = media.first().ok_or("falta un vídeo")?;
     let params = json!({"path": video.to_string_lossy()});
     engine::run(uid, "insert.video", params)?;
@@ -84,7 +92,7 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     window.open(vec![path.clone()]);
     glib::timeout_future(Duration::from_secs(5)).await;
     let tab = window.current().ok_or("no hay pestaña")?;
-    ensure("reabrir", tab.path().as_ref() == Some(&path))?;
+    ensure("reabrir", tab.path().as_ref() == Some(&path));
     // Editar el archivo abierto, a la vista, y guardarlo encima.
     let uid = tab.uid.get();
     tab.command("text.edit", json!({"id": shape["id"]}));
@@ -96,13 +104,13 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
         .map_err(|e| format!("{e:?}"))?;
     let written = engine::run(again, "text.get", json!({"id": shape["id"]}))?;
     let written = written.to_string();
-    ensure("editar", written.contains(MORE) && written.contains(TEXT))?;
+    ensure("editar", written.contains(MORE) && written.contains(TEXT));
     engine::close(again);
     let doc = engine::read(uid, |d| d.doc.clone()).ok_or("cerrada")?;
     let pdf = folder.join("Exportación ñ.pdf");
     files::export_pdf(doc.clone(), pdf.clone()).await?;
     let bytes = std::fs::read(pdf).map_err(|e| e.to_string())?;
-    ensure("PDF", bytes.starts_with(b"%PDF-"))?;
+    ensure("PDF", bytes.starts_with(b"%PDF-"));
     picture(window, &folder.join("ventana.png"))?;
 
     // El primero se reproduce tal como ha quedado en el archivo.
@@ -112,7 +120,8 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         bad |= !plays(&doc, &name).await;
     }
-    ensure("vídeos y sonidos", !bad)
+    ensure("vídeos y sonidos", !bad);
+    Ok(())
 }
 
 /// La misma presentación con otro vídeo, o un sonido, en lugar del suyo.

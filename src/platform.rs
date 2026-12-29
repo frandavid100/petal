@@ -44,6 +44,7 @@ pub fn prepare() {
         set("XDG_DATA_DIRS", share.as_ref());
         let schemas = share.join("glib-2.0/schemas");
         set("GSETTINGS_SCHEMA_DIR", schemas.as_ref());
+        register_fonts(&share.join("fonts"));
     }
     // Solo los complementos del paquete, y su lista aparte de la de otro GStreamer.
     let plugins = share.with_file_name("lib").join("gstreamer-1.0");
@@ -57,7 +58,7 @@ pub fn prepare() {
 pub fn prepare() {}
 
 /// Pone los tipos de letra del paquete en la lista de los del sistema, que es la del menú.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 pub fn add_fonts(context: &gtk::pango::Context) {
     use gtk::pango::prelude::*;
 
@@ -72,7 +73,31 @@ pub fn add_fonts(context: &gtk::pango::Context) {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+/// En Mac, Pango no admite archivos sueltos: se dan antes al sistema, solo para este programa.
+#[cfg(target_os = "macos")]
+fn register_fonts(folder: &std::path::Path) {
+    use objc2_core_foundation::CFURL;
+    use objc2_core_text::{CTFontManagerRegisterFontsForURL, CTFontManagerScope};
+
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let Some(url) = CFURL::from_file_path(file.path()) else {
+            continue;
+        };
+        // SAFETY: el puntero para el error puede ser nulo.
+        let done = unsafe {
+            CTFontManagerRegisterFontsForURL(
+                &url,
+                CTFontManagerScope::Process,
+                std::ptr::null_mut(),
+            )
+        };
+        if !done {
+            eprintln!("petal: {}: no se ha podido usar", file.path().display());
+        }
+    }
+}
+
+#[cfg(not(windows))]
 pub fn add_fonts(_: &gtk::pango::Context) {}
 
 /// Las traducciones de GTK: en el paquete de Mac no están donde GTK las busca.
