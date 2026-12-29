@@ -563,7 +563,7 @@ impl Tab {
             } else {
                 format!("{folder}/{name}")
             }));
-            let unsaved = gio::ThemedIcon::new("unsaved-symbolic");
+            let unsaved = gio::ThemedIcon::new(posy_ui::icons::UNSAVED);
             page.set_indicator_icon(dirty.then_some(&unsaved));
             page.set_indicator_tooltip(t!("Unsaved Changes"));
         }

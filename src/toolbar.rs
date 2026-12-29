@@ -11,7 +11,7 @@ use deckcraft_engine::{
     model::ShapeKind,
 };
 use gtk::{gio, glib, prelude::*};
-use posy_ui::{ElementMenu, Group, Page, Palette, Placement, Tool, Toolbar as Bar};
+use posy_ui::{ElementMenu, Group, Page, Palette, Placement, Tool, Toolbar as Bar, icons};
 use serde_json::{Value, json};
 
 use crate::{engine, sidebar, t, ui};
@@ -337,16 +337,11 @@ impl Toolbar {
         self.gate(&self.size, "format.size");
         text.push(Tool::new(
             "size",
-            "font-x-generic-symbolic",
+            icons::FONT_SIZE,
             t!("Font Size"),
             &self.size,
         ));
-        text.push(self.menu(
-            "text",
-            "petal-text-symbolic",
-            &self.text_menu(),
-            Some("format.bold"),
-        ));
+        text.push(self.menu("text", icons::TEXT, &self.text_menu(), Some("format.bold")));
 
         let paragraph = vec![
             self.menu(
@@ -389,7 +384,7 @@ impl Toolbar {
                 t!("Text Box"),
                 &self.textbox,
             ),
-            self.menu("image", "insert-image-symbolic", &Self::image_menu(), None)
+            self.menu("image", icons::IMAGE, &Self::image_menu(), None)
                 .of("image"),
             Self::action(
                 "image-delete",
@@ -398,17 +393,17 @@ impl Toolbar {
                 "deck.delete",
             )
             .only_of("image"),
-            self.menu("shape", "petal-shapes-symbolic", &self.shape_menu(), None)
+            self.menu("shape", icons::SHAPE, &self.shape_menu(), None)
                 .of("shape"),
-            self.menu("shape-fill", "petal-fill-symbolic", &fill, None)
+            self.menu("shape-fill", icons::FILL, &fill, None)
                 .only_of("shape"),
-            self.menu("table", "petal-table-symbolic", &self.table_menu(), None)
+            self.menu("table", icons::TABLE, &self.table_menu(), None)
                 .of("table"),
-            self.menu("cell-color", "petal-fill-symbolic", &cell, None)
+            self.menu("cell-color", icons::FILL, &cell, None)
                 .only_of("table"),
             Self::action(
                 "cells-merge",
-                "petal-merge-symbolic",
+                icons::MERGE,
                 t!("Merge Cells"),
                 "deck.cells-merge",
             )
@@ -636,9 +631,9 @@ impl Toolbar {
         menu.home().widget(&row);
         let row = even_row();
         for (icon, label, value) in [
-            ("petal-anchor-top-symbolic", t!("Top"), "top"),
-            ("petal-anchor-middle-symbolic", t!("Middle"), "middle"),
-            ("petal-anchor-bottom-symbolic", t!("Bottom"), "bottom"),
+            (icons::ALIGN_TOP, t!("Top"), "top"),
+            (icons::ALIGN_MIDDLE, t!("Middle"), "middle"),
+            (icons::ALIGN_BOTTOM, t!("Bottom"), "bottom"),
         ] {
             row.append(&self.toggle(
                 icon,

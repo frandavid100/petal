@@ -51,7 +51,7 @@ impl Search {
         let field = gtk::Overlay::new();
         field.set_child(Some(&entry));
         let options = gtk::MenuButton::builder()
-            .icon_name("nautilus-search-filters-symbolic")
+            .icon_name(posy_ui::icons::SEARCH_OPTIONS)
             .tooltip_text(t!("Search Options"))
             .halign(gtk::Align::End)
             .valign(gtk::Align::Center)
