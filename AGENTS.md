@@ -22,6 +22,7 @@
 | `vendor/posy-ui` | Barra y menú de elemento comunes a Leaf, Stem y Petal |
 | `show.rs` | Presentar a pantalla completa |
 | `files.rs` | Abrir, guardar, PDF |
+| `print.rs` | Imprimir con el diálogo del sistema |
 
 ## De otras aplicaciones
 
