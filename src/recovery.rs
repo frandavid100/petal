@@ -5,13 +5,19 @@ use std::{
     collections::HashMap,
     fs::{File, TryLockError},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 
 use deckcraft_engine::{DocState, Session, cmd::file, model::Presentation, recovery};
 use gtk::{gio, glib};
+use serde_json::json;
 
-use crate::{engine, window::Window};
+use crate::{
+    engine, files,
+    passwords::{self, Error, Password},
+    window::Window,
+};
 
 /// Lo más que se puede perder, en segundos.
 const EVERY: u32 = 30;
@@ -69,6 +75,13 @@ pub fn finish() {
     }
 }
 
+/// Rehace la copia de una presentación a la que se le ha cambiado la contraseña.
+pub fn renew(uid: u64) {
+    WRITTEN.with_borrow_mut(|written| written.remove(&uid));
+    recovery::discard(&folder(), uid);
+    save();
+}
+
 /// Escribe las presentaciones que han cambiado desde su última copia.
 fn save() {
     if BUSY.get() {
@@ -85,16 +98,24 @@ fn save() {
                 continue;
             }
             written.insert(uid, doc.clone());
-            due.push((uid, doc, tab.path()));
+            due.push((uid, doc, tab.path(), Rc::downgrade(&tab)));
         }
     });
     if due.is_empty() {
         return;
     }
     BUSY.set(true);
+    let mut changed = false;
     glib::spawn_future_local(async move {
-        for (uid, doc, path) in due {
-            let result = gio::spawn_blocking(move || write(&folder(), uid, doc, path)).await;
+        for (uid, doc, path, tab) in due {
+            let password = || tab.upgrade().and_then(|tab| tab.recovery_password());
+            let used = password();
+            let secret = used.as_ref().map(|p| (**p).clone());
+            let result = gio::spawn_blocking(move || {
+                let password = secret.as_ref().map(|p| p.as_str());
+                write(&folder(), uid, doc, path, password)
+            })
+            .await;
             if !matches!(result, Ok(Ok(()))) {
                 eprintln!("petal: copia de recuperación: {result:?}");
                 WRITTEN.with_borrow_mut(|written| written.remove(&uid));
@@ -102,9 +123,17 @@ fn save() {
             // Mientras se escribía, se pudo guardar o cerrar.
             if engine::read(uid, |d| d.is_dirty()) != Some(true) {
                 recovery::discard(&folder(), uid);
+            } else if password() != used {
+                // O cambiar la contraseña: esta copia ya no vale.
+                changed = true;
+                WRITTEN.with_borrow_mut(|written| written.remove(&uid));
+                recovery::discard(&folder(), uid);
             }
         }
         BUSY.set(false);
+        if changed {
+            save();
+        }
     });
 }
 
@@ -113,10 +142,14 @@ fn write(
     uid: u64,
     doc: Arc<Presentation>,
     path: Option<PathBuf>,
+    password: Option<&str>,
 ) -> Result<(), String> {
     let closed = WRITING.lock().map_err(|e| e.to_string())?;
     if *closed {
         return Ok(());
+    }
+    if password.is_some() {
+        return write_sealed(folder, uid, &doc, path, password);
     }
     // El motor escribe las copias de una sesión entera: se le da una solo con esta presentación.
     let path = path.map(|p| p.to_string_lossy().into_owned());
@@ -128,6 +161,30 @@ fn write(
     recovery::save(&session, folder)
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Como las del motor, pero cifrada: nunca pasa por el disco sin cifrar.
+fn write_sealed(
+    folder: &Path,
+    uid: u64,
+    doc: &Presentation,
+    path: Option<PathBuf>,
+    password: Option<&str>,
+) -> Result<(), String> {
+    // Sin presentaciones, solo prepara la carpeta y la marca como de este Petal.
+    recovery::save(&Session::new(), folder).map_err(|e| e.to_string())?;
+    let bytes = file::save_bytes(doc, "deckcraft").map_err(|e| e.to_string())?;
+    let bytes = passwords::seal(bytes, password)?;
+    let saved = glib::DateTime::now_utc().map_or(0, |now| now.to_unix());
+    let about = json!({"path": path, "saved": saved, "owner": recovery::instance_id()});
+    for (kind, bytes) in [
+        ("deckcraft", bytes),
+        ("json", about.to_string().into_bytes()),
+    ] {
+        let file = folder.join(format!("{uid}.{kind}"));
+        files::replace(&file, &bytes, gio::FileCreateFlags::PRIVATE).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Las copias que nadie tiene abiertas, de la más reciente a la más antigua. Lee el disco.
@@ -155,15 +212,21 @@ fn list_in(folder: &Path, open: &[u64]) -> Vec<Copy> {
 }
 
 /// Lee una copia sin abrirla. Lee el disco.
-pub fn read(uid: u64) -> Result<Presentation, String> {
-    read_in(&folder(), uid)
+pub fn read(uid: u64, password: Option<&str>) -> Result<Presentation, Error> {
+    read_in(&folder(), uid, password)
 }
 
-fn read_in(folder: &Path, uid: u64) -> Result<Presentation, String> {
+/// Como `read`, fuera del hilo de la interfaz.
+pub async fn load(uid: u64, password: Option<Password>) -> Result<Presentation, Error> {
+    let password = password.map(|p| (*p).clone());
+    gio::spawn_blocking(move || read(uid, password.as_ref().map(|p| p.as_str())))
+        .await
+        .map_err(|_| "se interrumpió la lectura".to_string())?
+}
+
+fn read_in(folder: &Path, uid: u64, password: Option<&str>) -> Result<Presentation, Error> {
     let path = folder.join(format!("{uid}.deckcraft"));
-    file::read_presentation_file(&path.to_string_lossy())
-        .map(|loaded| loaded.doc)
-        .map_err(|e| e.to_string())
+    files::read(&path, password).map(|loaded| loaded.doc)
 }
 
 /// Abre una copia como presentación sin guardar. Conserva su número, así que la copia sigue en el
@@ -192,18 +255,51 @@ mod tests {
     fn copy_comes_back() {
         let folder = std::env::temp_dir().join(format!("petal-copias-{}", std::process::id()));
         let mut session = Session::new();
-        session.execute("file.new", &serde_json::json!({})).unwrap();
+        session.execute("file.new", &json!({})).unwrap();
         let doc = session.active().unwrap().doc.clone();
-        write(&folder, 7, doc.clone(), Some("/a/Charla.pptx".into())).unwrap();
+        write(&folder, 7, doc.clone(), Some("/a/Charla.pptx".into()), None).unwrap();
         let (uid, about) = recovery::list(&folder).remove(0);
         assert_eq!((uid, about["path"].as_str()), (7, Some("/a/Charla.pptx")));
-        assert_eq!(read_in(&folder, 7).unwrap().slides.len(), doc.slides.len());
+        assert_eq!(
+            read_in(&folder, 7, None).unwrap().slides.len(),
+            doc.slides.len()
+        );
         // Es de este proceso, que sigue en marcha: no se ofrece.
         assert!(list_in(&folder, &[]).is_empty());
         // Tras un cierre inesperado, su dueño ya no existe.
         std::fs::write(folder.join("7.json"), r#"{"saved": 5, "owner": 1}"#).unwrap();
         assert_eq!(list_in(&folder, &[]).len(), 1);
         assert!(list_in(&folder, &[7]).is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn protected_copy_is_never_in_the_clear() {
+        let folder = std::env::temp_dir().join(format!("petal-cifradas-{}", std::process::id()));
+        let mut session = Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        let doc = session.active().unwrap().doc.clone();
+        let path = Some("/a/Charla.pptx".into());
+        write(&folder, 8, doc.clone(), path, Some("clave")).unwrap();
+        let bytes = std::fs::read(folder.join("8.deckcraft")).unwrap();
+        assert!(passwords::is_encrypted(&bytes));
+        let about = std::fs::read_to_string(folder.join("8.json")).unwrap();
+        assert!(!about.contains("clave"));
+        #[cfg(unix)]
+        for file in ["8.deckcraft", "8.json"] {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = folder.join(file).metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{file}");
+        }
+        // Mientras este Petal sigue en marcha, es suya.
+        assert!(list_in(&folder, &[]).is_empty());
+        assert_eq!(read_in(&folder, 8, None).unwrap_err(), Error::Password);
+        assert_eq!(
+            read_in(&folder, 8, Some("no")).unwrap_err(),
+            Error::Password
+        );
+        let back = read_in(&folder, 8, Some("clave")).unwrap();
+        assert_eq!(back.slides.len(), doc.slides.len());
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

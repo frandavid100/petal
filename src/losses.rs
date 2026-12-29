@@ -12,7 +12,10 @@ use deckcraft_engine::{cmd::file, compare};
 use gtk::gio;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::t;
+use crate::{
+    passwords::{self, Password},
+    t,
+};
 
 /// Más que cualquier parte de una presentación real: un archivo hostil se queda aquí.
 const LARGEST_PART: u64 = 256 << 20;
@@ -118,9 +121,11 @@ fn link(element: &BytesStart, targets: &Targets) -> Option<Vec<u8>> {
 type Parts = BTreeMap<Part, usize>;
 
 /// Lo que se perdería al guardar encima de `path`, para enseñarlo. Tarda como abrirlo dos veces.
-pub async fn lost(path: &Path) -> Vec<String> {
+pub async fn lost(path: &Path, password: Option<Password>) -> Vec<String> {
     let path = path.to_path_buf();
-    let lost = gio::spawn_blocking(move || compare(&path)).await;
+    let password = password.map(|p| (*p).clone());
+    let lost =
+        gio::spawn_blocking(move || compare(&path, password.as_ref().map(|p| p.as_str()))).await;
     // Si no se ha podido saber, se avisa igualmente.
     let lost = lost.ok().flatten().unwrap_or(vec![Part::Details]);
     lost.into_iter().map(|part| part.text().into()).collect()
@@ -131,11 +136,12 @@ pub fn reason() -> &'static str {
     t!("Petal leaves out or changes these parts of the presentation when saving it.")
 }
 
-fn compare(path: &Path) -> Option<Vec<Part>> {
+fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
     let Ok(bytes) = std::fs::read(path) else {
         // Ya no hay archivo que estropear.
         return Some(vec![]);
     };
+    let bytes = passwords::open(bytes, password).ok()?;
     let before = count(&bytes)?;
     let name = path.to_string_lossy();
     let read = file::loaded_file(&name, &bytes).ok()?.doc;
@@ -214,11 +220,23 @@ fn add(xml: &str, targets: &Targets, parts: &mut Parts) {
     let mut repeated = 0;
     // El mismo enlace en tramos seguidos se guarda en uno solo.
     let mut links = BTreeSet::new();
+    // Una transición sin efecto dentro, `<p:transition/>` o abierta y cerrada, no se ve.
+    let mut opened = false;
     loop {
-        match reader.read_event() {
+        let event = reader.read_event();
+        let empty = std::mem::take(&mut opened);
+        match event {
+            Ok(Event::Start(e)) if repeated == 0 && e.local_name().as_ref() == b"transition" => {
+                opened = true;
+                *parts.entry(Part::Transitions).or_default() += 1;
+            }
+            Ok(Event::End(e)) if empty && e.local_name().as_ref() == b"transition" => {
+                if let Some(count) = parts.get_mut(&Part::Transitions) {
+                    *count -= 1;
+                }
+            }
             Ok(Event::Start(e)) if e.local_name().as_ref() == b"Fallback" => repeated += 1,
             Ok(Event::End(e)) if e.local_name().as_ref() == b"Fallback" => repeated -= 1,
-            // Una transición vacía no se ve.
             Ok(Event::Empty(e)) if e.local_name().as_ref() == b"transition" => {}
             Ok(Event::Start(e) | Event::Empty(e)) if repeated == 0 => {
                 let part = Part::of(&e);
@@ -257,5 +275,13 @@ mod tests {
         add(xml, &relations(targets), &mut parts);
         let one = [Part::Objects, Part::Images, Part::Ink, Part::Links];
         assert_eq!(parts, one.map(|part| (part, 1)).into());
+        // Así las escribe LibreOffice cuando no hay ninguna.
+        let count = |xml: &str| {
+            let mut parts = Parts::new();
+            add(xml, &Targets::new(), &mut parts);
+            parts.remove(&Part::Transitions).unwrap_or(0)
+        };
+        assert_eq!(count(r#"<p:transition spd="slow"></p:transition>"#), 0);
+        assert_eq!(count("<p:transition><p:fade/></p:transition>"), 1);
     }
 }

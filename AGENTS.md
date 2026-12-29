@@ -35,6 +35,7 @@
 | `show/media.rs`, `show/stream.rs` | Vídeos y sonidos al presentar: cuándo suenan y cómo se ven, y su reproducción con GStreamer |
 | `show/controls.rs` | Controles que salen al mover el puntero sobre un vídeo o un sonido |
 | `files.rs` | Abrir, guardar, PDF |
+| `passwords.rs` | Abrir, proteger y desproteger archivos con contraseña. Solo está en memoria (`Tab::password`); las copias de recuperación de un archivo protegido se escriben ya cifradas |
 | `print.rs` | Imprimir con el diálogo del sistema |
 
 ## De otras aplicaciones

@@ -11,7 +11,6 @@ use std::{
 use adw::prelude::*;
 use deckcraft_engine::{
     DocState, Session,
-    cmd::file,
     compare::{self, Change, ChangeKey, ChangeKind, Compare},
     model::{Presentation, SlideId},
 };
@@ -22,7 +21,7 @@ use posy_ui::{
 };
 use serde_json::{Value, json};
 
-use crate::{engine, files, search, t, tab::Tab};
+use crate::{engine, files, passwords, search, t, tab::Tab};
 
 const COMMENT: usize = 0;
 const SPELLING: usize = 1;
@@ -648,17 +647,25 @@ fn choose_version(tab: &Rc<Tab>) {
         };
         let Some(path) = chosen.path() else { return };
         let name = path.to_string_lossy().into_owned();
-        let read = name.clone();
         let Some(open) = engine::read(tab.uid.get(), |d| d.doc.clone()) else {
             return;
         };
-        let loaded = gio::spawn_blocking(move || {
-            let mut other = file::read_presentation_file(&read).map_err(|e| e.to_string())?;
-            compare::align(&open, &mut other.doc);
-            Ok::<_, String>(other)
-        });
-        match loaded.await {
-            Ok(Ok(loaded)) => {
+        let read = |password| files::load(path.clone(), password);
+        let short = path.file_name().unwrap_or_default().to_string_lossy();
+        let Some((loaded, _)) = passwords::ask(&tab.root, &short, read).await else {
+            return;
+        };
+        let aligned = match loaded {
+            Ok(mut other) => gio::spawn_blocking(move || {
+                compare::align(&open, &mut other.doc);
+                other
+            })
+            .await
+            .map_err(|_| "se interrumpió la comparación".to_string().into()),
+            Err(error) => Err(error),
+        };
+        match aligned {
+            Ok(loaded) => {
                 engine::with(tab.uid.get(), |s| {
                     if let Ok(doc) = s.doc_mut() {
                         doc.compare = Some(Compare {
@@ -671,14 +678,10 @@ fn choose_version(tab: &Rc<Tab>) {
                 });
                 tab.reviewer.restart();
             }
-            error => {
-                if let Ok(Err(error)) = error {
-                    eprintln!("petal: {error}");
-                }
+            Err(error) => {
+                eprintln!("petal: {error:?}");
                 if let Some(window) = window {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    let detail = t!("The file may be damaged, or not be a presentation.");
-                    posy_ui::dialogs::open_failed(&window, &name, detail).await;
+                    posy_ui::dialogs::open_failed(&window, &short, error.detail(&path)).await;
                 }
             }
         }

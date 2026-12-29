@@ -4,11 +4,18 @@ use std::{
     sync::Arc,
 };
 
-use deckcraft_engine::{cmd::file, model::Presentation};
+use deckcraft_engine::{
+    cmd::file::{self, LoadedFile},
+    model::Presentation,
+};
 use gtk::{gio, glib, prelude::*};
 use serde_json::json;
 
-use crate::{engine, t};
+use crate::{
+    engine,
+    passwords::{self, Error, Password},
+    t,
+};
 
 /// Lo que hay que contar tras abrir un archivo.
 pub struct Opened {
@@ -18,15 +25,39 @@ pub struct Opened {
     pub damaged: bool,
 }
 
-pub async fn open(path: PathBuf) -> Result<Opened, String> {
+/// Lee una presentación, descifrada si hace falta. Lee el disco.
+pub fn read(path: &Path, password: Option<&str>) -> Result<LoadedFile, Error> {
+    let mut refused = None;
+    let loaded = file::read_presentation_file_with(
+        &path.to_string_lossy(),
+        |path| {
+            let about = std::fs::metadata(path).map_err(|e| e.to_string())?;
+            Ok((about.is_file(), about.len()))
+        },
+        |path| {
+            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+            passwords::open(bytes, password).map_err(|error| {
+                let text = format!("{error:?}");
+                refused = Some(error);
+                text
+            })
+        },
+    );
+    loaded.map_err(|e| refused.unwrap_or_else(|| e.to_string().into()))
+}
+
+/// Como `read`, fuera del hilo de la interfaz.
+pub async fn load(path: PathBuf, password: Option<Password>) -> Result<LoadedFile, Error> {
+    let password = password.map(|p| (*p).clone());
+    gio::spawn_blocking(move || read(&path, password.as_ref().map(|p| p.as_str())))
+        .await
+        .map_err(|_| "se interrumpió la lectura".to_string())?
+}
+
+pub async fn open(path: PathBuf, password: Option<Password>) -> Result<Opened, Error> {
     let name = path.to_string_lossy().into_owned();
-    let source = name.clone();
-    let loaded = gio::spawn_blocking(move || {
-        file::read_presentation_file(&source).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "se interrumpió la lectura".to_string())??;
-    engine::session(|s| {
+    let loaded = load(path, password).await?;
+    let opened: Result<Opened, String> = engine::session(|s| {
         let token = s.stage_loaded(loaded);
         let reply = s
             .execute("file.adopt", &json!({"path": name, "token": token}))
@@ -40,12 +71,13 @@ pub async fn open(path: PathBuf) -> Result<Opened, String> {
             lost: count("lostSlides"),
             damaged: count("lostSlides") + count("damagedMedia") + count("importWarnings") > 0,
         })
-    })
+    });
+    Ok(opened?)
 }
 
 /// Abre un archivo como presentación nueva, sin su ruta: sirve para las plantillas.
-pub async fn open_copy(path: PathBuf) -> Result<u64, String> {
-    let opened = open(path).await?;
+pub async fn open_copy(path: PathBuf, password: Option<Password>) -> Result<u64, Error> {
+    let opened = open(path, password).await?;
     engine::with(opened.uid, |s| {
         if let Ok(doc) = s.doc_mut() {
             doc.path = None;
@@ -75,14 +107,16 @@ pub fn with_extension(path: PathBuf, extension: &str, known: &[&str]) -> PathBuf
 
 pub const WRITABLE: [&str; 3] = ["pptx", "potx", "ppsx"];
 
-pub async fn save(uid: u64, path: PathBuf) -> Result<(), String> {
+pub async fn save(uid: u64, path: PathBuf, password: Option<Password>) -> Result<(), String> {
     let doc = engine::read(uid, |d| d.doc.clone()).ok_or("la presentación está cerrada")?;
     let format = path
         .extension()
         .map_or("pptx".into(), |e| e.to_string_lossy().to_lowercase());
     let snapshot = doc.clone();
+    let password = password.map(|p| (*p).clone());
     write(path.clone(), move || {
-        file::save_bytes(&doc, &format).map_err(|e| e.to_string())
+        let bytes = file::save_bytes(&doc, &format).map_err(|e| e.to_string())?;
+        passwords::seal(bytes, password.as_ref().map(|p| p.as_str()))
     })
     .await?;
     engine::session(|s| {
@@ -109,7 +143,7 @@ async fn write(
         // Se escribe en el archivo de verdad: a través de un enlace, GIO lo vacía antes de
         // escribir y un fallo a medias lo estropearía.
         let path = path.canonicalize().unwrap_or(path);
-        replace(&path, &bytes).map_err(|e| e.message().to_string())
+        replace(&path, &bytes, gio::FileCreateFlags::NONE).map_err(|e| e.message().to_string())
     })
     .await
     .map_err(|_| "se interrumpió la escritura".to_string())?
@@ -117,10 +151,10 @@ async fn write(
 
 /// Escribe en un archivo aparte, que ocupa el sitio del anterior solo si está completo.
 /// `replace_contents` no sirve: si falla a medias, pone el incompleto en lugar del bueno.
-fn replace(path: &Path, bytes: &[u8]) -> Result<(), glib::Error> {
+pub fn replace(path: &Path, bytes: &[u8], flags: gio::FileCreateFlags) -> Result<(), glib::Error> {
     let file = gio::File::for_path(path);
     let none = gio::Cancellable::NONE;
-    let stream = file.replace(None, false, gio::FileCreateFlags::NONE, none)?;
+    let stream = file.replace(None, false, flags, none)?;
     match stream.write_all(bytes, none) {
         Ok((_, None)) => stream.close(none),
         Ok((_, Some(error))) | Err(error) => {

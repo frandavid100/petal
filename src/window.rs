@@ -13,7 +13,7 @@ use posy_ui::{
 };
 use serde_json::json;
 
-use crate::{APP_ID, engine, files, losses, print, recent, show, start, t, tab::Tab};
+use crate::{APP_ID, engine, files, losses, passwords, print, recent, show, start, t, tab::Tab};
 
 thread_local! {
     static WINDOWS: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
@@ -311,6 +311,11 @@ impl Window {
                 print::start(&w.window, &t);
             }
         });
+        add("protect", |_, t| {
+            if let Some(t) = t {
+                glib::spawn_future_local(passwords::protect(t));
+            }
+        });
         add("close", |w, _| {
             if let Some(page) = w.tabs.selected_page() {
                 w.tabs.close_page(&page);
@@ -491,11 +496,17 @@ impl Window {
                 return;
             }
         }
-        match files::open(path.clone()).await {
+        let read = |password| files::open(path.clone(), password);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let Some((opened, password)) = passwords::ask(&self.window, &name, read).await else {
+            return;
+        };
+        match opened {
             Ok(opened) => {
                 let tab = self.place(opened.uid);
+                tab.unlock(password);
                 recent::remember(&path);
-                tab.set_original(Some(path));
+                tab.set_original(Some(path.clone()));
                 if opened.lost > 0 {
                     tab.toast(t!("Some slides couldn’t be read and are missing."));
                 } else if opened.damaged {
@@ -503,18 +514,8 @@ impl Window {
                 }
             }
             Err(error) => {
-                eprintln!("petal: {}: {error}", path.display());
-                let name = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                let detail = if path.exists() {
-                    t!("The file may be damaged, or not be a presentation.")
-                } else {
-                    t!("The file is no longer in its folder.")
-                };
-                dialogs::open_failed(&self.window, &name, detail).await;
+                eprintln!("petal: {}: {error:?}", path.display());
+                dialogs::open_failed(&self.window, &name, error.detail(&path)).await;
             }
         }
     }
@@ -594,8 +595,11 @@ impl Window {
             tab.toast(t!("Choose another name to keep the original intact."));
             return Some(false);
         }
-        match files::save(tab.uid.get(), path.clone()).await {
+        let password = tab.password.borrow().clone();
+        match files::save(tab.uid.get(), path.clone(), password.clone()).await {
             Ok(()) => {
+                // Mientras se guardaba se ha podido cambiar: eso queda por guardar.
+                tab.file_password.replace(password);
                 tab.set_original(None);
                 recent::remember(&path);
                 Some(true)
