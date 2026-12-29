@@ -18,7 +18,6 @@ petal-canvas:focus-visible { outline: none; }
 .slides > row:selected, .slides > row:selected:hover { background: none; }
 .slides > row:selected .slide-thumbnail { box-shadow: 0 0 0 3px @accent_bg_color; }
 
-.petal-popover contents { padding: 6px; }
 button.menu-row { font-weight: normal; padding: 6px 10px; border-radius: 6px; }
 button.current { background: alpha(@accent_bg_color, 0.18); }
 button.table-cell {
@@ -40,7 +39,6 @@ button.table-cell.marked { background: @accent_bg_color; }
 .search-options > button { background: transparent; box-shadow: none; min-width: 26px; min-height: 26px; padding: 0; }
 entry.search-with-options { padding-right: 34px; }
 button.search-replace { min-width: 24px; min-height: 24px; padding: 0; }
-.zoom-row { padding: 0 0 0 34px; }
 .unsaved-mark { padding: 0; }
 .document-title windowtitle .title, .document-title windowtitle .subtitle { padding: 0 6px; }
 button.shape-cell { padding: 2px; min-width: 0; min-height: 0; }

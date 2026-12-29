@@ -163,13 +163,13 @@ msgid "Save As…"
 msgstr "Guardar como…"
 
 msgid "Zoom Out"
-msgstr "Alejar"
+msgstr "Disminuir zoom"
 
 msgid "Fit to Window"
 msgstr "Ajustar a la ventana"
 
 msgid "Zoom In"
-msgstr "Acercar"
+msgstr "Aumentar zoom"
 
 msgid "Document Menu"
 msgstr "Menú del documento"
@@ -698,12 +698,6 @@ msgstr "Exportar a PDF…"
 
 msgid "Export to PDF"
 msgstr "Exportar a PDF"
-
-msgid "Choose the Zoom"
-msgstr "Elegir el zoom"
-
-msgid "Zoom"
-msgstr "Zoom"
 
 msgid "Save Changes to “{name}”?"
 msgstr "¿Guardar los cambios de «{name}»?"

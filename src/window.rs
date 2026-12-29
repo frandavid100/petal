@@ -365,6 +365,13 @@ impl Window {
         }
     }
 
+    pub fn enable(&self, name: &str, on: bool) {
+        let action = self.window.lookup_action(name);
+        if let Some(action) = action.and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(on);
+        }
+    }
+
     pub fn current(&self) -> Option<Rc<Tab>> {
         let page = self.tabs.selected_page()?;
         self.open

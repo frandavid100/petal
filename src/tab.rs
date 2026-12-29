@@ -7,7 +7,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use posy_ui::{History, history::Room};
+use posy_ui::{History, Zoom, history::Room};
 use serde_json::{Value, json};
 
 use crate::{
@@ -47,7 +47,7 @@ pub struct Tab {
     notes_area: gtk::Box,
     search: Rc<Search>,
     find: gtk::ToggleButton,
-    zoom: gtk::Label,
+    zoom: Zoom,
     syncing: Cell<bool>,
     pending: Cell<bool>,
 }
@@ -585,9 +585,16 @@ impl Tab {
         self.show_zoom();
     }
 
-    fn show_zoom(&self) {
-        self.zoom
-            .set_label(&format!("{:.0} %", self.canvas.zoom() * 100.0));
+    pub fn show_zoom(self: &Rc<Self>) {
+        self.zoom.set(self.canvas.zoom() * 100.0);
+        // Las acciones son de la ventana: valen para la pestaña que está a la vista.
+        if let Some(window) = self.window()
+            && window.current().is_some_and(|tab| Rc::ptr_eq(&tab, self))
+        {
+            for (name, up) in [("zoom-in", true), ("zoom-out", false)] {
+                window.enable(name, self.canvas.next_zoom(up).is_some());
+            }
+        }
     }
 
     // --- Zoom y notas ---------------------------------------------------------------------
@@ -906,15 +913,13 @@ fn main_menu() -> gtk::MenuButton {
         .build()
 }
 
-/// El menú del documento, la etiqueta del zoom y la sección de presentar, que cambia con el ancho.
+/// El menú del documento, su zoom y la sección de presentar, que cambia con el ancho.
 /// `steps` es la sección de deshacer, que está vacía mientras los botones quepan en la cabecera.
-fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, gtk::Label, gio::Menu) {
+fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
     let menu = gio::Menu::new();
-    let zoom = gio::Menu::new();
-    let item = gio::MenuItem::new(None, None);
-    item.set_attribute_value("custom", Some(&"zoom".to_variant()));
-    zoom.append_item(&item);
-    menu.append_section(None, &zoom);
+    let first = gio::Menu::new();
+    first.append_item(&Zoom::item());
+    menu.append_section(None, &first);
     menu.append_section(None, steps);
     let file = gio::Menu::new();
     file.append(Some(t!("Save")), Some("win.save"));
@@ -930,72 +935,17 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, gtk::Label, gio::Menu) 
     );
     menu.append_section(None, &show);
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
-    let (row, level) = zoom_row();
-    popover.add_child(&row, "zoom");
+    let zoom = Zoom::new(
+        "win.zoom-out",
+        "win.zoom-in",
+        &[(t!("Fit to Window"), "win.zoom(0)")],
+        |percent| format!("win.zoom({percent})"),
+    );
+    zoom.attach(&popover);
     let button = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
         .tooltip_text(t!("Document Menu"))
         .popover(&popover)
         .build();
-    (button, level, show)
-}
-
-/// El zoom, con su nombre delante y todas las opciones en una lista, como en Leaf.
-fn zoom_row() -> (gtk::Box, gtk::Label) {
-    let list = ui::column(2);
-    let popover = gtk::Popover::builder().child(&list).build();
-    popover.add_css_class("petal-popover");
-    // Los dos pasos van primero y no cierran la lista, para poder repetirlos.
-    let level = gtk::Label::new(Some("100 %"));
-    level.add_css_class("numeric");
-    let value = gtk::Label::new(None);
-    value.add_css_class("numeric");
-    value.set_hexpand(true);
-    level
-        .bind_property("label", &value, "label")
-        .sync_create()
-        .build();
-    let out = ui::icon_button("list-remove-symbolic", t!("Zoom Out"));
-    out.set_action_name(Some("win.zoom-out"));
-    let more = ui::icon_button("list-add-symbolic", t!("Zoom In"));
-    more.set_action_name(Some("win.zoom-in"));
-    let steps = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    steps.append(&out);
-    steps.append(&value);
-    steps.append(&more);
-    list.append(&steps);
-    let add = |label: &str, percent: i32| {
-        let row = ui::row(label);
-        row.set_action_name(Some("win.zoom"));
-        row.set_action_target_value(Some(&percent.to_variant()));
-        let popover = popover.downgrade();
-        row.connect_clicked(move |_| {
-            if let Some(popover) = popover.upgrade() {
-                popover.popdown();
-            }
-        });
-        list.append(&row);
-    };
-    list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    add(t!("Fit to Window"), 0);
-    list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    for percent in [50, 75, 100, 125, 150, 200] {
-        add(&format!("{percent} %"), percent);
-    }
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    content.append(&level);
-    content.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
-    let button = gtk::MenuButton::builder()
-        .child(&content)
-        .popover(&popover)
-        .tooltip_text(t!("Choose the Zoom"))
-        .build();
-    let name = gtk::Label::new(Some(t!("Zoom")));
-    name.set_xalign(0.0);
-    name.set_hexpand(true);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    row.add_css_class("zoom-row");
-    row.append(&name);
-    row.append(&button);
-    (row, level)
+    (button, zoom, show)
 }

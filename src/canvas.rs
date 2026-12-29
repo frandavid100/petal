@@ -213,14 +213,17 @@ impl Canvas {
         self.queue_resize();
         self.place();
     }
-    pub fn step_zoom(&self, up: bool) {
+    /// El tramo siguiente, si no se ha llegado al límite.
+    pub fn next_zoom(&self, up: bool) -> Option<f64> {
         let now = self.zoom();
-        let next = if up {
+        if up {
             ZOOMS.iter().copied().find(|z| *z > now * 1.01)
         } else {
             ZOOMS.iter().rev().copied().find(|z| *z < now * 0.99)
-        };
-        if let Some(next) = next {
+        }
+    }
+    pub fn step_zoom(&self, up: bool) {
+        if let Some(next) = self.next_zoom(up) {
             self.set_zoom(Some(next));
         }
     }
