@@ -61,6 +61,8 @@ pub struct Inner {
     scale: Cell<f64>,
     origin: Cell<(f64, f64)>,
     drawn: RefCell<Option<(Frame, gdk::Texture)>>,
+    /// Lo que el motor no ha podido dibujar, para no intentarlo sin parar.
+    undrawable: RefCell<Option<Frame>>,
     busy: Cell<bool>,
     changed: RefCell<Option<Rc<dyn Fn()>>>,
     failed: RefCell<Option<Rc<dyn Fn(&str)>>>,
@@ -344,14 +346,13 @@ impl Canvas {
             imp.drawn.take();
             return;
         }
-        if imp
-            .drawn
-            .borrow()
-            .as_ref()
-            .is_some_and(|(drawn, _)| drawn.same(&frame))
-        {
+        let drawn = imp.drawn.borrow();
+        let undrawable = imp.undrawable.borrow();
+        let last = drawn.as_ref().map(|(drawn, _)| drawn);
+        if last.into_iter().chain(&*undrawable).any(|f| f.same(&frame)) {
             return;
         }
+        drop((drawn, undrawable));
         imp.busy.set(true);
         let margin = (MARGIN * f64::from(self.scale_factor())).round();
         let job = frame.clone();
@@ -382,8 +383,15 @@ impl Canvas {
             };
             let imp = canvas.imp();
             imp.busy.set(false);
-            if let Some(texture) = image.and_then(drawing::texture) {
-                imp.drawn.replace(Some((frame, texture)));
+            match image.and_then(drawing::texture) {
+                Some(texture) => {
+                    imp.drawn.replace(Some((frame, texture)));
+                }
+                None => {
+                    // Mejor en blanco que con la diapositiva anterior.
+                    imp.drawn.take();
+                    imp.undrawable.replace(Some(frame));
+                }
             }
             canvas.queue_draw();
             canvas.refresh();

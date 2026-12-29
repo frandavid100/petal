@@ -147,7 +147,14 @@ impl Reviewer {
     fn show(&self, tab: &Tab, doc: &Presentation, compared: Option<&Compare>, found: &Found) {
         let mut places = HashMap::new();
         let mut cards = vec![];
-        let mut add = |card: Finding, place: Place| {
+        // Los nombres no dependen del orden: la lista solo rehace las tarjetas que cambian.
+        let mut times: HashMap<String, usize> = HashMap::new();
+        let mut add = |mut card: Finding, place: Place| {
+            let again = times.entry(card.id.clone()).or_default();
+            *again += 1;
+            if *again > 1 {
+                card.id = format!("{} ({again})", card.id);
+            }
             places.insert(card.id.clone(), place);
             cards.push(card);
         };
@@ -194,8 +201,14 @@ impl Reviewer {
             }
         }
         let left = found.words.len().saturating_sub(SHOWN);
-        for (i, word) in found.words.iter().take(SHOWN).enumerate() {
-            add(misspelling(i, word), Place::Word(word.clone()));
+        let object = |found: &Value| {
+            let slide = found["slide"].as_u64().unwrap_or(0) as usize;
+            let slide = doc.slides.get(slide).map_or(0, |slide| slide.id.0);
+            format!("{slide}/{}", found["shape"])
+        };
+        for word in found.words.iter().take(SHOWN) {
+            let id = format!("word {} {}", object(word), word["word"]);
+            add(misspelling(id, word), Place::Word(word.clone()));
         }
         if left > 0 {
             let more = t!("{count} more words").replace("{count}", &left.to_string());
@@ -208,10 +221,10 @@ impl Reviewer {
             };
             add(card, Place::Object(Value::Null));
         }
-        for (i, found) in found.issues.iter().enumerate() {
+        for found in &found.issues {
             let (title, describe) = issue(found["issue"].as_str().unwrap_or_default());
             let card = Finding {
-                id: format!("issue {i}"),
+                id: format!("issue {} {}", object(found), found["issue"]),
                 kind: ACCESSIBILITY,
                 title,
                 detail: slide_name(found["slide"].as_u64().unwrap_or(0) as usize),
@@ -429,7 +442,7 @@ fn suggestions(word: &Value) -> Vec<String> {
     list.filter_map(Value::as_str).map(String::from).collect()
 }
 
-fn misspelling(index: usize, word: &Value) -> Finding {
+fn misspelling(id: String, word: &Value) -> Finding {
     let repeated = word["repeated"] == true;
     let options = suggestions(word);
     let mut detail = slide_name(word["slide"].as_u64().unwrap_or(0) as usize);
@@ -455,7 +468,7 @@ fn misspelling(index: usize, word: &Value) -> Finding {
         more.push(("learn", t!("Add to Dictionary").into()));
     }
     Finding {
-        id: format!("word {index}"),
+        id,
         kind: SPELLING,
         title: word["word"].as_str().unwrap_or_default().into(),
         text: if repeated {
