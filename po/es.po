@@ -1022,3 +1022,45 @@ msgstr "Clic en el que empieza"
 
 msgid "Nothing is animated on this slide."
 msgstr "No hay nada animado en esta diapositiva."
+
+msgid "Elapsed Time"
+msgstr "Tiempo transcurrido"
+
+msgid "Current Time"
+msgstr "Hora"
+
+msgid "Restart Elapsed Time"
+msgstr "Volver a contar el tiempo"
+
+msgid "Swap Displays"
+msgstr "Intercambiar pantallas"
+
+msgid "End Presentation"
+msgstr "Finalizar presentación"
+
+msgid "End of the presentation"
+msgstr "Fin de la presentación"
+
+msgid "Black Screen"
+msgstr "Pantalla en negro"
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "Smaller Notes"
+msgstr "Notas más pequeñas"
+
+msgid "Larger Notes"
+msgstr "Notas más grandes"
+
+msgid "Speaker View"
+msgstr "Vista del orador"
+
+msgid "{number} of {count}"
+msgstr "{number} de {count}"
+
+msgid "This slide has no notes."
+msgstr "Esta diapositiva no tiene notas."

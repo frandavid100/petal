@@ -25,6 +25,7 @@
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |
 | `show.rs`, `hits.rs` | Presentar a pantalla completa, y qué hay debajo del puntero |
+| `show/presenter.rs` | Vista del orador en la segunda pantalla |
 | `files.rs` | Abrir, guardar, PDF |
 | `print.rs` | Imprimir con el diálogo del sistema |
 
