@@ -11,7 +11,9 @@ import sys
 
 out = pathlib.Path(sys.argv[1])
 command = ["cargo", "metadata", "--locked", "--format-version=1"]
-command.append("--filter-platform=x86_64-unknown-linux-gnu")
+rustc = subprocess.check_output(["rustc", "-vV"], text=True)
+host = next(line.split()[1] for line in rustc.splitlines() if line.startswith("host:"))
+command.append(f"--filter-platform={host}")
 data = json.loads(subprocess.check_output(command))
 used = {node["id"] for node in data["resolve"]["nodes"]}
 summary = []
@@ -33,5 +35,5 @@ for package in sorted(data["packages"], key=lambda p: (p["name"], p["version"]))
             break
         if (place / ".git").exists() or package["source"] and "registry" in package["source"]:
             break
-(out / "LIBRARIES.txt").write_text("\n".join(summary) + "\n")
+(out / "LIBRARIES.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
 print(f"{len(summary)} bibliotecas, {sum(p.is_dir() for p in out.iterdir())} con su licencia")

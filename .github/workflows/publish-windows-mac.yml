@@ -1,0 +1,67 @@
+# Publica, sin volver a compilar, los paquetes para Windows y Mac de una ejecución que ha pasado
+# en `main`. Solo se pone en marcha a mano. Van en publicaciones aparte de las de Linux.
+name: Publicar para Windows y Mac
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Número de la ejecución de «Petal para Windows y Mac» que se publica
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - name: Comprobar la compilación
+        run: |
+          [[ $RUN =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.conclusion == "success" and .head_branch == "main" and .event == "workflow_dispatch"
+            and .path == ".github/workflows/windows-mac.yml"' run.json
+          echo "SOURCE=$(jq -r .head_sha run.json)" >> "$GITHUB_ENV"
+          # Puede ser de los dos sistemas o solo de uno.
+          gh run download "$RUN" --pattern 'petal-*' --dir packages
+          for folder in packages/petal-*; do
+            (cd "$folder" && sha256sum --check SHA256SUMS)
+          done
+      - name: Publicar sus paquetes
+        run: |
+          publish() {
+            local version base files=packages/petal-$1
+            [ -d "$files" ] || return 0
+            version=$(cat "$files/VERSION")
+            base=${version%-*.*}
+            {
+              cat "$1.md"
+              cat <<FIN
+
+          **Experimental.** Only automatic checks have run on this package: opening, editing, saving and reopening a presentation, PDF export, spelling, and playing videos and sounds. Nobody has tried it by hand. Printing, a second screen and screen readers are unverified. Work on copies of your presentations, and [tell us about any problem](https://github.com/$GH_REPO/issues/new/choose).
+
+          Based on [Petal $base](https://github.com/$GH_REPO/releases/tag/v$base) for Linux, with any fixes made since. Versions for this system are occasional and do not arrive by themselves.
+          FIN
+            } > notes.md
+            rm "$files/VERSION"
+            gh release create "v$version" --prerelease --latest=false --target "$SOURCE" \
+              --title "Petal $base for $2" --notes-file notes.md -- "$files"/*
+          }
+          cat > windows.md <<'FIN'
+          For Windows 10 and 11 on x86_64. Download the file ending in `setup.exe` and open it; it does not need administrator rights. Or extract the ZIP and open `bin\petal.exe`. Nothing else has to be installed.
+
+          The package is not signed, so Windows may warn before opening it.
+          FIN
+          cat > mac.md <<'FIN'
+          For Macs with an Apple chip and macOS 15 or later. Open the `.dmg` and drag Petal to Applications. Nothing else has to be installed.
+
+          Apple has not notarized it, so macOS may block it the first time: if you trust this download, open **System Settings → Privacy & Security** and choose **Open Anyway**.
+          FIN
+          publish windows Windows
+          publish mac Mac

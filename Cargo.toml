@@ -31,6 +31,14 @@ gstreamer = "0.24"
 gstreamer-app = "0.24"
 gstreamer-video = "0.24"
 
+# Los tipos de letra que van con el programa donde no los da el sistema (src/platform.rs).
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }
+pango = { version = "0.21", features = ["v1_56"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sys-locale = "0.3"
+
 # Los [patch] de una dependencia no se heredan: hay que repetir el suyo.
 [patch.crates-io]
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }

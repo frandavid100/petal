@@ -1,0 +1,99 @@
+//! Lo que en Linux da el sistema y en Windows y en Mac va junto al programa.
+use std::path::PathBuf;
+
+/// La carpeta `share` instalada con el ejecutable: junto a su `bin`, o en `Resources` en el
+/// paquete de Mac.
+pub fn share() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let root = exe.parent()?.parent()?;
+    let places = [root.join("Resources/share"), root.join("share")];
+    places.into_iter().find(|p| p.is_dir())
+}
+
+/// Dice a las bibliotecas dónde está lo suyo. Va antes que nada: algunas lo miran una sola vez.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn prepare() {
+    use craft_font_catalog::Catalog;
+    use gtk::glib;
+
+    let set = |name: &str, value: &std::ffi::OsStr| {
+        // SAFETY: es lo primero que hace `main`, cuando aún no hay otros hilos.
+        unsafe { std::env::set_var(name, value) }
+    };
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("LANG").is_none() {
+        // Una aplicación abierta desde el Finder no recibe el idioma en el entorno.
+        let languages: Vec<_> = sys_locale::get_locales()
+            .map(|name| name.replace('-', "_"))
+            .collect();
+        let known = |name: &&String| {
+            std::path::Path::new(&format!("/usr/share/locale/{name}.UTF-8")).is_dir()
+        };
+        let main = languages.iter().find(known);
+        let main = main.map_or("en_US", String::as_str);
+        set("LANG", format!("{main}.UTF-8").as_ref());
+        if std::env::var_os("LANGUAGE").is_none() {
+            set("LANGUAGE", languages.join(":").as_ref());
+        }
+    }
+    let Some(share) = share() else { return };
+    set("DECKCRAFT_DICTIONARIES", share.join("hunspell").as_ref());
+    Catalog::global().set_app_dirs(vec![share.join("fonts")]);
+    #[cfg(target_os = "macos")]
+    {
+        set("XDG_DATA_DIRS", share.as_ref());
+        let schemas = share.join("glib-2.0/schemas");
+        set("GSETTINGS_SCHEMA_DIR", schemas.as_ref());
+    }
+    // Solo los complementos del paquete, y su lista aparte de la de otro GStreamer.
+    let plugins = share.with_file_name("lib").join("gstreamer-1.0");
+    set("GST_PLUGIN_SYSTEM_PATH_1_0", plugins.as_ref());
+    let cache = glib::user_cache_dir().join("petal");
+    let _ = std::fs::create_dir_all(&cache);
+    set("GST_REGISTRY_1_0", cache.join("gstreamer.bin").as_ref());
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn prepare() {}
+
+/// Pone los tipos de letra del paquete en la lista de los del sistema, que es la del menú.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn add_fonts(context: &gtk::pango::Context) {
+    use gtk::pango::prelude::*;
+
+    let (Some(map), Some(share)) = (context.font_map(), share()) else {
+        return;
+    };
+    let files = std::fs::read_dir(share.join("fonts"));
+    for file in files.into_iter().flatten().flatten() {
+        if let Err(error) = map.add_font_file(file.path()) {
+            eprintln!("petal: {}: {error}", file.path().display());
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn add_fonts(_: &gtk::pango::Context) {}
+
+/// Las traducciones de GTK: en el paquete de Mac no están donde GTK las busca.
+#[cfg(target_os = "macos")]
+pub fn translate() {
+    use std::{ffi::CString, os::raw::c_char};
+
+    #[link(name = "intl")]
+    unsafe extern "C" {
+        #[link_name = "libintl_bindtextdomain"]
+        fn bindtextdomain(domain: *const c_char, folder: *const c_char) -> *mut c_char;
+    }
+    let folder = share().map(|share| share.join("locale").to_string_lossy().into_owned());
+    let Some(folder) = folder.and_then(|f| CString::new(f).ok()) else {
+        return;
+    };
+    for domain in [c"gtk40", c"libadwaita", c"glib20"] {
+        // SAFETY: las dos cadenas son válidas y `bindtextdomain` las copia.
+        unsafe { bindtextdomain(domain.as_ptr(), folder.as_ptr()) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn translate() {}
