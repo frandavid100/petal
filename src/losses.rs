@@ -3,14 +3,14 @@
 //! Aquí no hay una lista de lo que el motor sabe hacer: se compara el archivo con lo que se
 //! escribiría en su lugar, así que un aviso desaparece solo en cuanto el motor conserva esa parte.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{Cursor, Read},
     path::Path,
 };
 
 use deckcraft_engine::{cmd::file, compare};
 use gtk::gio;
-use quick_xml::events::{BytesStart, Event, attributes::Attribute};
+use quick_xml::events::{BytesStart, Event};
 
 use crate::t;
 
@@ -75,7 +75,6 @@ impl Part {
     /// Lo que cuenta un elemento de una diapositiva, un diseño o la propia presentación.
     fn of(element: &BytesStart) -> Option<Self> {
         let has = |key: &str| matches!(element.try_get_attribute(key), Ok(Some(_)));
-        let idle = |a: Attribute| a.value.ends_with(b"noaction");
         Some(match element.local_name().as_ref() {
             b"sldId" if has("r:id") => Self::Slides,
             b"sp" | b"pic" | b"cxnSp" | b"graphicFrame" | b"grpSp" => Self::Objects,
@@ -93,12 +92,7 @@ impl Part {
             b"contentPart" => Self::Ink,
             b"cTn" if has("presetID") => Self::Animations,
             b"transition" => Self::Transitions,
-            // Un enlace puede decir solo que no hace nada.
-            b"hlinkClick" | b"hlinkHover" | b"hlinkMouseOver"
-                if !element.attributes().flatten().any(idle) =>
-            {
-                Self::Links
-            }
+            b"hlinkClick" | b"hlinkHover" | b"hlinkMouseOver" => Self::Links,
             b"cm" => Self::Comments,
             b"section" => Self::Sections,
             b"custShow" => Self::Shows,
@@ -106,6 +100,17 @@ impl Part {
             _ => return None,
         })
     }
+}
+
+/// Lo que hace un enlace. Nada si no lleva a ningún sitio.
+fn link(element: &BytesStart) -> Option<Vec<u8>> {
+    let get = |key: &str| {
+        let attribute = element.try_get_attribute(key).ok().flatten();
+        attribute.map_or(vec![], |a| a.value.to_vec())
+    };
+    let (id, action) = (get("r:id"), get("action"));
+    let idle = action.ends_with(b"noaction") || (id.is_empty() && action.is_empty());
+    (!idle).then(|| [id, action].concat())
 }
 
 type Parts = BTreeMap<Part, usize>;
@@ -177,6 +182,8 @@ fn add(xml: &str, parts: &mut Parts) {
     let mut reader = quick_xml::Reader::from_str(xml);
     // Lo que va en `mc:Fallback` repite, para programas antiguos, lo que ya se ha contado.
     let mut repeated = 0;
+    // El mismo enlace en tramos seguidos se guarda en uno solo.
+    let mut links = BTreeSet::new();
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) if e.local_name().as_ref() == b"Fallback" => repeated += 1,
@@ -184,7 +191,11 @@ fn add(xml: &str, parts: &mut Parts) {
             // Una transición vacía no se ve.
             Ok(Event::Empty(e)) if e.local_name().as_ref() == b"transition" => {}
             Ok(Event::Start(e) | Event::Empty(e)) if repeated == 0 => {
-                if let Some(part) = Part::of(&e) {
+                let part = Part::of(&e);
+                let part = part.filter(|p| {
+                    *p != Part::Links || link(&e).is_some_and(|link| links.insert(link))
+                });
+                if let Some(part) = part {
                     *parts.entry(part).or_default() += 1;
                 }
             }
@@ -202,7 +213,8 @@ mod tests {
     fn only_what_does_something_counts() {
         let mut parts = Parts::new();
         let xml = r#"<p:sld><p:transition/><p:pic><a:blip r:embed="rId2"/>
-            <a:hlinkClick r:id="" action="ppaction://noaction"/><a:hlinkClick r:id="rId3"/></p:pic>
+            <a:hlinkClick r:id="" action="ppaction://noaction"/><a:hlinkClick r:id=""/>
+            <a:hlinkClick r:id="rId3"/><a:hlinkClick r:id="rId3"/></p:pic>
             <mc:AlternateContent><mc:Choice><p:contentPart/></mc:Choice>
             <mc:Fallback><p:pic/></mc:Fallback></mc:AlternateContent></p:sld>"#;
         add(xml, &mut parts);
