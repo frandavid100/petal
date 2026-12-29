@@ -14,7 +14,7 @@ use craft_drawingml::part::{self, Source};
 use craft_drawingml::read as dml;
 use craft_drawingml::xmlx::{self, has_rel_refs, keep_with};
 use craft_opc::Rels;
-use craft_xml::{El, Local, value};
+use craft_xml::{El, Local, Node, value};
 
 use crate::package::{Doc, Package};
 use crate::placeholder::{Owner, parents};
@@ -369,10 +369,37 @@ fn kept_parts(pkg: &Package, pres_path: &str) -> Vec<crate::KeptPart> {
 fn load(pkg: &Package, name: &str) -> Option<Doc> {
     let mut d = pkg.xml(name)?;
     let rels = pkg.rels(name);
+    note_equation_pictures(&mut d.root, 0);
     // A 3-D model choice stays (even when its `Requires` prefix is not otherwise understood), so
     // the shape reader can keep the model and its fallback picture.
     xmlx::resolve_mc_keeping(&mut d.root, &|ac| ac.children(Local("Choice")).any(|ch| choice_has_model3d(ch, &rels)));
     Some(d)
+}
+
+/// The name under which [`note_equation_pictures`] leaves a picture in its shape.
+const EQUATION_PICTURE: &str = "equationPicture";
+
+/// A shape with an equation comes twice: with the equation, for programs that know the 2010
+/// elements, and filled with a picture of its text, for the others. The first is the one read. This
+/// leaves the picture of the second in it.
+fn note_equation_pictures(el: &mut El, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    if el.is(Local("AlternateContent")) {
+        let picture = el.child(Local("Fallback")).and_then(|f| f.path(&[Local("sp"), Local("spPr"), Local("blipFill")])).cloned();
+        let choice = el.elements_mut().find(|c| c.is(Local("Choice"))).and_then(|c| c.elements_mut().find(|s| s.is(Local("sp"))));
+        if let (Some(mut picture), Some(sp)) = (picture, choice)
+            && sp.child(Local("txBody")).is_some_and(|t| t.children(Local("p")).any(|p| p.child(Local("m")).is_some()))
+        {
+            picture.name = EQUATION_PICTURE.into();
+            sp.children.push(Node::El(picture));
+        }
+        return;
+    }
+    for c in el.elements_mut() {
+        note_equation_pictures(c, depth + 1);
+    }
 }
 
 fn max_cnvpr(el: &El, m: &mut u32) {
@@ -924,6 +951,10 @@ fn default_text_anchor(p: &mut Presentation) {
                 // Middle is the model's own default for shapes, so it is kept as unset.
                 let got = t.body.anchor.unwrap_or(crate::text::Anchor::Top);
                 t.body.anchor = (got != crate::text::Anchor::Middle).then_some(got);
+                // The text its picture is of is this one.
+                if let Some(of) = s.drawing.as_mut().and_then(|d| d.text.as_mut()) {
+                    of.body.anchor = t.body.anchor;
+                }
             }
         });
     }

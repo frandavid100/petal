@@ -5,6 +5,7 @@ mod common;
 
 mod comments;
 mod diagram;
+mod equation;
 mod kept;
 mod kept_timing;
 mod notes;

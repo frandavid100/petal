@@ -292,14 +292,22 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, 
     match &s.kind {
         ShapeKind::Shape => {
             if s.text.as_ref().is_some_and(dml::has_math) {
-                // Equations: OMML for readers that know it, plain text otherwise.
+                // Equations: OMML for readers that know it; the picture the file had of the shape,
+                // if it is up to date, or plain text otherwise.
                 w.tag("mc:AlternateContent").attr("xmlns:mc", NS_MC).open();
                 w.tag("mc:Choice").attr("xmlns:a14", craft_drawingml::ns::NS_A14).attr("Requires", "a14").open();
                 let id = cx.id_for(s);
                 sp(w, x, o, id, s, true);
                 w.close();
                 w.open("mc:Fallback", &[]);
-                sp(w, x, o, id, s, false);
+                match s.equation_picture() {
+                    Some(fill) => {
+                        let mut blank = s.text.clone().unwrap_or_default();
+                        blank.paragraphs = vec![crate::text::Paragraph::new(" ")];
+                        sp(w, x, o, id, &Shape { fill: Some(fill.clone()), text: Some(blank), ..s.clone() }, false);
+                    }
+                    None => sp(w, x, o, id, s, false),
+                }
                 w.close();
                 w.close();
             } else {

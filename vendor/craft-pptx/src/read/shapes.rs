@@ -281,6 +281,9 @@ fn sp(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Shape {
     }
     s.style = e.child(Local("style")).map(style);
     s.text = e.child(Local("txBody")).map(|t| dml::text_body(&mut Src(imp, part), t));
+    if let Some(p) = e.child(Local(super::EQUATION_PICTURE)).and_then(|p| dml::blip_fill(&mut Src(imp, part), p)) {
+        s.drawing = Some(Box::new(Shape { xfrm: s.xfrm, fill: Some(Fill::Picture(p)), text: s.text.clone(), ..Default::default() }));
+    }
     s
 }
 

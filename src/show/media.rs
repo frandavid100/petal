@@ -450,7 +450,7 @@ impl Player {
 
     /// Al entrar en una diapositiva: calla lo de la anterior, salvo lo que sigue sonando en las
     /// siguientes, y deja abierto lo de esta para que empiece sin esperar.
-    pub fn enter(self: &Rc<Self>, slide: usize, backward: bool, time: f64) {
+    pub fn enter(self: &Rc<Self>, slide: usize, backward: bool) {
         let transition = self
             .doc
             .slides
@@ -479,8 +479,13 @@ impl Player {
                 self.open(Owner::Shape(item.id), &item.clip);
             }
         }
-        if let Some(media) = sound {
-            let looped = transition.is_some_and(|t| t.sound_loop);
+    }
+
+    /// El sonido con el que entra la diapositiva.
+    pub fn arrive(self: &Rc<Self>, time: f64) {
+        let slide = self.slide.get().and_then(|i| self.doc.slides.get(i));
+        let transition = slide.and_then(|s| s.transition.as_ref());
+        if let Some((media, looped)) = transition.and_then(|t| Some((t.sound?, t.sound_loop))) {
             self.sound(media, looped, time);
         }
     }

@@ -1,0 +1,378 @@
+From 18bba20a7a14c847d4c36e699c731c23e3d6b55e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 17:34:14 +0000
+Subject: [PATCH] Text in a missing Symbol or Wingdings font draws its symbols
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A run set in Symbol draws "m" as μ, as PowerPoint does, when the font isn't installed. The equations'
+preview pictures and bullets in Symbol use that font's own codes instead of Wingdings', and more
+Wingdings codes have a look-alike.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/fonts/src/fontdb.rs |   3 +-
+ crates/text/src/shape.rs   |  35 +++++-----
+ crates/text/src/style.rs   |   4 ++
+ crates/text/src/symbol.rs  | 136 +++++++++++++++++++++++++++++++++++--
+ crates/text/src/tests.rs   |  38 +++++++++++
+ 5 files changed, 195 insertions(+), 21 deletions(-)
+
+diff --git a/crates/fonts/src/fontdb.rs b/crates/fonts/src/fontdb.rs
+index a720941d..321d13f9 100644
+--- a/crates/fonts/src/fontdb.rs
++++ b/crates/fonts/src/fontdb.rs
+@@ -137,7 +137,8 @@ fn office_twin(family: &str) -> Option<&'static str> {
+     let f = family.to_ascii_lowercase();
+     Some(match f.as_str() {
+         "liberation sans" | "helvetica" | "helv" => "Arial",
+-        "liberation serif" | "times" | "tms rmn" => "Times New Roman",
++        // Symbol's letters and digits are those of a Times.
++        "liberation serif" | "times" | "tms rmn" | "symbol" => "Times New Roman",
+         _ => {
+             let base = f
+                 .strip_suffix(" baltic")
+diff --git a/crates/text/src/shape.rs b/crates/text/src/shape.rs
+index 1e145402..fc89815e 100644
+--- a/crates/text/src/shape.rs
++++ b/crates/text/src/shape.rs
+@@ -1,7 +1,7 @@
+ use super::autonum;
+ use super::run::{RunEffects, TextShadow};
+ use super::style::{Cell, Opts, ParaShaped, Style, face_chain, make_style};
+-use super::symbol::{covers_symbol, is_symbol_font, map_symbol_bullet, symbol_fallback_char, symbol_font_char, symbol_map_char};
++use super::symbol::{covers_symbol, is_symbol_font, map_symbol_bullet, symbol_code, symbol_fallback_char, symbol_font_char, symbol_map_char};
+ use super::{
+     Arc, Bullet, Caps, Ctx, Fill, FontDb, FontFace, FontSlot, HashMap, ParaProps, RunKind, RunProps, ScriptTag, Shape, ShapeParams, TextBody,
+     UnicodeSegmentation, bidi, resolve, script,
+@@ -191,19 +191,16 @@ fn shape_cells(
+         // Emoji, and pictographs asked to look like text (U+FE0E), pick their own face.
+         let neutral =
+             cluster.iter().all(|c| script::script_of(*c).is_none()) && !deckcraft_fonts::is_emoji_cluster(cluster) && !cluster.contains(&'\u{FE0E}');
+-        // A symbol-font character (U+F0xx) with an `a:sym` font draws in that font when it's there.
++        // A symbol-font character draws in that font when it's there: a U+F0xx code of the `a:sym`
++        // font, or any character of text that is itself in Symbol or Wingdings.
+         // Some installed Symbol faces (Apple's on macOS) have no private-use mapping: they map the
+         // glyphs to real Unicode, so the PUA code is remapped to that character when shaping.
+-        let sym_face = st
+-            .sym
+-            .as_deref()
+-            .filter(|_| cluster.first().is_some_and(|c| ('\u{F000}'..='\u{F0FF}').contains(c)))
+-            .filter(|f| db.has_family(f))
+-            .map(|f| db.face(f, st.style_name))
+-            .filter(|f| covers_symbol(f, cluster.first().copied().unwrap_or(' ')));
++        let code = cluster.first().and_then(|c| symbol_code(*c, &st.own_symbols, st.sym.as_deref()));
++        let sym_face =
++            code.filter(|(_, f)| db.has_family(f)).map(|(c, f)| (c, db.face(f, st.style_name))).filter(|(c, f)| covers_symbol(f, *c)).map(|(_, f)| f);
+         // Without that font, the code draws as the Unicode look-alike (not a missing-glyph box).
+         let mapped: Vec<char>;
+-        let cluster = match cluster.first().and_then(|c| symbol_fallback_char(*c, st.sym.as_deref())).filter(|_| sym_face.is_none()) {
++        let cluster = match code.and_then(|(c, f)| symbol_fallback_char(c, Some(f))).filter(|_| sym_face.is_none()) {
+             Some(m) => {
+                 mapped = std::iter::once(m).chain(cluster.iter().skip(1).copied()).collect();
+                 mapped.as_slice()
+@@ -223,7 +220,11 @@ fn shape_cells(
+             }
+             (None, _) => {
+                 let chain = chains.entry((si, slot, sc)).or_insert_with(|| face_chain(ctx, st, slot, sc));
+-                db.cascade(cluster, chain, st.style_name)
++                match code.filter(|(_, f)| f.eq_ignore_ascii_case("symbol")) {
++                    // The letters of a missing Symbol font are drawn in its stand-in.
++                    Some((_, f)) => db.cascade(cluster, &[&[db.document_face(f, st.style_name)], chain.as_slice()].concat(), st.style_name),
++                    None => db.cascade(cluster, chain, st.style_name),
++                }
+             }
+         };
+         let fi = face_index(faces, &face);
+@@ -260,7 +261,7 @@ fn shape_cells(
+     let lang = |i: usize| styles.get(char_style.get(i).copied().unwrap_or(0)).and_then(|st| st.lang.as_deref());
+     let kern = |i: usize| styles.get(char_style.get(i).copied().unwrap_or(0)).is_some_and(|st| st.kern);
+     let up = |i: usize| cells.get(i).is_some_and(|c| c.upright);
+-    let sym = |i: usize| styles.get(char_style.get(i).copied().unwrap_or(0)).and_then(|st| st.sym.as_deref());
++    let sym = |i: usize| styles.get(char_style.get(i).copied().unwrap_or(0)).map(|st| (st.sym.as_deref(), st.own_symbols.as_str()));
+     let key = |i: usize| (levels.get(i).copied(), char_face.get(i).copied(), scripts.get(i).map(|s| s.0), upper(i), lang(i), kern(i), up(i), sym(i));
+     let mut items: Vec<(usize, usize)> = Vec::new();
+     let mut a = 0;
+@@ -398,11 +399,13 @@ fn shape_item(
+     let (Some(&b0), Some(&b1)) = (byte_of.get(range.start), byte_of.get(range.end)) else { return };
+     let features = shaping_features(cells.get(range.clone()).unwrap_or(&[]), styles, script);
+     let params = ShapeParams { features: &features, rtl, script, language: lang };
+-    let sym = styles.get(first.style).and_then(|st| st.sym.as_deref());
++    let (own_symbols, sym) = styles.get(first.style).map_or(("", None), |st| (st.own_symbols.as_str(), st.sym.as_deref()));
+     let glyphs = deckcraft_fonts::shape_range(face, text, b0..b1, &params, |ch| {
+-        let ch = if upper { caps_char(ch) } else { ch };
+-        let own_font = sym.is_some_and(|s| face.family.eq_ignore_ascii_case(s));
+-        symbol_map_char(face, ch, sym).or_else(|| symbol_fallback_char(ch, sym).filter(|_| !own_font)).unwrap_or(ch)
++        let Some((code, font)) = symbol_code(ch, own_symbols, sym) else {
++            return if upper { caps_char(ch) } else { ch };
++        };
++        let own_font = face.family.eq_ignore_ascii_case(font);
++        symbol_map_char(face, code, Some(font)).or_else(|| symbol_fallback_char(code, Some(font)).filter(|_| !own_font)).unwrap_or(ch)
+     });
+     let upem = face.upem.max(1.0);
+     let scale_of = |cell: &Cell| {
+diff --git a/crates/text/src/style.rs b/crates/text/src/style.rs
+index b61359fa..feca9b5d 100644
+--- a/crates/text/src/style.rs
++++ b/crates/text/src/style.rs
+@@ -1,5 +1,6 @@
+ use super::run::{RunEffects, Underline};
+ use super::shape::run_effects;
++use super::symbol::is_symbol_font;
+ use super::{Arc, Caps, Ctx, Fill, FontDb, FontFace, FontSlot, ParaProps, Rect, Rgba, RunProps, ScriptTag, Spacing, Strike, resolve};
+ 
+ /// Values for fields (`slidenum`, `datetime…`, `footer`). `None` keeps the field's saved text.
+@@ -58,6 +59,8 @@ pub(crate) struct Style {
+     /// The `a:sym` family: private-use characters (U+F000–U+F0FF, as PowerPoint stores symbol-font
+     /// characters) are drawn in it.
+     pub(crate) sym: Option<String>,
++    /// The Latin family when it is a symbol font: its characters are codes of that font. Else empty.
++    pub(crate) own_symbols: String,
+     /// Heading font (`+mj-…`): the theme's major font set applies.
+     major: bool,
+     /// Pair kerning on: `a:rPr/@kern` is set and the size reaches it.
+@@ -180,6 +183,7 @@ pub(crate) fn make_style(ctx: &Ctx, r: &RunProps, scale: f64, prompt: Option<Rgb
+         ea,
+         cs,
+         sym: r.font_sym.as_deref().map(|f| ctx.master.theme.font(f)).filter(|f| !f.trim().is_empty()),
++        own_symbols: if is_symbol_font(&family) { family } else { String::new() },
+         major,
+         kern: r.kern.is_some_and(|k| k > 0.0 && size + 1e-6 >= k * scale),
+     }
+diff --git a/crates/text/src/symbol.rs b/crates/text/src/symbol.rs
+index 4eb33299..b37f3565 100644
+--- a/crates/text/src/symbol.rs
++++ b/crates/text/src/symbol.rs
+@@ -6,6 +6,21 @@ pub(crate) fn is_symbol_font(family: &str) -> bool {
+     f.starts_with("wingdings") || f == "symbol" || f.starts_with("webdings") || f.starts_with("marlett") || f.starts_with("monotype sorts")
+ }
+ 
++/// The symbol-font code of `ch` (as U+F000 + code) and the symbol font it belongs to, in text whose
++/// Latin font is `latin` and whose `a:sym` font is `sym`. A private-use character is a code of the
++/// `a:sym` font, or of the Latin font when that is a symbol font. A plain character up to U+00FF is
++/// a code only in a symbol font of its own: "m" in Symbol is μ. `None` for any other character.
++pub(crate) fn symbol_code<'a>(ch: char, latin: &'a str, sym: Option<&'a str>) -> Option<(char, &'a str)> {
++    let latin = Some(latin).filter(|f| is_symbol_font(f));
++    match ch as u32 {
++        0xF000..=0xF0FF => sym.filter(|f| is_symbol_font(f)).or(latin).map(|f| (ch, f)),
++        // Not the no-break space and the soft hyphen.
++        0xA0 | 0xAD => None,
++        c @ (0x21..=0x7E | 0x80..=0xFF) => Some((char::from_u32(0xF000 | c)?, latin?)),
++        _ => None,
++    }
++}
++
+ /// Does `face` draw the symbol-font character `c` (a U+F0xx private-use code)? Either directly at
+ /// the PUA, or, when the face has no private-use mapping (Apple's "Symbol" maps its glyphs to real
+ /// Unicode), at the Adobe Symbol encoding's real character, or at the ASCII character itself when
+@@ -48,13 +63,19 @@ pub(crate) fn symbol_fallback_char(ch: char, sym: Option<&str>) -> Option<char>
+         return Some(' ');
+     }
+     if sym.eq_ignore_ascii_case("symbol") {
+-        // 0x60, the radical-extender fragment, is the one CUS fragment code inside the ASCII
+-        // range: it has no look-alike, so it stays unmapped instead of drawing as '`'.
+-        return symbol_unicode(low).or_else(|| ((0x21..=0x7E).contains(&low) && low != 0x60).then_some(low)).and_then(char::from_u32);
++        return symbol_look_alike(low);
+     }
+     map_symbol_bullet(&ch.to_string(), Some(sym)).chars().next()
+ }
+ 
++/// The Unicode character for the Symbol font's `code`: its standard one, or the ASCII character
++/// itself. `None` for the fragment glyphs, which have none.
++fn symbol_look_alike(code: u32) -> Option<char> {
++    // 0x60, the radical-extender fragment, is the one CUS fragment code inside the ASCII
++    // range: it has no look-alike, so it stays unmapped instead of drawing as '`'.
++    symbol_unicode(code).or_else(|| ((0x21..=0x7E).contains(&code) && code != 0x60).then_some(code)).and_then(char::from_u32)
++}
++
+ /// The real-Unicode character the Symbol font's code `code` (0x00–0xFF) maps to, in the Adobe
+ /// Symbol encoding (Unicode, Inc.'s `MAPPINGS/VENDORS/ADOBE/symbol.txt`; Apple's Mac OS Symbol
+ /// shares this layout, with a few alternative Unicode choices — see `symbol_unicode_alts`): the
+@@ -282,6 +303,92 @@ pub fn symbol_char(face: &FontFace, font: &str, c: char) -> Option<char> {
+     Some(symbol_font_char(face, &s, Some(font)).unwrap_or_else(|| map_symbol_bullet(&s, Some(font)).chars().next().unwrap_or('•')))
+ }
+ 
++/// The Unicode character closest to a code of Wingdings, for the codes that aren't bullets: those
++/// are in [`map_symbol_bullet`]. Unicode has the exact shape of nearly all of them (L2/12-368), but
++/// few fonts have its newer arrows and boxes, so those take an older character.
++fn wingdings_look_alike(code: u32) -> Option<char> {
++    let nth = |first: char, k: u32| char::from_u32(first as u32 + k);
++    Some(match code {
++        0x22 => '✂',
++        0x23 => '✁',
++        0x28 => '☎',
++        0x29 => '✆',
++        0x2a => '✉',
++        0x36 => '⌛',
++        0x37 => '⌨',
++        0x3e => '✇',
++        0x3f => '✍',
++        0x41 => '✌',
++        0x45 => '☜',
++        0x46 => '☞',
++        0x47 => '☝',
++        0x48 => '☟',
++        0x4a => '☺',
++        0x4b => '😐',
++        0x4c => '☹',
++        0x4e => '☠',
++        0x4f => '⚐',
++        0x51 => '✈',
++        0x52 => '☼',
++        0x54 => '❄',
++        0x55..=0x57 => '✞',
++        0x58 => '✠',
++        0x59 => '✡',
++        0x5a => '☪',
++        0x5b => '☯',
++        0x5d => '☸',
++        // The signs of the zodiac.
++        0x5e..=0x69 => nth('♈', code - 0x5e)?,
++        0x6a | 0x6b => '&',
++        0x6d => '❍',
++        0x70 | 0xa8 => '□',
++        0x72 => '❒',
++        0x78 => '⌧',
++        0x7a => '⌘',
++        0x7b => '❀',
++        0x7c => '✿',
++        0x7d => '❝',
++        0x7e => '❞',
++        // Digits in a circle, white and black.
++        0x80 => '⓪',
++        0x81..=0x8a => nth('①', code - 0x81)?,
++        0x8b => '⓿',
++        0x8c..=0x95 => nth('❶', code - 0x8c)?,
++        0x9e => '·',
++        0xa1..=0xa3 => '○',
++        0xa4 => '◉',
++        0xa5 => '◎',
++        0xaa => '✦',
++        0xab => '★',
++        0xac => '✶',
++        0xad => '✴',
++        0xae => '✹',
++        0xaf => '✵',
++        0xb5 => '✪',
++        0xb6 => '✰',
++        0xd5 => '⌫',
++        0xd6 => '⌦',
++        0xdc => '➲',
++        0xdf | 0xe7 => '←',
++        0xe0 => '→',
++        0xe1 | 0xe9 => '↑',
++        0xe2 | 0xea => '↓',
++        0xe3 | 0xeb => '↖',
++        0xe4 | 0xec => '↗',
++        0xe5 | 0xed => '↙',
++        0xe6 | 0xee => '↘',
++        0xef => '⇦',
++        0xf1 => '⇧',
++        0xf2 => '⇩',
++        0xf3 => '⇔',
++        0xf4 => '⇳',
++        0xfb => '✗',
++        0xfd => '☒',
++        0xfe => '☑',
++        _ => return None,
++    })
++}
++
+ /// The Unicode bullet for a symbol-font bullet character (Wingdings, Symbol), or the character.
+ pub fn map_symbol_bullet(c: &str, font: Option<&str>) -> String {
+     let f = font.unwrap_or("").to_ascii_lowercase();
+@@ -308,6 +415,14 @@ pub fn map_symbol_bullet(c: &str, font: Option<&str>) -> String {
+         || (font.is_none() && ('\u{f000}'..='\u{f0ff}').contains(&first))
+     {
+         let code = (first as u32) & 0xff;
++        if f == "symbol" {
++            // A character that isn't a code of the font ("•") is drawn as it is.
++            let is_code = (first as u32) < 0x100 || ('\u{f000}'..='\u{f0ff}').contains(&first);
++            return if is_code { symbol_look_alike(code).unwrap_or('•') } else { first }.to_string();
++        }
++        if let Some(c) = wingdings_look_alike(code).filter(|_| f == "wingdings") {
++            return c.to_string();
++        }
+         // Wingdings 2 and 3 put different shapes at the same codes.
+         if f.starts_with("wingdings 2") {
+             let m = match code {
+@@ -315,8 +430,17 @@ pub fn map_symbol_bullet(c: &str, font: Option<&str>) -> String {
+                 0x9e..=0xa1 => '■',
+                 0xa2..=0xa5 => '◆',
+                 0xea..=0xf3 => '★',
+-                0xb7..=0xbf => '○',
++                0xae | 0xbf => '◆',
++                0xbe => '■',
++                0xb7..=0xbd => '○',
++                0xc6..=0xcc => '✚',
++                0xcd..=0xd3 => '✖',
++                0xd4..=0xe4 => '✱',
++                0x43 => '☞',
++                0x4f => '✗',
+                 0x50 => '✓',
++                0x52 => '☑',
++                0x54 => '☒',
+                 _ => '•',
+             };
+             return m.to_string();
+@@ -327,6 +451,10 @@ pub fn map_symbol_bullet(c: &str, font: Option<&str>) -> String {
+                 0x7c | 0x74 => '◄',
+                 0x70 => '▲',
+                 0x71 => '▼',
++                0x21 | 0x9d => '←',
++                0x22 | 0x9e => '→',
++                0x23 | 0x9f => '↑',
++                0x24 | 0xa0 => '↓',
+                 0xc6 | 0xc7 => '➔',
+                 _ => '▶',
+             };
+diff --git a/crates/text/src/tests.rs b/crates/text/src/tests.rs
+index 16fd4e84..f434afad 100644
+--- a/crates/text/src/tests.rs
++++ b/crates/text/src/tests.rs
+@@ -2234,3 +2234,41 @@ fn serbian_runs_draw_the_fonts_serbian_forms() {
+     assert_eq!(at(2), b(&face, "sr-Cyrl-RS"), "{family}: the Serbian б");
+     assert_eq!(at(6), b(&face, "ru-RU"), "{family}: the Russian б");
+ }
++
++/// The character each glyph of `text` is drawn as, in a run set in `font` with the `a:sym` font `sym`.
++fn drawn_as(text: &str, font: &str, sym: Option<&str>) -> String {
++    let (p, mut sh) = setup(text, 900.0, 300.0);
++    let para = &mut sh.text.as_mut().unwrap().paragraphs[0];
++    para.props.bullet = Some(Bullet::None);
++    para.runs[0].props.font = Some(font.into());
++    para.runs[0].props.font_sym = sym.map(Into::into);
++    let l = lay(&p, &sh, 900.0, 300.0);
++    let gid = |f: &FontFace, c: char| deckcraft_fonts::first_glyph(f, &[c]);
++    let drawn = |f: &FontFace, g: u32| ('\u{20}'..'\u{3000}').find(|c| f.covers(*c) && gid(f, *c) == g).unwrap_or('?');
++    l.runs.iter().flat_map(|r| r.glyphs.iter().map(|g| drawn(&r.face, g.0)).collect::<Vec<_>>()).collect()
++}
++
++#[test]
++fn text_in_a_missing_symbol_font_draws_its_symbols() {
++    let missing = |f: &str| !FontDb::global().has_family(f);
++    if missing("Symbol") {
++        // "m" in Symbol is μ, kept as it is typed or in the private-use form.
++        assert_eq!(drawn_as("abm \u{F06D}S5\u{B6}", "Symbol", None), "αβμ μΣ5∂");
++        assert_eq!(drawn_as("m\u{F06D}", "Arial", Some("Symbol")), "mμ", "only the codes are symbols");
++        assert_eq!(drawn_as("α•", "Symbol", None), "α•", "a character that is no code");
++    }
++    if missing("Wingdings") {
++        assert_eq!(drawn_as("\u{F0E0}\u{F0E8}J", "Wingdings", None), "→➔☺");
++        assert_eq!(drawn_as("J\u{F0E0}", "Arial", Some("Wingdings")), "J→");
++    }
++}
++
++#[test]
++fn symbol_codes_have_their_own_look_alikes() {
++    let face = FontDb::global().face("Inter", "Regular");
++    for (font, code, c) in [("Symbol", '\u{B6}', '∂'), ("Symbol", 'D', 'Δ'), ("Symbol", '-', '−'), ("Symbol", '\u{A7}', '♣'), ("Wingdings", '\u{A8}', '□')] {
++        assert_eq!(symbol_char(&face, font, code), Some(c), "{font} {code:?}");
++        assert_eq!(map_symbol_bullet(&code.to_string(), Some(font)), c.to_string(), "{font} {code:?}");
++    }
++    assert_eq!(map_symbol_bullet("•", Some("Symbol")), "•");
++}
+-- 
+2.43.0
+
