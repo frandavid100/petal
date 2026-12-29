@@ -159,12 +159,7 @@ fn cnvpr(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
     w.close();
 }
 
-fn nv_pr(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Shape) {
-    if s.ph.is_none() && s.tags.is_empty() {
-        w.empty("p:nvPr", &[]);
-        return;
-    }
-    w.open("p:nvPr", &[]);
+fn ph_tag(w: &mut Writer, s: &Shape) {
     if let Some(ph) = &s.ph {
         let ty = match ph.kind {
             PhType::Obj => None,
@@ -179,6 +174,15 @@ fn nv_pr(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Shape) {
             .attr_opt("hasCustomPrompt", (ph.has_custom_prompt).then_some(1))
             .empty();
     }
+}
+
+fn nv_pr(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Shape) {
+    if s.ph.is_none() && s.tags.is_empty() {
+        w.empty("p:nvPr", &[]);
+        return;
+    }
+    w.open("p:nvPr", &[]);
+    ph_tag(w, s);
     super::cust_data(w, x, o, &s.tags);
     w.close();
 }
@@ -315,7 +319,7 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, 
             w.close();
             dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", fill);
             let mut s2 = s.clone();
-            if matches!(s2.fill, Some(Fill::Picture(_) | Fill::Background | Fill::Group)) {
+            if matches!(s2.fill, Some(Fill::Background | Fill::Group)) {
                 s2.fill = None;
             }
             sp_pr(w, x, o, &s2, true);
@@ -580,7 +584,7 @@ fn diagram(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, d:
             style_tag(&mut dw, st, "dsp:style");
         }
         if let Some(tb) = &c.text {
-            dml::text_body(&mut dw, &mut Snk(x, &mut dout), "dsp:txBody", &anchored(s, tb), false);
+            dml::text_body(&mut dw, &mut Snk(x, &mut dout), "dsp:txBody", &anchored(&c, tb), false);
         }
         dw.close();
     }
@@ -822,9 +826,7 @@ fn media(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &crate
     w.tag("a:picLocks").attr("noChangeAspect", "1").empty();
     w.close();
     w.open("p:nvPr", &[]);
-    if let Some(ph) = &s.ph {
-        let _ = ph;
-    }
+    ph_tag(w, s);
     let tag = if m.video { "a:videoFile" } else { "a:audioFile" };
     if let Some(l) = &link {
         w.tag(tag).attr("r:link", l).empty();

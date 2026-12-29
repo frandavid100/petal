@@ -20,7 +20,7 @@ use crate::placeholder::{Owner, parents};
 use crate::text::TextBody;
 use crate::{
     Background, Comment, CustomShow, Defaults, EmbeddedFont, Error, Geom, HeaderFooter, Layout, LayoutId, LayoutType, Master, MasterId, MediaId,
-    MediaItem, PhType, Presentation, Properties, Section, ShowSettings, Size, Slide, SlideId,
+    MediaItem, NotesPage, PhType, Presentation, Properties, Section, ShowSettings, Size, Slide, SlideId,
 };
 
 /// Import state shared by all parts.
@@ -654,8 +654,9 @@ fn read_slides(
         let layout =
             part.rels.first("slideLayout").and_then(|r| layout_by_part.get(&craft_opc::normalize(&r.target)).copied()).unwrap_or(fallback_layout);
         let mut slide = read_slide(imp, &part, doc, *id, layout);
-        if let Some(notes) = slide_notes(imp, &part, &mut owned_parts) {
+        if let Some((notes, page)) = slide_notes(imp, &part, &mut owned_parts) {
             slide.notes = notes;
+            slide.notes_page = Some(Box::new(page));
             slide.has_notes_slide = true;
         }
         read_slide_comments(pkg, pres_part, &part, &mut slide, &mut owned_parts);
@@ -665,8 +666,8 @@ fn read_slides(
     file_slide_ids
 }
 
-/// The slide's notes text. A notes part is the notes of the first slide that names it.
-fn slide_notes(imp: &mut Imp, part: &Part, owned: &mut HashSet<String>) -> Option<TextBody> {
+/// The slide's notes text, and the page around it. A notes part is the notes of the first slide that names it.
+fn slide_notes(imp: &mut Imp, part: &Part, owned: &mut HashSet<String>) -> Option<(TextBody, NotesPage)> {
     let n = part.rels.first("notesSlide")?;
     if !owned.insert(craft_opc::normalize(&n.target)) {
         log::warn!("pptx: notes part {} is named by more than one slide; kept on the first", n.target);
@@ -1242,22 +1243,28 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
     s
 }
 
-fn read_notes(imp: &mut Imp, part: &Part, root: &El) -> TextBody {
-    let Some(tree) = root.path(&[Local("cSld"), Local("spTree")]) else { return TextBody::default() };
-    for sp in tree.children(Local("sp")) {
-        let ph = sp.path(&[Local("nvSpPr"), Local("nvPr"), Local("ph")]);
-        let is_body = ph.is_some_and(|ph| matches!(ph.attr_local("type"), Some("body") | None) && ph.attr_local("type") != Some("sldImg"));
-        if is_body && let Some(tx) = sp.child(Local("txBody")) {
-            let mut t = dml::text_body(&mut Src(imp, part), tx);
-            // Notes keep only content: drop body formatting from the notes master placeholder.
-            t.list_style = Default::default();
-            if t.is_empty() {
-                return TextBody::default();
-            }
-            return t;
+fn read_notes(imp: &mut Imp, part: &Part, root: &El) -> (TextBody, NotesPage) {
+    let mut page = NotesPage {
+        show_master_shapes: root.attr_local("showMasterSp").and_then(value::to_bool).unwrap_or(true),
+        color_map: color_map_override(root),
+        ..Default::default()
+    };
+    if let Some(csld) = root.child(Local("cSld")) {
+        page.background = background(imp, part, csld);
+        if let Some(tree) = csld.child(Local("spTree")) {
+            page.shapes = shapes::sp_tree(imp, part, &mut shapes::IdCtx::default(), tree, 0);
         }
     }
-    TextBody::default()
+    let mut notes = TextBody::default();
+    if let Some(text) = page.body_mut().and_then(|s| s.text.as_mut()) {
+        // Notes keep only content: the formatting of their box stays on the page.
+        let paragraphs = std::mem::take(&mut text.paragraphs);
+        let t = TextBody { paragraphs, ..Default::default() };
+        if !t.is_empty() {
+            notes = t;
+        }
+    }
+    (notes, page)
 }
 
 fn read_comments(pkg: &Package, pres: &Part, root: &El, modern: bool) -> Vec<Comment> {

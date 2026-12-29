@@ -405,10 +405,31 @@ fn centred_text_in_a_diagram_stays_centred() {
         Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: at, text: text("At the top", top), ..Default::default() },
     ];
     let kind = ShapeKind::Group { children, child: at.unwrap() };
-    add(&mut p, Shape { xfrm: at, kind, diagram: Some(Default::default()), ..Default::default() });
+    // Inserted in the content placeholder, as from its icon.
+    let ph = Some(craft_pptx::Placeholder { idx: 1, kind: craft_pptx::PhType::Obj, ..Default::default() });
+    add(&mut p, Shape { xfrm: at, kind, ph, diagram: Some(Default::default()), ..Default::default() });
     let pptx = common::export(&p);
     assert!(part(&pptx, "ppt/diagrams/drawing1.xml").contains("anchor=\"ctr\""));
     let s = common::import(&pptx).slides[0].shapes[0].clone();
     let anchors: Vec<_> = s.children().iter().map(|c| c.text.as_ref().unwrap().body.anchor).collect();
     assert_eq!(anchors, [None, top]);
+}
+
+#[test]
+fn a_video_stays_in_its_placeholder() {
+    let mut p = deck();
+    let media = p.add_media("clip.mp4", "video/mp4", vec![7; 32]).unwrap();
+    let ph = Some(craft_pptx::Placeholder { idx: 1, kind: craft_pptx::PhType::Obj, ..Default::default() });
+    let kind = ShapeKind::Media(craft_pptx::MediaClip { media, video: true, ..Default::default() });
+    add(&mut p, Shape { ph: ph.clone(), kind, ..Default::default() });
+    assert_eq!(common::import(&common::export(&p)).slides[0].shapes[0].ph, ph);
+}
+
+/// A slide that moves on by itself has a duration with no effect to last it.
+#[test]
+fn a_transition_without_an_effect_keeps_its_duration() {
+    let mut p = deck();
+    let t = Some(craft_pptx::Transition { kind: "none".into(), duration_ms: 2000, advance_after_ms: Some(1000), ..Default::default() });
+    std::sync::Arc::make_mut(&mut p.slides[0]).transition = t.clone();
+    assert_eq!(common::import(&common::export(&p)).slides[0].transition, t);
 }
