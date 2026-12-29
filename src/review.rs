@@ -438,7 +438,11 @@ fn language() -> String {
 
 fn suggestions(word: &Value) -> Vec<String> {
     let list = word["suggestions"].as_array().into_iter().flatten();
-    list.filter_map(Value::as_str).map(String::from).collect()
+    let list = list.filter_map(Value::as_str);
+    // Una vacía borraría la palabra.
+    list.filter(|word| !word.trim().is_empty())
+        .map(String::from)
+        .collect()
 }
 
 fn misspelling(id: String, word: &Value) -> Finding {
