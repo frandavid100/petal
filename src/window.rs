@@ -7,6 +7,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use posy_ui::dialogs::{self, Changes, Losses, Unsaved};
 use serde_json::json;
 
 use crate::{APP_ID, engine, files, print, recent, show, t, tab::Tab};
@@ -177,21 +178,30 @@ impl Window {
         }
     }
 
-    /// Pregunta por cada pestaña con cambios. Falso si se cancela.
+    /// Pregunta una sola vez por todas las pestañas con cambios. Falso si se cancela.
     async fn settle(self: &Rc<Self>) -> bool {
-        let dirty: Vec<Rc<Tab>> = self
-            .open
-            .borrow()
+        let mut dirty = self.open.borrow().clone();
+        dirty.retain(|t| t.is_dirty());
+        if dirty.is_empty() {
+            return true;
+        }
+        self.window.present();
+        let files: Vec<Unsaved> = dirty
             .iter()
-            .filter(|t| t.is_dirty())
-            .cloned()
+            .map(|tab| Unsaved {
+                name: tab.name(),
+                place: tab.path().map(|path| files::folder_label(&path)),
+            })
             .collect();
-        for tab in dirty {
-            self.window.present();
+        let Some(chosen) = dialogs::ask_save_all(&self.window, &files).await else {
+            return false;
+        };
+        for (tab, _) in dirty.iter().zip(chosen).filter(|(_, save)| *save) {
+            // A la vista, para saber cuál es si hay que elegir dónde guardarla.
             if let Some(page) = tab.page.get() {
                 self.tabs.set_selected_page(page);
             }
-            if !self.confirm(&tab).await {
+            if !self.save(tab, false).await {
                 return false;
             }
         }
@@ -474,10 +484,12 @@ impl Window {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
-                let dialog =
-                    adw::AlertDialog::new(Some(t!("Could Not Open the File")), Some(&name));
-                dialog.add_response("ok", t!("Close"));
-                dialog.present(Some(&self.window));
+                let detail = if path.exists() {
+                    t!("The file may be damaged, or not be a presentation.")
+                } else {
+                    t!("The file is no longer in its folder.")
+                };
+                dialogs::open_failed(&self.window, &name, detail).await;
             }
         }
     }
@@ -493,7 +505,17 @@ impl Window {
 
     /// Guarda y dice si quedó guardada. Un archivo abierto nunca se sobrescribe: el motor
     /// todavía pierde algunas cosas al guardar, así que la primera vez se hace una copia.
-    async fn save(self: &Rc<Self>, tab: &Rc<Tab>, choose: bool) -> bool {
+    async fn save(self: &Rc<Self>, tab: &Rc<Tab>, mut choose: bool) -> bool {
+        loop {
+            match self.try_save(tab, choose).await {
+                Some(saved) => return saved,
+                None => choose = true,
+            }
+        }
+    }
+
+    /// Un intento de guardar. Nada si ha fallado y hay que elegir otro sitio.
+    async fn try_save(self: &Rc<Self>, tab: &Rc<Tab>, choose: bool) -> Option<bool> {
         let original = tab.original.borrow().clone();
         let current = engine::read(tab.uid.get(), |d| d.path.clone())
             .flatten()
@@ -502,7 +524,7 @@ impl Window {
             Some(path) if !choose => PathBuf::from(path),
             current => {
                 if original.is_some() && !choose && !self.explain_copy().await {
-                    return false;
+                    return Some(false);
                 }
                 let name = match &original {
                     Some(original) => files::copy_name(original),
@@ -523,52 +545,37 @@ impl Window {
                     .and_then(|p| p.parent().map(gio::File::for_path));
                 dialog.set_initial_folder(folder.as_ref());
                 let Ok(file) = dialog.save_future(Some(&self.window)).await else {
-                    return false;
+                    return Some(false);
                 };
                 let Some(path) = file.path() else {
-                    return false;
+                    return Some(false);
                 };
                 files::with_extension(path, "pptx", &files::WRITABLE)
             }
         };
         if original.as_ref().is_some_and(|o| same_file(o, &path)) {
             tab.toast(t!("Choose another name to keep the original intact."));
-            return false;
+            return Some(false);
         }
         match files::save(tab.uid.get(), path.clone()).await {
             Ok(()) => {
                 tab.original.replace(None);
                 tab.update();
                 recent::remember(&path);
-                true
+                Some(true)
             }
             Err(error) => {
                 eprintln!("petal: {error}");
-                let dialog = adw::AlertDialog::new(
-                    Some(t!("Could Not Save")),
-                    Some(t!(
-                        "Your changes are still open. Try another folder or name."
-                    )),
-                );
-                dialog.add_response("ok", t!("Close"));
-                dialog.present(Some(&self.window));
-                false
+                let detail = t!("Your changes are still open. Try another folder or name.");
+                let elsewhere = dialogs::save_failed(&self.window, &tab.name(), detail).await;
+                (!elsewhere).then_some(false)
             }
         }
     }
 
     async fn explain_copy(&self) -> bool {
-        let dialog = adw::AlertDialog::new(
-            Some(t!("Save a Copy")),
-            Some(t!(
-                "This test version can still lose some content when saving, such as certain SmartArt graphics or chart data. Petal keeps your original as it is and saves a copy."
-            )),
-        );
-        dialog.add_responses(&[("cancel", t!("Cancel")), ("copy", t!("Save a Copy…"))]);
-        dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("copy"));
-        dialog.set_close_response("cancel");
-        dialog.choose_future(Some(&self.window)).await == "copy"
+        let reason = t!("This test version can still lose some content when saving.");
+        dialogs::ask_losses(&self.window, reason, &[], false).await == Losses::Copy
     }
 
     /// ¿Se puede cerrar la pestaña? Pregunta si hay cambios sin guardar.
@@ -576,25 +583,10 @@ impl Window {
         if !tab.is_dirty() {
             return true;
         }
-        let dialog = adw::AlertDialog::new(
-            Some(&t!("Save Changes to “{name}”?").replace("{name}", &tab.name())),
-            Some(t!(
-                "If you continue without saving, your changes will be lost."
-            )),
-        );
-        dialog.add_responses(&[
-            ("cancel", t!("Cancel")),
-            ("discard", t!("Discard")),
-            ("save", t!("Save")),
-        ]);
-        dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
-        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("save"));
-        dialog.set_close_response("cancel");
-        match dialog.choose_future(Some(&self.window)).await.as_str() {
-            "discard" => true,
-            "save" => self.save(tab, false).await,
-            _ => false,
+        match dialogs::ask_save(&self.window, &tab.name()).await {
+            Changes::Cancel => false,
+            Changes::Discard => true,
+            Changes::Save => self.save(tab, false).await,
         }
     }
 

@@ -489,9 +489,6 @@ msgstr "Algunas diapositivas no se han podido leer y faltan."
 msgid "Part of this file is damaged and may be missing."
 msgstr "Una parte del archivo está dañada y puede faltar."
 
-msgid "Could Not Open the File"
-msgstr "No se ha podido abrir el archivo"
-
 msgid "Close"
 msgstr "Cerrar"
 
@@ -504,20 +501,8 @@ msgstr "Guardar presentación"
 msgid "Choose another name to keep the original intact."
 msgstr "Elige otro nombre para conservar intacto el original."
 
-msgid "Could Not Save"
-msgstr "No se ha podido guardar"
-
 msgid "Your changes are still open. Try another folder or name."
 msgstr "Tus cambios siguen abiertos. Prueba con otra carpeta u otro nombre."
-
-msgid "This test version can still lose some content when saving, such as certain SmartArt graphics or chart data. Petal keeps your original as it is and saves a copy."
-msgstr "Esta versión de prueba todavía puede perder contenido al guardar, como algunos gráficos SmartArt o los datos de los gráficos. Petal deja el original como está y guarda una copia."
-
-msgid "Save a Copy…"
-msgstr "Guardar una copia…"
-
-msgid "Discard"
-msgstr "Descartar"
 
 msgid "Exporting…"
 msgstr "Exportando…"
@@ -699,12 +684,6 @@ msgstr "Exportar a PDF…"
 msgid "Export to PDF"
 msgstr "Exportar a PDF"
 
-msgid "Save Changes to “{name}”?"
-msgstr "¿Guardar los cambios de «{name}»?"
-
-msgid "If you continue without saving, your changes will be lost."
-msgstr "Si continúas sin guardar, se perderán los cambios de la presentación."
-
 msgid "Quit"
 msgstr "Salir"
 
@@ -725,3 +704,12 @@ msgstr "Eliminar imagen"
 
 msgid "Insert Image…"
 msgstr "Insertar imagen…"
+
+msgid "The file may be damaged, or not be a presentation."
+msgstr "El archivo puede estar dañado o no ser una presentación."
+
+msgid "The file is no longer in its folder."
+msgstr "El archivo ya no está en su carpeta."
+
+msgid "This test version can still lose some content when saving."
+msgstr "Esta versión de prueba todavía puede perder parte del contenido al guardar."
