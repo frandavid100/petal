@@ -159,12 +159,7 @@ fn cnvpr(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
     w.close();
 }
 
-fn nv_pr(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Shape) {
-    if s.ph.is_none() && s.tags.is_empty() {
-        w.empty("p:nvPr", &[]);
-        return;
-    }
-    w.open("p:nvPr", &[]);
+fn ph_tag(w: &mut Writer, s: &Shape) {
     if let Some(ph) = &s.ph {
         let ty = match ph.kind {
             PhType::Obj => None,
@@ -179,6 +174,15 @@ fn nv_pr(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Shape) {
             .attr_opt("hasCustomPrompt", (ph.has_custom_prompt).then_some(1))
             .empty();
     }
+}
+
+fn nv_pr(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Shape) {
+    if s.ph.is_none() && s.tags.is_empty() {
+        w.empty("p:nvPr", &[]);
+        return;
+    }
+    w.open("p:nvPr", &[]);
+    ph_tag(w, s);
     super::cust_data(w, x, o, &s.tags);
     w.close();
 }
@@ -315,7 +319,7 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, 
             w.close();
             dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", fill);
             let mut s2 = s.clone();
-            if matches!(s2.fill, Some(Fill::Picture(_) | Fill::Background | Fill::Group)) {
+            if matches!(s2.fill, Some(Fill::Background | Fill::Group)) {
                 s2.fill = None;
             }
             sp_pr(w, x, o, &s2, true);
@@ -580,7 +584,7 @@ fn diagram(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, d:
             style_tag(&mut dw, st, "dsp:style");
         }
         if let Some(tb) = &c.text {
-            dml::text_body(&mut dw, &mut Snk(x, &mut dout), "dsp:txBody", &anchored(s, tb), false);
+            dml::text_body(&mut dw, &mut Snk(x, &mut dout), "dsp:txBody", &anchored(&c, tb), false);
         }
         dw.close();
     }
@@ -822,9 +826,7 @@ fn media(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &crate
     w.tag("a:picLocks").attr("noChangeAspect", "1").empty();
     w.close();
     w.open("p:nvPr", &[]);
-    if let Some(ph) = &s.ph {
-        let _ = ph;
-    }
+    ph_tag(w, s);
     let tag = if m.video { "a:videoFile" } else { "a:audioFile" };
     if let Some(l) = &link {
         w.tag(tag).attr("r:link", l).empty();
@@ -898,6 +900,7 @@ fn opaque(
             x.sub_rels(parts);
             let mut root = doc.root;
             set_rel_ids(&mut root, &ids, 0);
+            place(&mut root, s);
             ole_fallback(&mut root, x, o, preview);
             let id = cx.id_for(s);
             set_cnvpr_id(&mut root, id);
@@ -950,6 +953,63 @@ fn shape_with_id(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Sha
         w.close();
     } else {
         shape(w, x, o, cx, s, 0);
+    }
+}
+
+/// Kept XML has the place, name and alternative text the object had when it was read: give it the
+/// ones it has now.
+fn place(root: &mut craft_xml::El, s: &Shape) {
+    fn find<'a>(e: &'a mut craft_xml::El, names: &[&str]) -> Option<&'a mut craft_xml::El> {
+        match names {
+            [] => Some(e),
+            [first, rest @ ..] => find(e.elements_mut().find(|c| c.is(Local(first)))?, rest),
+        }
+    }
+    let nv = match root.local() {
+        "graphicFrame" => "nvGraphicFramePr",
+        "grpSp" => "nvGrpSpPr",
+        "cxnSp" => "nvCxnSpPr",
+        _ => "nvSpPr",
+    };
+    if let Some(p) = find(root, &[nv, "cNvPr"]) {
+        for (k, now) in [("name", &s.name), ("descr", &s.descr), ("title", &s.title)] {
+            if p.attr_local(k).unwrap_or("") != now {
+                p.set_attr(k, now);
+            }
+        }
+        if p.attr_local("hidden").and_then(craft_xml::value::to_bool).unwrap_or(false) != s.hidden {
+            p.set_attr("hidden", u8::from(s.hidden));
+        }
+    }
+    let at: &[&str] = match root.local() {
+        "graphicFrame" => &["xfrm"],
+        "grpSp" => &["grpSpPr", "xfrm"],
+        _ => &["spPr", "xfrm"],
+    };
+    let Some(now) = s.xfrm.filter(|x| x.is_finite()) else { return };
+    let Some(frame) = find(root, at) else { return };
+    if craft_drawingml::read::xfrm(frame).0 == now {
+        return;
+    }
+    let mut w = Writer::new();
+    w.open("x", &[("xmlns:a", super::NS_A)]);
+    dml::xfrm(&mut w, "a:xfrm", &now, None);
+    w.close();
+    let Ok(new) = crate::package::parse(w.as_str().as_bytes()) else { return };
+    let Some(new) = new.root.child(Local("xfrm")) else { return };
+    let set = |e: &mut craft_xml::El| {
+        e.attrs.retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
+        e.attrs.extend(new.attrs.iter().cloned());
+        for part in ["off", "ext"] {
+            if let (Some(to), Some(from)) = (find(e, &[part]), new.child(Local(part))) {
+                to.attrs.clone_from(&from.attrs);
+            }
+        }
+    };
+    set(frame);
+    // An embedded object's picture has the place of its frame.
+    if let Some(pic) = find(root, &["graphic", "graphicData", "oleObj", "pic", "spPr", "xfrm"]) {
+        set(pic);
     }
 }
 

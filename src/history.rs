@@ -166,6 +166,7 @@ fn description(label: &str) -> &str {
         "Paste Formatting" => t!("Copy Formatting"),
         "Themes" => t!("Theme"),
         "Format Background" => t!("Background"),
+        "Animation" => t!("Animation"),
         "Transition" | "Timing" | "Apply To All" => t!("Transition"),
         "Insert Above" => t!("Insert Row Above"),
         "Insert Below" => t!("Insert Row Below"),

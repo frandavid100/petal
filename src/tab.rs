@@ -148,6 +148,7 @@ impl Tab {
             toolbar.chart.install(&weak, &group);
             // La misma acción, en gris cuando lo elegido no es un gráfico.
             group.add_action(&toolbar.chart.alt);
+            group.add_action(&toolbar.animations.paragraphs);
 
             // Contenido: lienzo y notas.
             let scroll = gtk::ScrolledWindow::new();

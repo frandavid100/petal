@@ -1,4 +1,5 @@
 //! Petal: presentaciones para GNOME sobre el motor de DeckCraft.
+mod animations;
 mod canvas;
 mod chart;
 mod colors;
@@ -6,6 +7,7 @@ mod drawing;
 mod engine;
 mod files;
 mod history;
+mod hits;
 mod i18n;
 mod motion;
 mod pins;

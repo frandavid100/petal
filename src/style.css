@@ -56,6 +56,9 @@ columnview.chart-data entry:focus-within {
   outline-offset: -2px;
 }
 columnview.chart-data entry.error { background: alpha(@error_bg_color, 0.2); }
+.animations { background: none; }
+.animations > row { padding: 4px 8px 4px 4px; border-radius: 6px; }
+
 button.comment-pin {
   min-width: 26px;
   min-height: 26px;

@@ -21,6 +21,15 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | sin rama aún | Las animaciones tal como estaban: sonidos, texto por letras, efectos sin nombre propio y ajustes de vídeo | craft-libs y deckcraft |
 | sin rama aún | Las animaciones nuevas como las escribe PowerPoint: barrido, pulso, zoom y salidas | craft-libs |
 | sin rama aún | El texto centrado de los SmartArt, que subía al guardar | craft-libs |
+| sin rama aún | La página de notas entera: número, encabezado, pie, imágenes y ajustes del texto | craft-libs y deckcraft |
+| sin rama aún | El vídeo en su marcador, la duración de una transición sin efecto y la imagen de fondo de otra | craft-libs |
+| sin rama aún | El sitio, el nombre y el texto alternativo de un objeto incrustado, que al guardar volvían a los de antes | craft-libs |
+| sin rama aún | Las tablas nuevas, con la definición del estilo que trae el archivo | deckcraft |
+| sin rama aún | Los marcadores de una diapositiva nueva, con la forma que tienen en su diseño | deckcraft |
+| `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
+
+Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
+17 de este repositorio.
 
 Las diferencias de cada propuesta están en `craft-pptx/` y `deckcraft/`, sobre las ramas
 principales del 29/12/2026. `fix/theme-window-colour` toca una pieza que aquí no copiamos
@@ -46,5 +55,5 @@ todos aceptados, borra `vendor/craft-pptx` y su `[patch]` y vuelve a apuntar a s
 
 - Fondo y borde de algunas ecuaciones incrustadas (objetos OLE).
 - La posición del texto en el dibujo de algún SmartArt y el espaciado de algún texto que se ajusta solo.
-- Los marcadores de las páginas de notas.
-- 6 de 1.177 gráficos, en 3 archivos, se escriben de nuevo aunque no se toquen.
+- Las iniciales y la fecha de un comentario que no las tenía.
+- El tipo de algunos campos de fecha que escribe un complemento (think-cell); el texto se queda.
