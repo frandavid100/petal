@@ -15,6 +15,7 @@ mod pins;
 mod placeholder;
 mod preferences;
 mod print;
+mod reader;
 mod recent;
 mod recovery;
 mod review;

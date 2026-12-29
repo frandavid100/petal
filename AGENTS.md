@@ -23,6 +23,7 @@
 | `review.rs` | Revisión: comentarios, ortografía, accesibilidad y comparar con otra versión |
 | `canvas.rs` | Lienzo: dibujo, ratón, teclado |
 | `pins.rs` | Marcas de los comentarios sobre la diapositiva |
+| `reader.rs` | Lo que lee un lector de pantalla en el lienzo |
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |

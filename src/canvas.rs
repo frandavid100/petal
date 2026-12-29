@@ -23,6 +23,7 @@ use crate::{
     engine,
     motion::{self, Motion},
     pins::{self, Pin},
+    reader::Reading,
 };
 
 /// Espacio alrededor de la diapositiva, donde se ven los objetos que se salen de ella.
@@ -77,6 +78,7 @@ pub struct Inner {
     pins: RefCell<Vec<(Pin, gtk::Button)>>,
     pointer: Cell<(f64, f64)>,
     click: Cell<(u32, f64, f64, u32)>,
+    reading: RefCell<Reading>,
 }
 
 #[glib::object_subclass]
@@ -84,10 +86,60 @@ impl ObjectSubclass for Inner {
     const NAME: &'static str = "PetalCanvas";
     type Type = Canvas;
     type ParentType = gtk::Widget;
+    type Interfaces = (gtk::AccessibleText,);
 
     fn class_init(class: &mut Self::Class) {
         class.set_css_name("petal-canvas");
-        class.set_accessible_role(gtk::AccessibleRole::Img);
+        class.set_accessible_role(gtk::AccessibleRole::TextBox);
+    }
+}
+
+impl AccessibleTextImpl for Inner {
+    fn contents(&self, start: u32, end: u32) -> Option<glib::Bytes> {
+        let mut text = self.reading.borrow().contents(start..end)?;
+        // GTK espera el carácter nulo del final.
+        text.push('\0');
+        Some(glib::Bytes::from_owned(text.into_bytes()))
+    }
+
+    fn contents_at(
+        &self,
+        offset: u32,
+        granularity: gtk::AccessibleTextGranularity,
+    ) -> Option<(u32, u32, glib::Bytes)> {
+        let reading = self.reading.borrow();
+        let range = if granularity == gtk::AccessibleTextGranularity::Line {
+            engine::read(self.uid.get(), |d| reading.line(d, offset))?
+        } else {
+            reading.around(offset, granularity)
+        }?;
+        Some((
+            range.start,
+            range.end,
+            self.contents(range.start, range.end)?,
+        ))
+    }
+
+    fn caret_position(&self) -> u32 {
+        self.reading.borrow().caret
+    }
+
+    fn selection(&self) -> Vec<gtk::AccessibleTextRange> {
+        let selection = self.reading.borrow().selection.clone();
+        let range =
+            |r: std::ops::Range<u32>| gtk::AccessibleTextRange::new(r.start as usize, r.len());
+        selection.map(range).into_iter().collect()
+    }
+
+    fn attributes(
+        &self,
+        _offset: u32,
+    ) -> Vec<(gtk::AccessibleTextRange, glib::GString, glib::GString)> {
+        vec![]
+    }
+
+    fn default_attributes(&self) -> Vec<(glib::GString, glib::GString)> {
+        vec![]
     }
 }
 
@@ -157,7 +209,7 @@ impl WidgetImpl for Inner {
 glib::wrapper! {
     pub struct Canvas(ObjectSubclass<Inner>)
         @extends gtk::Widget,
-        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+        @implements gtk::Accessible, gtk::AccessibleText, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 /// ¿Pulsar en `p`, sobre el texto de `id`, sirve para escribir? El motor da por texto cualquier
@@ -311,6 +363,49 @@ impl Canvas {
         }
         drop(shown);
         self.place_pins();
+    }
+
+    /// Pone al día lo que lee un lector de pantalla, y le cuenta lo que ha cambiado.
+    pub fn update_reading(&self) {
+        let Some(next) = engine::read(self.imp().uid.get(), Reading::new) else {
+            return;
+        };
+        let reading = &self.imp().reading;
+        let last = reading.borrow().clone();
+        if last == next {
+            return;
+        }
+        // Lo que se quita se avisa con el texto anterior aún a la vista; lo que se pone, después.
+        let change = last.change(&next);
+        let tell = |kind, range: &std::ops::Range<u32>| {
+            if !range.is_empty() {
+                self.update_contents(kind, range.start, range.end);
+            }
+        };
+        if let Some(change) = &change {
+            tell(gtk::AccessibleTextContentChange::Remove, &change.old);
+        }
+        reading.replace(next.clone());
+        if let Some(change) = &change {
+            tell(gtk::AccessibleTextContentChange::Insert, &change.new);
+        }
+        if last.caret != next.caret || last.editing != next.editing {
+            self.update_caret_position();
+        }
+        if last.selection != next.selection {
+            self.update_selection_bound();
+        }
+        if last.editing != next.editing || last.name != next.name {
+            self.update_property(&[
+                gtk::accessible::Property::Label(&next.name),
+                gtk::accessible::Property::ReadOnly(!next.editing),
+            ]);
+        }
+        if self.has_focus()
+            && let Some(news) = last.news(&next)
+        {
+            self.announce(news, gtk::AccessibleAnnouncementPriority::Medium);
+        }
     }
 
     fn place_pins(&self) {
