@@ -5,10 +5,10 @@ abrir() { flatpak run --socket=x11 --nosocket=wayland --filesystem="$HOME/Docume
 # De dónde viene el cierre: sin archivo, sin vídeo y con vídeo, en GNOME 51 y con el instalable en 50
 probar() { echo "== $1"; shift; timeout 20 "$@" > uno.log 2>&1; echo "código $?"; grep -v -i mesa uno.log | tail -15; }
 R="flatpak run --socket=x11 --nosocket=wayland --filesystem=$HOME/Documentos --env=GSK_RENDERER=cairo"
-probar 'sin archivo' $R $id
-probar 'sin vídeo' $R $id $HOME/Documentos/sin.pptx
-probar 'con vídeo' $R $id $HOME/Documentos/prueba.pptx
-probar 'variables' $R --env=RUST_BACKTRACE=1 --env=G_DEBUG=fatal-criticals $id $HOME/Documentos/prueba.pptx
+F=$HOME/Documentos/sin.pptx
+probar 'sin accesibilidad' $R --env=GTK_A11Y=none $id $F
+echo '== pila'
+timeout 200 $R --devel --env=GTK_A11Y=atspi --command=gdb $id -batch -ex run -ex 'bt 45' --args ${BINARIO:-/app/bin/petal} $F 2>&1 | grep -vE '^\[(New|Thread)|warning|debuginfod' | tail -60 | cut -c1-260
 if [ -n "$SOLO" ]; then exit; fi
 abrir; foto abierta
 flatpak ps --columns=application,runtime
