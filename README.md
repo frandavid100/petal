@@ -4,7 +4,7 @@
 
 **Presentations for GNOME.** Petal opens and edits PowerPoint files with a simple, native interface. See [what it looks like](https://frandavid100.github.io/posy/petal.html). It is the sister app of [Leaf](https://github.com/frandavid100/leaf), a word processor. [En español](#en-español).
 
-![Petal editing the title slide of a presentation about street trees, with the slide thumbnails on the left](docs/slides.png)
+![Petal editing the title slide of a presentation about a garden for bees, with the slide thumbnails on the left](docs/slides.png)
 
 - Slides with text, pictures, shapes, tables and charts, from their layouts or your own templates.
 - Transitions, animations and a presenter view with your notes on a second screen.
@@ -16,6 +16,8 @@
 ![A bar chart selected on a slide, with its handles and the formatting bar below](docs/chart.png)
 
 ![Writing in a table cell with Petal in dark style](docs/table-dark.png)
+
+![A drawing selected on a slide with three pictures](docs/pictures.png)
 
 ## Install
 
