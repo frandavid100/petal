@@ -141,6 +141,25 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// ¿Pulsar en `p`, sobre el texto de `id`, sirve para escribir? El motor da por texto cualquier
+/// forma, pero solo se escribe con un clic en la que ya se está editando, en los cuadros de texto
+/// y en los marcadores; y el borde de estos los mueve.
+fn writes(session: &Session, id: ShapeId, p: Point, tol: f64) -> bool {
+    let Some(doc) = session.active() else {
+        return false;
+    };
+    if doc.selection.text.as_ref().is_some_and(|t| t.shape == id) {
+        return true;
+    }
+    let Some(shape) = doc.shape(id).filter(|s| s.text_box || s.ph.is_some()) else {
+        return false;
+    };
+    let frame = cmd::xfrm_of(&doc.doc, &doc.selection, shape);
+    let at = frame.affine().inverse() * p;
+    let edge = tol.min(frame.w / 4.0).min(frame.h / 4.0);
+    at.x > edge && at.y > edge && at.x < frame.w - edge && at.y < frame.h - edge
+}
+
 fn mods(state: gdk::ModifierType) -> Mods {
     Mods {
         shift: state.contains(gdk::ModifierType::SHIFT_MASK),
@@ -603,6 +622,10 @@ impl Canvas {
                     y + dy,
                     gesture.current_event_state(),
                 );
+                // Un cuadro de texto enseña el cursor de escribir hasta que se arrastra.
+                if dx.hypot(dy) > 3.0 && canvas.is_moving() {
+                    canvas.set_cursor_from_name(Some("move"));
+                }
                 canvas.refresh();
             }
         ));
@@ -704,7 +727,19 @@ impl Canvas {
         self.add_controller(wheel);
     }
 
+    /// ¿Se está arrastrando un objeto entero, y no eligiendo texto?
+    fn is_moving(&self) -> bool {
+        engine::session(|s| {
+            matches!(s.tool.hover, Some(Hit::Shape { .. } | Hit::Frame { .. }))
+                && s.tool.dragging()
+                && s.active()
+                    .is_some_and(|d| d.selection.text.is_none() && !d.selection.shapes.is_empty())
+        })
+    }
+
     fn cursor_name(&self) -> &'static str {
+        let (x, y) = self.imp().pointer.get();
+        let (p, tol) = (self.to_slide(x, y), 4.0 / self.imp().scale.get());
         engine::session(|s| match (&s.tool.kind, &s.tool.hover) {
             (ToolKind::Shape { .. } | ToolKind::Ink { .. }, _) => "crosshair",
             (ToolKind::TextBox, _) => "text",
@@ -725,7 +760,7 @@ impl Canvas {
             (_, Some(Hit::TableRow { .. })) => "row-resize",
             (_, Some(Hit::Adjust { .. } | Hit::Warp { .. } | Hit::LineEnd { .. })) => "pointer",
             (_, Some(Hit::Vertex { .. } | Hit::Handle { .. })) => "pointer",
-            (_, Some(Hit::Shape { text: true, .. })) => "text",
+            (_, Some(Hit::Shape { id, text: true })) if writes(s, *id, p, tol) => "text",
             (_, Some(Hit::Shape { .. } | Hit::Frame { .. })) => "move",
             _ => "default",
         })

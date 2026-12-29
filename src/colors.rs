@@ -3,8 +3,8 @@ use deckcraft_engine::{
     DocState,
     cmd::text::body_of,
     model::{
-        ColorRef, Fill, RunProps, SchemeSlot, Shape, ShapeKind, edit, resolve, resolve::Ctx,
-        style::ColorBase,
+        ColorRef, Fill, Master, RunProps, SchemeSlot, Shape, ShapeKind, edit, resolve,
+        resolve::Ctx, style::ColorBase,
     },
 };
 use gtk::gdk;
@@ -40,16 +40,23 @@ pub fn name(color: Color) -> Option<String> {
     }
 }
 
-/// Los colores del tema de la diapositiva a la vista.
-pub fn theme(doc: &DocState) -> Option<Theme> {
+fn master(doc: &DocState) -> Option<&Master> {
     let slide = doc.doc.slides.get(doc.selection.slide)?;
-    let master = doc
-        .doc
+    doc.doc
         .masters
         .iter()
         .find(|m| m.layout(slide.layout).is_some())
-        .or(doc.doc.masters.first())?;
-    let colors = &master.scheme().colors;
+        .or(doc.doc.masters.first())
+        .map(|m| &**m)
+}
+
+pub fn theme_name(doc: &DocState) -> Option<String> {
+    Some(master(doc)?.theme.name.clone())
+}
+
+/// Los colores del tema de la diapositiva a la vista.
+pub fn theme(doc: &DocState) -> Option<Theme> {
+    let colors = &master(doc)?.scheme().colors;
     Some(THEME.map(|(_, slot)| {
         colors
             .get(slot)

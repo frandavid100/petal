@@ -652,8 +652,9 @@ impl Window {
             return;
         };
         let _ = engine::run(tab.uid.get(), "text.exit", json!({}));
-        show::start(&self.window, doc, here.then_some(slide), move |last| {
-            tab.command("slide.go", json!({"index": last}));
+        // Presentar no cambia la diapositiva en la que se estaba trabajando.
+        show::start(&self.window, doc, here.then_some(slide), move || {
+            tab.changed();
             tab.canvas.grab_focus();
         });
     }

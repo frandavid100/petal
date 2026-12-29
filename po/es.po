@@ -896,3 +896,6 @@ msgstr "Recuperar todo"
 
 msgid "Restore Earlier Version"
 msgstr "Recuperar la versión anterior"
+
+msgid "Presenting Options"
+msgstr "Opciones para presentar"

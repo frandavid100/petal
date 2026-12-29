@@ -134,6 +134,7 @@ impl Tab {
             action("paste", Tab::paste);
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
+            group.add_action(&toolbar.theme);
 
             // Contenido: lienzo y notas.
             let scroll = gtk::ScrolledWindow::new();
@@ -252,8 +253,15 @@ impl Tab {
                     }
                 }
             });
-            let present = ui::icon_button("petal-present-symbolic", t!("Present"));
-            present.set_action_name(Some("win.present"));
+            let ways = gio::Menu::new();
+            ways.append_item(&present_here());
+            let present = adw::SplitButton::builder()
+                .icon_name("petal-present-symbolic")
+                .tooltip_text(t!("Present"))
+                .action_name("win.present")
+                .menu_model(&ways)
+                .dropdown_tooltip(t!("Presenting Options"))
+                .build();
             header.pack_end(&present);
 
             let bars = ui::column(0);
@@ -414,10 +422,11 @@ impl Tab {
                     point.add_setter(&present, "visible", Some(&false.to_value()));
                     let menu = show_menu.clone();
                     point.connect_apply(move |_| {
-                        menu.insert(1, Some(t!("Present")), Some("win.present"));
+                        menu.append(Some(t!("Present")), Some("win.present"));
+                        menu.append_item(&present_here());
                     });
                     let menu = show_menu.clone();
-                    point.connect_unapply(move |_| menu.remove(1));
+                    point.connect_unapply(move |_| menu.remove_all());
                 }
                 root.add_breakpoint(point);
             }
@@ -1075,6 +1084,13 @@ fn main_menu() -> gtk::MenuButton {
         .build()
 }
 
+fn present_here() -> gio::MenuItem {
+    gio::MenuItem::new(
+        Some(t!("Present from This Slide")),
+        Some("win.present-here"),
+    )
+}
+
 /// El menú del documento, su zoom y la sección de presentar, que cambia con el ancho.
 /// `steps` es la sección de deshacer, que está vacía mientras los botones quepan en la cabecera.
 fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
@@ -1089,12 +1105,11 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
     file.append(Some(t!("Export to PDF…")), Some("win.export-pdf"));
     file.append(Some(t!("Print…")), Some("win.print"));
     menu.append_section(None, &file);
+    let deck = gio::Menu::new();
+    deck.append_submenu(Some(t!("Theme")), &toolbar::themes());
+    deck.append(Some(t!("Speaker Notes")), Some("win.notes"));
+    menu.append_section(None, &deck);
     let show = gio::Menu::new();
-    show.append(Some(t!("Speaker Notes")), Some("win.notes"));
-    show.append(
-        Some(t!("Present from This Slide")),
-        Some("win.present-here"),
-    );
     menu.append_section(None, &show);
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
     let zoom = Zoom::new(
