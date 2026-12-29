@@ -698,3 +698,10 @@ pub fn comment(tab: &Rc<Tab>) {
     });
     dialog.present(Some(&tab.root));
 }
+
+/// Enseña los comentarios en el panel.
+pub fn comments(tab: &Rc<Tab>) {
+    tab.split.set_show_sidebar(true);
+    tab.panel.show(View::Review);
+    tab.panel.review.set_filter(Some(COMMENT));
+}

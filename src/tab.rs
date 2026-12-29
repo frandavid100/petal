@@ -129,6 +129,7 @@ impl Tab {
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
             action("comment", review::comment);
+            action("comments", review::comments);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
@@ -642,6 +643,7 @@ impl Tab {
         self.pending.set(false);
         let uid = self.uid.get();
         self.canvas.refresh();
+        self.canvas.show_pins();
         self.sidebar.sync();
         self.toolbar.sync();
         for (action, command) in &self.gates {
