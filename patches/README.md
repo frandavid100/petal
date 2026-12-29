@@ -23,6 +23,9 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | sin rama aún | El texto centrado de los SmartArt, que subía al guardar | craft-libs |
 | sin rama aún | La página de notas entera: número, encabezado, pie, imágenes y ajustes del texto | craft-libs y deckcraft |
 | sin rama aún | El vídeo en su marcador, la duración de una transición sin efecto y la imagen de fondo de otra | craft-libs |
+| sin rama aún | El sitio, el nombre y el texto alternativo de un objeto incrustado, que al guardar volvían a los de antes | craft-libs |
+| sin rama aún | Las tablas nuevas, con la definición del estilo que trae el archivo | deckcraft |
+| sin rama aún | Los marcadores de una diapositiva nueva, con la forma que tienen en su diseño | deckcraft |
 | `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a

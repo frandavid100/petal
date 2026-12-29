@@ -933,8 +933,15 @@ fn default_text_anchor(p: &mut Presentation) {
             fix(&mut l.shapes);
         }
     }
+    for m in p.notes_master.iter_mut().chain(&mut p.handout_master) {
+        fix(&mut Arc::make_mut(m).shapes);
+    }
     for s in &mut p.slides {
-        fix(&mut Arc::make_mut(s).shapes);
+        let s = Arc::make_mut(s);
+        fix(&mut s.shapes);
+        if let Some(n) = &mut s.notes_page {
+            fix(&mut n.shapes);
+        }
     }
 }
 
@@ -993,13 +1000,21 @@ fn inherit_placeholder_geometry(p: &mut Presentation) {
             s.geom = g;
         }
     }
-    // Placeholders inside groups (rare) and anything still unset: rectangles.
+    // Placeholders inside groups (rare), notes pages and anything still unset: rectangles.
+    let mut rect = |s: &mut crate::Shape| {
+        if unset(&s.geom) {
+            s.geom = Geom::default();
+        }
+    };
     for sl in &mut p.slides {
-        walk_shapes_mut(&mut Arc::make_mut(sl).shapes, &mut |s| {
-            if unset(&s.geom) {
-                s.geom = Geom::default();
-            }
-        });
+        let sl = Arc::make_mut(sl);
+        walk_shapes_mut(&mut sl.shapes, &mut rect);
+        if let Some(n) = &mut sl.notes_page {
+            walk_shapes_mut(&mut n.shapes, &mut rect);
+        }
+    }
+    for m in p.notes_master.iter_mut().chain(&mut p.handout_master) {
+        walk_shapes_mut(&mut Arc::make_mut(m).shapes, &mut rect);
     }
     for m in &mut p.masters {
         for l in &mut Arc::make_mut(m).layouts {

@@ -82,6 +82,8 @@ fn the_rest_of_the_notes_page_stays() {
         assert!(saved.contains(kept), "{kept} not in {saved}");
     }
 
+    assert!(!saved.contains(r#"anchor="ctr""#) && !saved.contains("prstGeom"), "nothing it did not say: {saved}");
+
     // New notes go in the same box.
     Arc::make_mut(&mut p.slides[0]).notes = TextBody::from_text("Other notes");
     let bytes = export(&p);

@@ -252,3 +252,29 @@ fn a_file_of_office_2007_still_says_so_and_later_ones_do_not() {
     let new = saved("16.0000");
     assert!(!new.contains("Microsoft") && !new.contains("AppVersion"), "{new}");
 }
+
+/// An object kept as it came still goes where it is moved to.
+#[test]
+fn a_kept_object_is_saved_where_it_was_moved() {
+    let place = r#"<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm></p:spPr>"#;
+    let ole = frame(
+        "http://schemas.openxmlformats.org/presentationml/2006/ole",
+        &format!(r#"<p:oleObj name="Sheet" r:id="rId90" imgW="1" imgH="1" progId="Excel.Sheet.12"><p:embed/><p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId91"/></p:blipFill>{place}</p:pic></p:oleObj>"#),
+    );
+    let rels = rel("rId90", "package", "../embeddings/book.xlsx", false) + &rel("rId91", "image", "../media/pic.png", false);
+    let mut p = import(&with_frame(&ole, &rels, &[("ppt/embeddings/book.xlsx", "the workbook"), ("ppt/media/pic.png", "the picture")]));
+    let same = part(&export(&p), "ppt/slides/slide1.xml");
+    assert_eq!(same.matches(r#"<a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/>"#).count(), 2, "unmoved, untouched: {same}");
+
+    let s = &mut std::sync::Arc::make_mut(&mut p.slides[0]).shapes[0];
+    s.xfrm = Some(Xfrm { rot: 90.0, ..Xfrm::new(10.0, 20.0, 200.0, 50.0) });
+    s.name = "Sales".into();
+    s.descr = "The \"figures\"".into();
+    let (name, descr, xfrm) = (s.name.clone(), s.descr.clone(), s.xfrm);
+    let out = export(&p);
+    let xml = part(&out, "ppt/slides/slide1.xml");
+    assert_eq!(xml.matches(r#"<a:off x="127000" y="254000"/><a:ext cx="2540000" cy="635000"/>"#).count(), 2, "the frame and its picture: {xml}");
+    let back = &import(&out).slides[0].shapes[0];
+    assert!(matches!(back.kind, ShapeKind::Opaque { .. }));
+    assert_eq!((&back.name, &back.descr, back.xfrm), (&name, &descr, xfrm));
+}
