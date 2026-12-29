@@ -18,14 +18,16 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/pptx-slide-ids` | El número interno de cada diapositiva, que se renumeraba al guardar | craft-libs |
 | `fix/spelling-suggestions` | Las sugerencias de ortografía: de un segundo por falta a milésimas | deckcraft |
 | `fix/compare-pptx` | Comparar con otro .pptx: empareja por contenido, no por números internos | deckcraft |
-| sin rama aún | Las animaciones tal como estaban: sonidos, texto por letras, efectos sin nombre propio y ajustes de vídeo | craft-libs y deckcraft |
-| sin rama aún | Las animaciones nuevas como las escribe PowerPoint: barrido, pulso, zoom y salidas | craft-libs |
-| sin rama aún | El texto centrado de los SmartArt, que subía al guardar | craft-libs |
-| sin rama aún | La página de notas entera: número, encabezado, pie, imágenes y ajustes del texto | craft-libs y deckcraft |
-| sin rama aún | El vídeo en su marcador, la duración de una transición sin efecto y la imagen de fondo de otra | craft-libs |
-| sin rama aún | El sitio, el nombre y el texto alternativo de un objeto incrustado, que al guardar volvían a los de antes | craft-libs |
-| sin rama aún | Las tablas nuevas, con la definición del estilo que trae el archivo | deckcraft |
-| sin rama aún | Los marcadores de una diapositiva nueva, con la forma que tienen en su diseño | deckcraft |
+| espera a craft-libs 4280 y 2890 | Las animaciones tal como estaban: sonidos, texto por letras, efectos sin nombre propio y ajustes de vídeo | craft-libs y deckcraft |
+| `fix/pptx-new-effects` | Las animaciones nuevas como las escribe PowerPoint: barrido, pulso, zoom y salidas | craft-libs |
+| craft-libs 10758, de otra persona | El texto centrado de los SmartArt, que subía al guardar | craft-libs |
+| `fix/pptx-notes-page` | La página de notas entera: número, encabezado, pie, imágenes y ajustes del texto | craft-libs y deckcraft |
+| `fix/pptx-media-placeholder` | El vídeo en su marcador | craft-libs |
+| `fix/pptx-transition-duration` | La duración de una transición sin efecto | craft-libs |
+| `fix/pptx-picture-fill` | La imagen que hay detrás de otra | craft-libs |
+| `fix/pptx-moved-objects` | El sitio, el nombre y el texto alternativo de un objeto incrustado, que al guardar volvían a los de antes | craft-libs |
+| `fix/new-table-style` | Las tablas nuevas, con la definición del estilo que trae el archivo | deckcraft |
+| `fix/placeholder-outline` | Los marcadores de una diapositiva nueva, con la forma que tienen en su diseño | deckcraft |
 | `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a

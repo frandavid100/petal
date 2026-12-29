@@ -1,0 +1,329 @@
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+index ade5e1ef3..881998a1b 100644
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -743,6 +743,9 @@ pub struct Slide {
+     /// Whether the slide has an associated notes slide even if its text is empty.
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub has_notes_slide: bool,
++    /// The notes page `notes` is written on, when it has more than PowerPoint's plain one.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub notes_page: Option<Box<NotesPage>>,
+     pub comments: Vec<Comment>,
+     /// `clrMapOvr`: a colour map replacing the layout's or master's (`bg1`→`dk1`…); None follows
+     /// the layout.
+@@ -756,6 +759,35 @@ pub struct Slide {
+     pub raw_ext: Option<String>,
+ }
+ 
++/// A slide's notes page around its text: the picture of the slide, the page number, header, footer
++/// and date, and whatever else was put on the page.
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(default, rename_all = "camelCase")]
++pub struct NotesPage {
++    /// The body placeholder has no paragraphs here: they are the slide's `notes`.
++    pub shapes: Vec<Shape>,
++    pub background: Option<Background>,
++    pub show_master_shapes: bool,
++    /// `clrMapOvr`; None follows the notes master.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub color_map: Option<Vec<(String, String)>>,
++}
++
++impl Default for NotesPage {
++    fn default() -> Self {
++        NotesPage { shapes: vec![], background: None, show_master_shapes: true, color_map: None }
++    }
++}
++
++impl NotesPage {
++    /// The placeholder the notes are written in: the body, or without one the first of no kind.
++    pub fn body_mut(&mut self) -> Option<&mut Shape> {
++        let of = |s: &Shape, kind| s.text.is_some() && s.ph_type() == Some(kind);
++        let i = [PhType::Body, PhType::Obj].into_iter().find_map(|k| self.shapes.iter().position(|s| of(s, k)))?;
++        self.shapes.get_mut(i)
++    }
++}
++
+ impl Default for Slide {
+     fn default() -> Self {
+         Slide {
+@@ -770,6 +802,7 @@ impl Default for Slide {
+             animations: vec![],
+             notes: TextBody::default(),
+             has_notes_slide: false,
++            notes_page: None,
+             comments: vec![],
+             color_map: None,
+             tags: vec![],
+diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
+index f66411fe8..ab322a8d3 100644
+--- a/crates/pptx/src/read.rs
++++ b/crates/pptx/src/read.rs
+@@ -20,7 +20,7 @@ use crate::placeholder::{Owner, parents};
+ use crate::text::TextBody;
+ use crate::{
+     Background, Comment, CustomShow, Defaults, EmbeddedFont, Error, Geom, HeaderFooter, Layout, LayoutId, LayoutType, Master, MasterId, MediaId,
+-    MediaItem, PhType, Presentation, Properties, Section, ShowSettings, Size, Slide, SlideId,
++    MediaItem, NotesPage, PhType, Presentation, Properties, Section, ShowSettings, Size, Slide, SlideId,
+ };
+ 
+ /// Import state shared by all parts.
+@@ -639,8 +639,9 @@ fn read_slides(
+         let layout =
+             part.rels.first("slideLayout").and_then(|r| layout_by_part.get(&craft_opc::normalize(&r.target)).copied()).unwrap_or(fallback_layout);
+         let mut slide = read_slide(imp, &part, doc, *id, layout);
+-        if let Some(notes) = slide_notes(imp, &part, &mut owned_parts) {
++        if let Some((notes, page)) = slide_notes(imp, &part, &mut owned_parts) {
+             slide.notes = notes;
++            slide.notes_page = Some(Box::new(page));
+             slide.has_notes_slide = true;
+         }
+         read_slide_comments(pkg, pres_part, &part, &mut slide, &mut owned_parts);
+@@ -650,8 +651,8 @@ fn read_slides(
+     file_slide_ids
+ }
+ 
+-/// The slide's notes text. A notes part is the notes of the first slide that names it.
+-fn slide_notes(imp: &mut Imp, part: &Part, owned: &mut HashSet<String>) -> Option<TextBody> {
++/// The slide's notes text, and the page around it. A notes part is the notes of the first slide that names it.
++fn slide_notes(imp: &mut Imp, part: &Part, owned: &mut HashSet<String>) -> Option<(TextBody, NotesPage)> {
+     let n = part.rels.first("notesSlide")?;
+     if !owned.insert(craft_opc::normalize(&n.target)) {
+         log::warn!("pptx: notes part {} is named by more than one slide; kept on the first", n.target);
+@@ -917,8 +918,15 @@ fn default_text_anchor(p: &mut Presentation) {
+             fix(&mut l.shapes);
+         }
+     }
++    for m in p.notes_master.iter_mut().chain(&mut p.handout_master) {
++        fix(&mut Arc::make_mut(m).shapes);
++    }
+     for s in &mut p.slides {
+-        fix(&mut Arc::make_mut(s).shapes);
++        let s = Arc::make_mut(s);
++        fix(&mut s.shapes);
++        if let Some(n) = &mut s.notes_page {
++            fix(&mut n.shapes);
++        }
+     }
+ }
+ 
+@@ -977,13 +985,21 @@ fn inherit_placeholder_geometry(p: &mut Presentation) {
+             s.geom = g;
+         }
+     }
+-    // Placeholders inside groups (rare) and anything still unset: rectangles.
++    // Placeholders inside groups (rare), notes pages and anything still unset: rectangles.
++    let mut rect = |s: &mut crate::Shape| {
++        if unset(&s.geom) {
++            s.geom = Geom::default();
++        }
++    };
+     for sl in &mut p.slides {
+-        walk_shapes_mut(&mut Arc::make_mut(sl).shapes, &mut |s| {
+-            if unset(&s.geom) {
+-                s.geom = Geom::default();
+-            }
+-        });
++        let sl = Arc::make_mut(sl);
++        walk_shapes_mut(&mut sl.shapes, &mut rect);
++        if let Some(n) = &mut sl.notes_page {
++            walk_shapes_mut(&mut n.shapes, &mut rect);
++        }
++    }
++    for m in p.notes_master.iter_mut().chain(&mut p.handout_master) {
++        walk_shapes_mut(&mut Arc::make_mut(m).shapes, &mut rect);
+     }
+     for m in &mut p.masters {
+         for l in &mut Arc::make_mut(m).layouts {
+@@ -1229,27 +1245,28 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
+     s
+ }
+ 
+-fn read_notes(imp: &mut Imp, part: &Part, root: &El) -> TextBody {
+-    let Some(tree) = root.path(&[Local("cSld"), Local("spTree")]) else { return TextBody::default() };
+-    // The first untyped placeholder with a text body is a fallback, even if it precedes the notes body.
+-    let mut selected = None;
+-    for sp in tree.children(Local("sp")) {
+-        let Some(ph) = sp.path(&[Local("nvSpPr"), Local("nvPr"), Local("ph")]) else { continue };
+-        let Some(tx) = sp.child(Local("txBody")) else { continue };
+-        match ph.attr_local("type") {
+-            Some("body") => {
+-                selected = Some(tx);
+-                break;
+-            }
+-            None if selected.is_none() => selected = Some(tx),
+-            _ => {}
++fn read_notes(imp: &mut Imp, part: &Part, root: &El) -> (TextBody, NotesPage) {
++    let mut page = NotesPage {
++        show_master_shapes: root.attr_local("showMasterSp").and_then(value::to_bool).unwrap_or(true),
++        color_map: color_map_override(root),
++        ..Default::default()
++    };
++    if let Some(csld) = root.child(Local("cSld")) {
++        page.background = background(imp, part, csld);
++        if let Some(tree) = csld.child(Local("spTree")) {
++            page.shapes = shapes::sp_tree(imp, part, &mut shapes::IdCtx::default(), tree, 0);
++        }
++    }
++    let mut notes = TextBody::default();
++    if let Some(text) = page.body_mut().and_then(|s| s.text.as_mut()) {
++        // Notes keep only content: the formatting of their box stays on the page.
++        let paragraphs = std::mem::take(&mut text.paragraphs);
++        let t = TextBody { paragraphs, ..Default::default() };
++        if !t.is_empty() {
++            notes = t;
+         }
+     }
+-    let Some(tx) = selected else { return TextBody::default() };
+-    let mut t = dml::text_body(&mut Src(imp, part), tx);
+-    // Notes keep only content: drop body formatting from the notes master placeholder.
+-    t.list_style = Default::default();
+-    if t.is_empty() { TextBody::default() } else { t }
++    (notes, page)
+ }
+ 
+ fn read_comments(pkg: &Package, pres: &Part, root: &El, modern: bool) -> Vec<Comment> {
+diff --git a/crates/pptx/src/write.rs b/crates/pptx/src/write.rs
+index c116587fb..c2ee0aa95 100644
+--- a/crates/pptx/src/write.rs
++++ b/crates/pptx/src/write.rs
+@@ -17,8 +17,8 @@ use craft_xml::{Local, Writer};
+ use crate::text::{ListStyle, Paragraph, TextBody};
+ use crate::theme::Theme;
+ use crate::{
+-    Background, Comment, CommentExport, Defaults, Error, Layout, LayoutId, Master, MediaId, PhType, Placeholder, Presentation, Shape, ShapeId, Slide,
+-    SlideId,
++    Background, Comment, CommentExport, Defaults, Error, Layout, LayoutId, Master, MediaId, NotesPage, PhType, Placeholder, Presentation, Shape,
++    ShapeId, Slide, SlideId,
+ };
+ 
+ pub(crate) const NS_A: &str = craft_drawingml::ns::NS_A;
+@@ -702,7 +702,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str, comment_
+             let mut no = Out::new(&nname);
+             no.rels.add("notesMaster", &craft_opc::relative(&nname, notes_master), false);
+             no.rels.add("slide", &craft_opc::relative(&nname, &sname), false);
+-            let xml = notes_xml(&mut x, &mut no, &s.notes);
++            let xml = notes_xml(&mut x, &mut no, s);
+             x.pkg.xml_part(&nname, CT_NOTES, xml);
+             x.pkg.rels(&nname, &no.rels);
+         }
+@@ -863,28 +863,36 @@ fn slide_xml(x: &mut Exp, o: &mut Out, s: &Slide, comment_rel: Option<&str>) ->
+     w.into_bytes()
+ }
+ 
+-fn notes_xml(x: &mut Exp, o: &mut Out, notes: &TextBody) -> Vec<u8> {
+-    let mut w = Writer::document();
+-    root_open(&mut w, "p:notes", A::new());
+-    let img = Shape {
+-        id: ShapeId(2),
+-        name: "Slide Image Placeholder 1".into(),
+-        ph: Some(Placeholder { kind: PhType::SlideImage, ..Default::default() }),
+-        ..Default::default()
+-    };
+-    let mut tb = notes.clone();
+-    tb.body = Default::default();
+-    let body = Shape {
+-        id: ShapeId(3),
+-        name: "Notes Placeholder 2".into(),
+-        ph: Some(Placeholder { kind: PhType::Body, idx: 1, ..Default::default() }),
+-        text: Some(tb),
++fn notes_xml(x: &mut Exp, o: &mut Out, s: &Slide) -> Vec<u8> {
++    let mut page = s.notes_page.as_deref().cloned().unwrap_or_else(|| NotesPage {
++        shapes: vec![Shape {
++            id: ShapeId(2),
++            name: "Slide Image Placeholder 1".into(),
++            ph: Some(Placeholder { kind: PhType::SlideImage, ..Default::default() }),
++            ..Default::default()
++        }],
+         ..Default::default()
+-    };
+-    csld(&mut w, x, o, "", None, &[img, body], &[]);
+-    w.open("p:clrMapOvr", &[]);
+-    w.empty("a:masterClrMapping", &[]);
+-    w.close();
++    });
++    let mut text = TextBody { paragraphs: s.notes.paragraphs.clone(), ..Default::default() };
++    if let Some(body) = page.body_mut() {
++        if let Some(own) = body.text.take() {
++            text.body = own.body;
++            text.list_style = own.list_style;
++        }
++        body.text = Some(text);
++    } else if s.notes_page.is_none() || !s.notes.is_empty() {
++        page.shapes.push(Shape {
++            id: ShapeId(page.shapes.iter().map(|s| s.id.0).max().unwrap_or(2).saturating_add(1)),
++            name: "Notes Placeholder 2".into(),
++            ph: Some(Placeholder { kind: PhType::Body, idx: 1, ..Default::default() }),
++            text: Some(text),
++            ..Default::default()
++        });
++    }
++    let mut w = Writer::document();
++    root_open(&mut w, "p:notes", A::new().o("showMasterSp", (!page.show_master_shapes).then_some("0")));
++    csld(&mut w, x, o, "", page.background.as_ref(), &page.shapes, &[]);
++    clr_map_ovr(&mut w, page.color_map.as_deref());
+     w.close();
+     w.into_bytes()
+ }
+@@ -908,8 +916,8 @@ fn comments_xml(list: &[Comment], authors: &mut Vec<(String, String, u32)>, auth
+             }
+             None => 1,
+         };
+-        let dt = if valid_date(&c.date) { c.date.clone() } else { "2024-01-01T00:00:00.000".into() };
+-        w.tag("p:cm").attr("authorId", ai).attr("dt", dt).attr("idx", idx).open();
++        let dt = valid_date(&c.date).then_some(&c.date);
++        w.tag("p:cm").attr("authorId", ai).attr_opt("dt", dt).attr("idx", idx).open();
+         let pos = |v: f64| if v.is_finite() { (v * 8.0).round().clamp(0.0, 1.0e9) as i64 } else { 0 };
+         w.tag("p:pos").attr("x", pos(c.x)).attr("y", pos(c.y)).empty();
+         w.leaf("p:text", &[], &c.text);
+diff --git a/crates/pptx/tests/it/notes.rs b/crates/pptx/tests/it/notes.rs
+index 12602db05..3c534e99c 100644
+--- a/crates/pptx/tests/it/notes.rs
++++ b/crates/pptx/tests/it/notes.rs
+@@ -88,3 +88,45 @@ fn notes_formatting_survives_a_round_trip() {
+     assert!(xml.contains(r#"lvl="1""#) && xml.contains(r#"marL="285750""#) && xml.contains(r#"indent="-285750""#), "{xml}");
+     assert!(xml.contains(r#"<a:buFont typeface="Wingdings""#) && xml.contains("<a:buChar") && xml.contains("<a:buNone/>"), "{xml}");
+ }
++
++/// The page number, the header and what else is on the notes page, and how its text box is set up,
++/// are not in the notes themselves.
++#[test]
++fn the_rest_of_the_notes_page_stays() {
++    let number = r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="Slide Number Placeholder 3"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="10"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{4725E8E8-1528-48FB-B845-BEC6BE7B33E1}" type="slidenum"><a:rPr lang="en-GB"/><a:t>1</a:t></a:fld></a:p></p:txBody></p:sp>"#;
++    let page = NOTES_XML.replace("</p:spTree>", &format!("{number}</p:spTree>")).replacen(
++        "<a:bodyPr/>",
++        r#"<a:bodyPr numCol="2" anchor="b"><a:normAutofit/></a:bodyPr>"#,
++        1,
++    );
++    let src = rewrite(&deck(), |name, data| Some(if name == NOTES { page.as_bytes().to_vec() } else { data.to_vec() }), &[]);
++    let mut p = import(&src);
++    assert_formatted(&p.slides[0].notes);
++    let saved = part(&export(&p), NOTES);
++    for kept in [r#"type="sldNum""#, r#"type="slidenum""#, r#"numCol="2""#, r#"anchor="b""#, "normAutofit", r#"type="sldImg""#] {
++        assert!(saved.contains(kept), "{kept} not in {saved}");
++    }
++
++    assert!(!saved.contains(r#"anchor="ctr""#) && !saved.contains("prstGeom"), "nothing it did not say: {saved}");
++
++    // New notes go in the same box.
++    Arc::make_mut(&mut p.slides[0]).notes = TextBody::from_text("Other notes");
++    let bytes = export(&p);
++    let saved = part(&bytes, NOTES);
++    assert!(saved.contains("Other notes") && !saved.contains("Reflexia") && saved.contains(r#"numCol="2""#) && saved.contains("sldNum"), "{saved}");
++    assert_eq!(import(&bytes).slides[0].notes.text(), "Other notes");
++}
++
++/// Notes added to a page that had no box for them get one.
++#[test]
++fn notes_on_a_page_without_a_text_box_are_written() {
++    let bare = {
++        let at = NOTES_XML.match_indices("<p:sp>").nth(1).unwrap().0;
++        format!("{}</p:spTree></p:cSld></p:notes>", &NOTES_XML[..at])
++    };
++    let src = rewrite(&deck(), |name, data| Some(if name == NOTES { bare.as_bytes().to_vec() } else { data.to_vec() }), &[]);
++    let mut p = import(&src);
++    assert!(!part(&export(&p), NOTES).contains(r#"type="body""#), "nothing to write, nothing added");
++    Arc::make_mut(&mut p.slides[0]).notes = TextBody::from_text("New notes");
++    assert_eq!(import(&export(&p)).slides[0].notes.text(), "New notes");
++}

@@ -1,0 +1,64 @@
+diff --git a/crates/model/src/table.rs b/crates/model/src/table.rs
+index 9079c405..a424c4bf 100644
+--- a/crates/model/src/table.rs
++++ b/crates/model/src/table.rs
+@@ -562,6 +562,11 @@ pub fn table_styles() -> Vec<(String, String)> {
+     v
+ }
+ 
++/// The id a save gives a table style: a built-in one has a name here and an id in a .pptx.
++pub fn file_style_id(style: &str) -> String {
++    craft_drawingml::table::styles::guid_for_style(style).0
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/render/src/table.rs b/crates/render/src/table.rs
+index d1b6aa72..07d0609a 100644
+--- a/crates/render/src/table.rs
++++ b/crates/render/src/table.rs
+@@ -138,8 +138,11 @@ fn border_look(ctx: &Ctx, b: &TableBorder) -> (Rgba, f64) {
+     }
+ }
+ 
++/// The definition of a table's style in the presentation. A built-in style is known by its name here
++/// and by its id in a .pptx, whose own definition of it is the one to follow.
+ pub fn resolve_style<'a>(ctx: &'a Ctx, t: &Table) -> Option<&'a TableStyleDef> {
+-    ctx.pres.table_styles.iter().find(|d| d.id.eq_ignore_ascii_case(&t.style))
++    let find = |id: &str| ctx.pres.table_styles.iter().find(|d| d.id.eq_ignore_ascii_case(id));
++    find(&t.style).or_else(|| find(&deckcraft_model::table::file_style_id(&t.style)))
+ }
+ 
+ #[allow(dead_code)]
+diff --git a/crates/render/src/tests.rs b/crates/render/src/tests.rs
+index 20b807a6..e636cb9f 100644
+--- a/crates/render/src/tests.rs
++++ b/crates/render/src/tests.rs
+@@ -1661,6 +1661,26 @@ fn a_file_defined_table_style_draws_its_parts() {
+     assert!(left[2] > 200 && left[0] < 60, "{left:?}");
+ }
+ 
++#[test]
++fn a_new_table_follows_the_files_definition_of_its_style() {
++    // A new table names the style; the .pptx defines it under its id, here with a red fill.
++    use deckcraft_model::style::Fill;
++    use deckcraft_model::table::{TablePart, TablePartStyle, TableStyleDef};
++    let t = Table::new(2, 2, 200.0, 50.0);
++    assert_eq!(t.style, "medium2-accent1");
++    let red = TablePartStyle { fill: Some(Fill::solid(ColorRef::rgb(deckcraft_color::Rgba::rgb(255, 0, 0)))), ..Default::default() };
++    let tbl = Shape { id: ShapeId(797), xfrm: Some(Xfrm::new(100.0, 100.0, 200.0, 100.0)), kind: ShapeKind::Table(t), ..Default::default() };
++    let mut p = deck_with(vec![tbl]);
++    p.table_styles.push(TableStyleDef {
++        id: "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}".into(),
++        name: "Medium Style 2 - Accent 1".into(),
++        parts: vec![(TablePart::WholeTbl, red)],
++        ..Default::default()
++    });
++    let img = render_slide(&p, 0, &RenderOpts { scale: 1.0, ..Default::default() });
++    assert_eq!(img.pixel(150, 175)[..3], [255, 0, 0]);
++}
++
+ #[test]
+ fn a_table_fill_shows_behind_cells_without_their_own() {
+     // `a:tblPr` solidFill (tdf#127237): cells with no fill show the table's blue.
