@@ -1,0 +1,24 @@
+name: Ventana en Windows
+on:
+  push:
+    branches: [claude/project-thread-iif83g]
+    paths: [.github/workflows/ventana.yml, packaging/windows/maximize-test.py]
+permissions:
+  contents: read
+jobs:
+  maximize:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          gh release download v0.1.0-alpha.2-windows.1 --pattern '*.zip' --dir zip
+          Expand-Archive zip/*.zip app
+          pip install --quiet python-pptx pillow
+          python -c "from pptx import Presentation as P; p=P(); p.slides.add_slide(p.slide_layouts[0]); p.save('a.pptx')"
+          python packaging/windows/maximize-test.py (Get-ChildItem app -Recurse -Filter petal.exe).FullName "$PWD\a.pptx"
