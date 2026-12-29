@@ -46,7 +46,7 @@ jobs:
 
           **Experimental.** Only automatic checks have run on this package: opening, editing, saving and reopening a presentation, PDF export, spelling, and playing videos and sounds. Nobody has tried it by hand. Printing, a second screen and screen readers are unverified. Work on copies of your presentations, and [tell us about any problem](https://github.com/$GH_REPO/issues/new/choose).
 
-          Same program as [Petal $base](https://github.com/$GH_REPO/releases/tag/v$base) for Linux. Versions for this system are occasional and do not arrive by themselves.
+          Based on [Petal $base](https://github.com/$GH_REPO/releases/tag/v$base) for Linux, with any fixes made since. Versions for this system are occasional and do not arrive by themselves.
           FIN
             } > notes.md
             rm "$files/VERSION"
