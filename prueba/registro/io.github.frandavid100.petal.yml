@@ -48,8 +48,8 @@ modules:
         only-arches:
           - x86_64
         url: https://github.com/frandavid100/petal/releases/download/v0.1.0-alpha.1/Petal-0.1.0-alpha.1-flatpark-x86_64.tar.xz
-        sha256: PENDIENTE
-        size: 0
+        sha256: 62a979fded3a9a307fd9c0a06fe6b7af0a0a08224ef97ea5240e5612911674d4
+        size: 15242888
       # END MANAGED EXTRA-DATA
       - type: file
         path: apply_extra.sh

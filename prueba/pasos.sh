@@ -4,7 +4,7 @@ raton 119 782
 xdotool mousemove 569 451; sleep .4; xdotool click --repeat 2 --delay 120 1; sleep 1.5
 xdotool key End; xdotool type --delay 90 ' editada'; sleep 1.5; foto editando
 xdotool key Escape; xdotool key ctrl+s; sleep 4; foto guardada
-xdotool key F5; sleep 4; foto presentando; xdotool key Escape; sleep 2
+xdotool key F5; sleep 4; foto presentando; xdotool key Right; sleep 2; raton 640 460; sleep 3; foto video1; sleep 3; foto video2; flatpak ps --columns=application; xdotool key Escape; sleep 2
 flatpak kill $id; sleep 3
 python3 - <<'P'
 import os
