@@ -15,7 +15,7 @@ deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "10b
 deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "10b3f569adbe165aa7f25f69e844ba9c5c506fc1" }
 deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "10b3f569adbe165aa7f25f69e844ba9c5c506fc1" }
 # Las piezas comunes a Leaf, Stem y Petal.
-posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "a2ddd197fb244225eabb1ddd04a1bd2a39a5c2a0" }
+posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "ff2e31c794539aefaf09e877bde4dd74fa4c5e2f" }
 serde_json = "1"
 # Los archivos con contraseña: el cifrado de Office (AES-256), de los autores del motor.
 craft-offcrypto = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }

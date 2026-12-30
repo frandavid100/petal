@@ -14,6 +14,7 @@ on:
       - .github/workflows/windows-mac.yml
       - packaging/ffmpeg.sh
       - packaging/package.py
+      - packaging/test-keys.py
       - packaging/test-package.py
       - packaging/windows/**
       - src/check.rs
@@ -121,6 +122,8 @@ jobs:
           $folder = "$env:RUNNER_TEMP\zip ñ con espacios\Petal-$(Get-Content dist/VERSION)-x86_64"
           python packaging/windows/test-window.py "$folder\bin\petal.exe"
           if ($LASTEXITCODE -ne 0) { throw 'La ventana no conserva su tamaño' }
+          python packaging/test-keys.py "$folder\bin\petal.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Los atajos no funcionan' }
       - name: Probar el instalador
         shell: pwsh
         run: |
@@ -187,6 +190,12 @@ jobs:
           ditto "$RUNNER_TEMP/disco/Petal.app" "$RUNNER_TEMP/prueba ñ con espacios/Petal.app"
           hdiutil detach "$RUNNER_TEMP/disco"
           python3 packaging/test-package.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app/Contents/MacOS/petal" common/samples
+      - name: Probar los atajos
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet python-pptx
+          "$RUNNER_TEMP/python/bin/python" packaging/test-keys.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app/Contents/MacOS/petal"
       - name: Pruebas
         # También si falla lo anterior: los Macs de GitHub escasean y conviene saberlo todo.
         if: ${{ !cancelled() }}

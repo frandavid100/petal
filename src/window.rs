@@ -82,8 +82,9 @@ impl Window {
         WINDOWS.with(|w| w.borrow_mut().push(Rc::downgrade(&this)));
         this.connect_actions();
         this.connect_moves();
+        posy_ui::keys::free_digits(&this.tabs);
         for (action, keys) in SHORTCUTS {
-            app.set_accels_for_action(action, keys);
+            posy_ui::keys::set_accels(app, action, keys);
         }
         this.tabs.connect_selected_page_notify(glib::clone!(
             #[weak]

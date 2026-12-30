@@ -18,6 +18,7 @@ use deckcraft_engine::{
 use deckcraft_text::Pos;
 use glib::translate::{ToGlibPtr, from_glib_full};
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
+use posy_ui::keys;
 
 use crate::{
     drawing::{self, Lane},
@@ -244,11 +245,12 @@ fn writes(session: &Session, id: ShapeId, p: Point, tol: f64) -> bool {
     at.x > edge && at.y > edge && at.x < frame.w - edge && at.y < frame.h - edge
 }
 
-fn mods(state: gdk::ModifierType) -> Mods {
+/// `command` es la tecla de los atajos tal como viene en `state`.
+fn mods(state: gdk::ModifierType, command: gdk::ModifierType) -> Mods {
     Mods {
         shift: state.contains(gdk::ModifierType::SHIFT_MASK),
         alt: state.contains(gdk::ModifierType::ALT_MASK),
-        cmd: state.contains(gdk::ModifierType::CONTROL_MASK),
+        cmd: state.contains(command),
     }
 }
 
@@ -768,7 +770,7 @@ impl Canvas {
             kind,
             x: p.x,
             y: p.y,
-            mods: mods(state),
+            mods: mods(state, keys::COMMAND),
             tol: 4.0 / self.imp().scale.get(),
             pressure: None,
         };
@@ -915,10 +917,7 @@ impl Canvas {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |controller, _, dy| {
-                if !controller
-                    .current_event_state()
-                    .contains(gdk::ModifierType::CONTROL_MASK)
-                {
+                if !controller.current_event_state().contains(keys::COMMAND) {
                     return glib::Propagation::Proceed;
                 }
                 let total = carry.get() + dy;
@@ -1116,10 +1115,20 @@ impl Canvas {
                 _ => return glib::Propagation::Proceed,
             },
         };
-        let mods = mods(state);
+        let letter = name.chars().count() == 1;
+        let writes = keys::writes(state);
+        // `state` y no `text`: el motor ya mueve el cursor como en cada sistema.
+        let state = keys::state(key, state);
+        let mut mods = mods(state, gdk::ModifierType::CONTROL_MASK);
+        if letter && writes {
+            // En Mac, Opción sirve para escribir.
+            mods.alt = false;
+        } else if letter && !mods.cmd && !mods.alt {
+            return glib::Propagation::Proceed;
+        }
         // Los atajos con Ctrl de Petal son acciones de la ventana. Del motor solo se usan aquí
         // los de texto y objetos, no los que abren sus propios diálogos.
-        if (mods.cmd || mods.alt) && name.chars().count() == 1 {
+        if (mods.cmd || mods.alt) && letter {
             let token = deckcraft_engine::keys::key_token(&name);
             let found = deckcraft_engine::command_specs().iter().find(|c| {
                 c.shortcut

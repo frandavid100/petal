@@ -76,7 +76,10 @@ impl Sidebar {
                 let command = match key {
                     gdk::Key::Delete | gdk::Key::BackSpace => "slide.delete",
                     gdk::Key::Return | gdk::Key::KP_Enter => "slide.new",
-                    gdk::Key::d if state.contains(gdk::ModifierType::CONTROL_MASK) => {
+                    gdk::Key::d
+                        if posy_ui::keys::state(key, state)
+                            .contains(gdk::ModifierType::CONTROL_MASK) =>
+                    {
                         "slide.duplicate"
                     }
                     _ => return glib::Propagation::Proceed,

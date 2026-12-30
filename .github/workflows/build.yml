@@ -44,6 +44,8 @@ jobs:
       - name: Flatpak
         run: bash packaging/build-bundle.sh target/release/petal
       - name: Usar el Flatpak
+        env:
+          VER_CAPTURA: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: |
           flatpak --user install -y --noninteractive dist/*.flatpak
           pip install --break-system-packages python-pptx msoffcrypto-tool

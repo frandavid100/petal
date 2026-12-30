@@ -77,4 +77,12 @@ xdotool key Return sleep 5
 use dist-captura-contrasena.png
 crypt abrir "$locked" "$folder/abierta.pptx"
 check "$folder/abierta.pptx"
+if [ -n "${VER_CAPTURA:-}" ]; then
+  # La ventana de atajos, para verla sin bajar el artefacto.
+  start "$deck"
+  xdotool key ctrl+question sleep 3
+  import -window root "$folder/atajos.png"
+  base64 -w 4000 "$folder/atajos.png" | sed 's/^/CAPTURA atajos /'
+  flatpak kill "$id"
+fi
 rm -r "$folder"
