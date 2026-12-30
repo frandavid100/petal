@@ -2747,7 +2747,7 @@ dependencies = [
 
 [[package]]
 name = "petal"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "async-channel",
  "craft-font-catalog",

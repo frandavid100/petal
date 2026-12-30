@@ -55,6 +55,16 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-alpha.5" date="2026-12-30" type="development">
+      <description>
+        <ul>
+          <li>A damaged or malicious file can no longer freeze Petal or use up the memory when you open it. It affected files with SmartArt or with drawings on a chart, and it is a good reason to update.</li>
+          <li xml:lang="es">Un archivo dañado o malicioso ya no puede bloquear Petal ni agotar la memoria al abrirlo. Pasaba en archivos con SmartArt o con dibujos sobre un gráfico, y es un buen motivo para actualizar.</li>
+          <li>The text in charts uses the font that the file asks for.</li>
+          <li xml:lang="es">Los textos de los gráficos usan el tipo de letra que pide el archivo.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-alpha.4" date="2026-12-30" type="development">
       <description>
         <ul>
