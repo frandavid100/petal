@@ -48,6 +48,24 @@ def press(key, *held):
     time.sleep(0.5)
 
 
+def capture(name):
+    """La pantalla, en el registro: los artefactos no se pueden bajar desde los hilos."""
+    if os.environ.get("VER_CAPTURA"):
+        shot = deck.with_name(f"{name}.png")
+        subprocess.run(["screencapture", "-x", str(shot)])
+        subprocess.run(["sips", "-Z", "1200", str(shot)], capture_output=True)
+        data = base64.b64encode(shot.read_bytes()).decode()
+        for i in range(0, len(data), 4000):
+            print(f"CAPTURA {name} {data[i:i + 4000]}")
+
+
+def leave():
+    """Lo que hacen el Dock y el cierre de sesión en Mac: pedir a la app que salga."""
+    ask = f'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier({app.pid}).terminate'
+    print("pedir que salga:", subprocess.run(["osascript", "-l", "JavaScript", "-e", ask], capture_output=True, text=True).stdout.strip())
+    time.sleep(3)
+
+
 def write(text):
     for letter in text:
         press(letter)
@@ -120,15 +138,23 @@ if MAC:
     time.sleep(2)
     print(f"menú de la aplicación: {enabled}", flush=True)
     failed |= not enabled.endswith("true")
-    if os.environ.get("VER_CAPTURA"):
-        shot = deck.with_name("acerca.png")
-        subprocess.run(["screencapture", "-x", str(shot)])
-        subprocess.run(["sips", "-Z", "1200", str(shot)], capture_output=True)
-        data = base64.b64encode(shot.read_bytes()).decode()
-        for i in range(0, len(data), 4000):
-            print(f"CAPTURA acerca {data[i:i + 4000]}")
+    capture("acerca")
     press("Escape")
-press("w", "ctrl")
-time.sleep(2)
+    # Salir desde el Dock o al cerrar la sesión, con cambios sin guardar.
+    press("m", "control")
+    time.sleep(1)
+    leave()
+    capture("salir")
+    asks = app.poll() is None and len(texts(deck)) == 2
+    print(f"salir pregunta antes: {'bien' if asks else 'MAL'}", flush=True)
+    press("Escape")
+    check("cancelar la salida y guardar", [["uno dos tres x"] * 2, [""], [""]])
+    leave()
+    gone = app.poll() is not None
+    print(f"salir sin cambios: {'bien' if gone else 'MAL'}", flush=True)
+    failed |= not (asks and gone)
+else:
+    press("w", "ctrl")
+    time.sleep(2)
 app.kill()
 sys.exit(failed)
