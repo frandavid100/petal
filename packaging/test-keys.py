@@ -26,7 +26,7 @@ def script(text):
 def press(key, *held):
     if MAC:
         names = {"ctrl": "command", "control": "control", "shift": "shift", "option": "option"}
-        codes = {"Tab": 48, "Escape": 53, "Left": 123, "Right": 124, "F2": 120}
+        codes = {"Tab": 48, "Escape": 53, "Left": 123, "Right": 124, "F2": 120, "2": 19}
         using = " using {" + ", ".join(f"{names[h]} down" for h in held) + "}" if held else ""
         script((f"key code {codes[key]}" if key in codes else f'keystroke "{key}"') + using)
     elif WINDOWS:
@@ -101,11 +101,11 @@ if MAC:
     write("a")
     check("principio de la línea", [["auno dos tres x"]])
     press("c", "control")
+    # Por su código: con la letra, macOS manda un 2 aunque se mantenga Opción.
     press("2", "option")
     check("Control no escribe y Opción sí", [["a™uno dos tres x"]])
     press("z", "ctrl")
-    press("z", "ctrl")
-    check("deshacer dos", [["uno dos tres x"]])
+    check("deshacer lo escrito", [["uno dos tres x"]])
 press("Escape")
 press("c", "ctrl")
 press("v", "ctrl")

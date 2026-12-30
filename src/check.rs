@@ -1,5 +1,5 @@
 //! Comprueba un paquete ya instalado, con sus bibliotecas y sus archivos:
-//! `petal --check-package CARPETA VIDEO [VIDEO O SONIDO...]`. Deja en la carpeta una captura de la ventana.
+//! `petal --check-package CARPETA VIDEO [VIDEO, SONIDO O PRESENTACIÓN...]`. Deja en la carpeta una captura de la ventana.
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -59,6 +59,10 @@ fn ensure(what: &str, good: bool) {
 }
 
 async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<(), String> {
+    let (decks, media): (Vec<_>, Vec<_>) = media
+        .iter()
+        .cloned()
+        .partition(|path| files::is_presentation(path));
     println!("idiomas: {:?}, {}", glib::language_names(), t!("Blank"));
     let icons = gtk::IconTheme::for_display(&gtk::prelude::WidgetExt::display(&window.window));
     for name in [
@@ -121,12 +125,29 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
 
     // El primero se reproduce tal como ha quedado en el archivo.
     let mut bad = !plays(&doc, "guardado").await;
-    for path in media {
+    for path in &media {
         let doc = with_media(&doc, path)?;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         bad |= !plays(&doc, &name).await;
     }
     ensure("vídeos y sonidos", !bad);
+    // Archivos hechos a propósito para bloquear la app: si lo consiguen, no llega al final.
+    for path in decks {
+        let start = std::time::Instant::now();
+        window.open(vec![path.clone()]);
+        let mut opened = false;
+        while !opened && start.elapsed() < Duration::from_secs(20) {
+            glib::timeout_future(Duration::from_millis(100)).await;
+            opened = window
+                .current()
+                .is_some_and(|tab| tab.path().as_ref() == Some(&path));
+        }
+        // Que también la dibuje.
+        glib::timeout_future(Duration::from_secs(1)).await;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        println!("{name}: {:.1} s", start.elapsed().as_secs_f32());
+        ensure(&name, opened);
+    }
     Ok(())
 }
 
