@@ -55,6 +55,18 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-alpha.4" date="2026-12-30" type="development">
+      <description>
+        <ul>
+          <li>Links, tables, SmartArt, charts and gradients look closer to PowerPoint.</li>
+          <li xml:lang="es">Los enlaces, las tablas, los SmartArt, los gráficos y los degradados se parecen más a los de PowerPoint.</li>
+          <li>Saving keeps the color of links and the gradients of old presentations.</li>
+          <li xml:lang="es">Al guardar se conservan el color de los enlaces y los degradados de las presentaciones antiguas.</li>
+          <li>The spelling review no longer marks single letters or units such as “20 mm”, and no suggestion deletes the word.</li>
+          <li xml:lang="es">La revisión de ortografía ya no marca las letras sueltas ni unidades como «20 mm», y ninguna sugerencia borra la palabra.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-alpha.3" date="2026-12-29" type="development">
       <description>
         <ul>
