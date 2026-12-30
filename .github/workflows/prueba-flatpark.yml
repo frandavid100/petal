@@ -8,11 +8,14 @@ permissions:
   actions: read
 jobs:
   probar:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN: "52578832039"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,6 +30,7 @@ jobs:
       - name: Paquete
         run: |
           git clone --depth 1 https://github.com/flatpark/flatpark.git fp
+          rm -rf fp/registry/io.github.frandavid100.petal
           cp -r prueba/registro fp/registry/io.github.frandavid100.petal
           cd fp
           flatpak --user install -y --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
@@ -37,7 +41,7 @@ jobs:
       - name: Usar
         run: |
           flatpak run --command=sh io.github.frandavid100.petal -c '
-            ls /app/extra /app/extra/petal; env | grep -E "FONTCONFIG|DECKCRAFT"
+            uname -m; sha256sum /app/extra/petal/bin/petal; ls /app/extra /app/extra/petal; env | grep -E "FONTCONFIG|DECKCRAFT"
             fc-match Carlito; fc-match Inter; fc-list | grep -c /app/extra; ls $DECKCRAFT_DICTIONARIES
             ldd /app/extra/petal/bin/petal | grep "not found"; true'
           mkdir -p ~/Documentos trabajo; cd trabajo
