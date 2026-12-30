@@ -8,6 +8,9 @@ on:
         description: Número de la ejecución de «Petal para Windows y Mac» que se publica
         required: true
         type: string
+      note:
+        description: Una frase más para las notas, en inglés
+        type: string
 permissions:
   contents: read
 jobs:
@@ -20,6 +23,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RUN: ${{ inputs.run }}
+      NOTE: ${{ inputs.note }}
     steps:
       - name: Comprobar la compilación
         run: |
@@ -48,6 +52,7 @@ jobs:
 
           Based on [Petal $base](https://github.com/$GH_REPO/releases/tag/v$base) for Linux, with any fixes made since. Versions for this system are occasional and do not arrive by themselves.
           FIN
+              [ -z "$NOTE" ] || printf '\n%s\n' "$NOTE"
             } > notes.md
             rm "$files/VERSION"
             gh release create "v$version" --prerelease --latest=false --target "$SOURCE" \
