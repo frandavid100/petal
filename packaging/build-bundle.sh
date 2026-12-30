@@ -3,7 +3,8 @@
 # Uso: packaging/build-bundle.sh target/release/petal
 set -euo pipefail
 id=io.github.frandavid100.petal
-runtime=50
+# Una versión de GNOME con soporte, la misma que en FlatPark.
+runtime=51
 binary=${1:?Uso: build-bundle.sh EJECUTABLE}
 work=flatpak-build
 share=$work/files/share
