@@ -49,6 +49,14 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | espera a deckcraft 255 y 2828 | Los gráficos dibujados como dice su archivo: relieve, porciones separadas, colores, sitio y letra de cada parte, etiquetas, trazos y niveles de categorías | deckcraft |
 | `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
 | `fix/spelling-units` | La ortografía: ni letras sueltas ni unidades tras un número («20 m») son faltas, y ninguna sugerencia está vacía | deckcraft |
+| `fix/colour-gamma` | Los degradados de PowerPoint 97 a 2003, que salían más claros y perdían su `gamma` al guardar | craft-libs |
+| `fix/table-style-ids` | Los estilos de tabla «Medio 2», con el identificador de PowerPoint | craft-libs |
+| deckcraft 923, de otra persona | Los enlaces con un color puesto a mano: PowerPoint usa el del tema salvo que el archivo diga lo contrario (`hlinkClr`), que se perdía al guardar | craft-libs y deckcraft |
+| espera a que acepten `fix/pptx-diagram-layout` | El relleno, el contorno y la forma que el autor dio a los SmartArt sin dibujo guardado | craft-libs |
+| `fix/built-in-table-styles` | Los estilos de tabla de PowerPoint que el archivo nombra sin definirlos | deckcraft |
+| `fix/unreadable-picture-box` | El recuadro de una imagen que no se puede leer, que tapaba la diapositiva | deckcraft |
+| `fix/stacked-areas` | Las áreas apiladas, que tapaban las de debajo | deckcraft |
+| espera a deckcraft 255 y 2828 | En los gráficos: colores automáticos, degradados, eje de valores invertido y tamaño del título | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.

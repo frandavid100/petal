@@ -1,0 +1,1125 @@
+diff --git a/crates/anim/src/tests.rs b/crates/anim/src/tests.rs
+index 31d01313..e7055a90 100644
+--- a/crates/anim/src/tests.rs
++++ b/crates/anim/src/tests.rs
+@@ -1485,6 +1485,7 @@ fn show_returns_to_the_zoom_slide() {
+         tooltip: String::new(),
+         highlight_click: false,
+         zoom_return: last.map(|l| SlideId(1000 + l)),
++        text_color: None,
+         sound: None,
+         stop_sound: false,
+     };
+diff --git a/crates/engine/src/cmd/format/font.rs b/crates/engine/src/cmd/format/font.rs
+index 13dcd5cd..aa3c13ac 100644
+--- a/crates/engine/src/cmd/format/font.rs
++++ b/crates/engine/src/cmd/format/font.rs
+@@ -156,7 +156,7 @@ pub(super) fn color(s: &mut Session, p: &Value) -> Result<Value> {
+             }
+         }
+     }
+-    format_run(s, &move |r| r.fill = Some(Fill::solid(c.clone())))
++    format_run(s, &move |r| r.set_color(Fill::solid(c.clone())))
+ }
+ 
+ /// `a:alpha` for `transparency` (0–1) on `c`, replacing any alpha it had; fully opaque drops it.
+@@ -191,7 +191,7 @@ pub(super) fn text_transparency(s: &mut Session, p: &Value) -> Result<Value> {
+             Fill::Gradient(g) => g.stops.iter_mut().for_each(|st| with_transparency(&mut st.color, v)),
+             _ => {}
+         }
+-        r.fill = Some(f);
++        r.set_color(f);
+     })
+ }
+ 
+@@ -339,7 +339,7 @@ impl FontEdits {
+             r.underline = Some(u.clone());
+         }
+         if let Some(c) = &self.color {
+-            r.fill = Some(Fill::solid(c.clone()));
++            r.set_color(Fill::solid(c.clone()));
+         }
+         if let Some(v) = self.strike {
+             r.strike = Some(v);
+diff --git a/crates/engine/src/cmd/insert/links.rs b/crates/engine/src/cmd/insert/links.rs
+index 3e40cb91..1e65d152 100644
+--- a/crates/engine/src/cmd/insert/links.rs
++++ b/crates/engine/src/cmd/insert/links.rs
+@@ -23,6 +23,7 @@ pub(super) fn hyperlink(s: &mut Session, p: &Value) -> Result<Value> {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     };
+     if s.doc()?.selection.text.is_some() {
+         return crate::cmd::text::link_text(s, link, &display);
+@@ -71,7 +72,15 @@ pub(super) fn shape_action(s: &mut Session, p: &Value) -> Result<Value> {
+     };
+     let highlight = bool_param(p, "highlight").unwrap_or(true);
+     let tooltip = str_param(p, "tooltip").unwrap_or("").to_string();
+-    let link = action.map(|action| Hyperlink { action, tooltip, highlight_click: highlight, sound: None, stop_sound: false, zoom_return: None });
++    let link = action.map(|action| Hyperlink {
++        action,
++        tooltip,
++        highlight_click: highlight,
++        sound: None,
++        stop_sound: false,
++        zoom_return: None,
++        text_color: None,
++    });
+     edit_shapes(s, p, CMD, |sh| {
+         if hover {
+             sh.hover = link.clone();
+@@ -111,6 +120,7 @@ pub(super) fn action_button(s: &mut Session, p: &Value) -> Result<Value> {
+             sound: None,
+             stop_sound: false,
+             zoom_return: None,
++            text_color: None,
+         }),
+         ..Default::default()
+     };
+diff --git a/crates/engine/src/cmd/insert/picture.rs b/crates/engine/src/cmd/insert/picture.rs
+index b9cab0a9..db71823c 100644
+--- a/crates/engine/src/cmd/insert/picture.rs
++++ b/crates/engine/src/cmd/insert/picture.rs
+@@ -277,6 +277,7 @@ fn media(s: &mut Session, p: &Value, video: bool) -> Result<Value> {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     let id = add_shape(s, "insert.media", Shape { xfrm: Some(rect), kind: ShapeKind::Media(clip), descr: name, click, ..Default::default() }, true)?;
+     if let Some(w) = &warning {
+diff --git a/crates/engine/src/cmd/inspect.rs b/crates/engine/src/cmd/inspect.rs
+index dabc833d..e9dec93c 100644
+--- a/crates/engine/src/cmd/inspect.rs
++++ b/crates/engine/src/cmd/inspect.rs
+@@ -230,7 +230,7 @@ mod tests {
+     use deckcraft_model::{Cell, Shape, ShapeId, ShapeKind, Table};
+ 
+     fn link(action: Action) -> Hyperlink {
+-        Hyperlink { action, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None }
++        Hyperlink { action, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None, text_color: None }
+     }
+ 
+     #[test]
+diff --git a/crates/engine/src/cmd/reuse.rs b/crates/engine/src/cmd/reuse.rs
+index fd012e66..ce33d034 100644
+--- a/crates/engine/src/cmd/reuse.rs
++++ b/crates/engine/src/cmd/reuse.rs
+@@ -1081,6 +1081,7 @@ mod tests {
+                     sound: Some(id(5)),
+                     stop_sound: false,
+                     zoom_return: None,
++                    text_color: None,
+                 }),
+                 text: Some(text),
+                 ..Default::default()
+@@ -1202,6 +1203,7 @@ mod tests {
+             sound: None,
+             stop_sound: false,
+             zoom_return: None,
++            text_color: None,
+         }
+     }
+ 
+diff --git a/crates/engine/src/cmd/review.rs b/crates/engine/src/cmd/review.rs
+index c5c04df3..fec353fd 100644
+--- a/crates/engine/src/cmd/review.rs
++++ b/crates/engine/src/cmd/review.rs
+@@ -1591,6 +1591,7 @@ mod accessibility_contrast_tests {
+                 sound: None,
+                 stop_sound: false,
+                 zoom_return: None,
++                text_color: None,
+             }),
+             ..Default::default()
+         };
+@@ -1661,8 +1662,15 @@ mod accessibility_contrast_tests {
+         use deckcraft_model::{Table, TextBody};
+ 
+         let url = "https://example.org/syllabus";
+-        let hyperlink =
+-            |action| Hyperlink { action, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None };
++        let hyperlink = |action| Hyperlink {
++            action,
++            tooltip: String::new(),
++            highlight_click: false,
++            sound: None,
++            stop_sound: false,
++            zoom_return: None,
++            text_color: None,
++        };
+         let same = hyperlink(Action::Url { url: url.into() });
+         let other = hyperlink(Action::Url { url: "https://example.org/reading".into() });
+         let mut inherited = TextBody::from_text("Here");
+diff --git a/crates/engine/src/cmd/text/formatting.rs b/crates/engine/src/cmd/text/formatting.rs
+index d7254bea..9798d673 100644
+--- a/crates/engine/src/cmd/text/formatting.rs
++++ b/crates/engine/src/cmd/text/formatting.rs
+@@ -189,7 +189,10 @@ pub(crate) fn link_text(s: &mut Session, link: Hyperlink, display: &str) -> Resu
+     let Some(t) = st.selection.text.clone() else { return Err(bad("insert.hyperlink", "not editing text")) };
+     let (a, b) = format_range(st, &t);
+     if a != b {
+-        return format_run(s, &move |rp| rp.link = Some(link.clone()));
++        return format_run(s, &move |rp| {
++            let text_color = rp.link.as_ref().and_then(|l| l.text_color);
++            rp.link = Some(Hyperlink { text_color, ..link.clone() });
++        });
+     }
+     if display.is_empty() {
+         return Err(bad("insert.hyperlink", "nothing to link: select text or give `text`"));
+diff --git a/crates/engine/src/cmd/zoom.rs b/crates/engine/src/cmd/zoom.rs
+index e900ab80..32ddf2b1 100644
+--- a/crates/engine/src/cmd/zoom.rs
++++ b/crates/engine/src/cmd/zoom.rs
+@@ -161,6 +161,7 @@ fn zoom(s: &mut Session, p: &Value) -> Result<Value> {
+                     tooltip: label,
+                     highlight_click: false,
+                     zoom_return: back.then_some(t.last),
++                    text_color: None,
+                     sound: None,
+                     stop_sound: false,
+                 }),
+diff --git a/crates/engine/src/media_refs.rs b/crates/engine/src/media_refs.rs
+index 7bf88b45..7a90c41a 100644
+--- a/crates/engine/src/media_refs.rs
++++ b/crates/engine/src/media_refs.rs
+@@ -378,6 +378,7 @@ mod tests {
+                 sound: Some(MediaId(9006)),
+                 stop_sound: false,
+                 zoom_return: None,
++                text_color: None,
+             }),
+             text: Some(text),
+             ..Default::default()
+diff --git a/crates/engine/tests/it/show_clicks.rs b/crates/engine/tests/it/show_clicks.rs
+index 42c0f701..1f58aefb 100644
+--- a/crates/engine/tests/it/show_clicks.rs
++++ b/crates/engine/tests/it/show_clicks.rs
+@@ -27,6 +27,7 @@ fn link_to(slide: SlideId) -> Option<Hyperlink> {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     })
+ }
+ 
+diff --git a/crates/model/src/resolve.rs b/crates/model/src/resolve.rs
+index 03c5d780..49618fcd 100644
+--- a/crates/model/src/resolve.rs
++++ b/crates/model/src/resolve.rs
+@@ -371,13 +371,15 @@ pub fn run(ctx: &Ctx, shape: &Shape, para: &crate::text::Paragraph, run: &RunPro
+     let lvl = level_style(ctx, shape, para.level);
+     r.inherit(&lvl.run);
+     // Hyperlinked text is drawn in the theme's hyperlink colour and underlined, as in PowerPoint,
+-    // unless the run itself sets a colour (honoured since PowerPoint 2019) or an underline
++    // unless the run itself sets a colour or an underline
+     // (`u="none"` removes it). Colours and underlines from list styles don't count.
+-    if r.link.is_some() {
++    // A file says whether a link keeps the colour of its text (`Hyperlink::text_color`).
++    if let Some(link) = &r.link {
+         // A colour or underline on the run, or on the same `defRPr` that carries the link, is
+         // kept. A colour that arrived only from a list style is not.
+         let from_def = run.link.is_none();
+-        if run.fill.is_none() && !(from_def && para.def_props.fill.is_some()) {
++        let own_color = run.fill.is_some() || (from_def && para.def_props.fill.is_some());
++        if !link.text_color.unwrap_or(own_color) {
+             let mut link_color = ColorRef::scheme(SchemeSlot::Hlink);
+             // A built-in theme may use the same colour for its hyperlink and a shape fill. Other
+             // themes, and built-in accents with another hyperlink colour, keep their hyperlink
+diff --git a/crates/model/src/table.rs b/crates/model/src/table.rs
+index a424c4bf..650a9467 100644
+--- a/crates/model/src/table.rs
++++ b/crates/model/src/table.rs
+@@ -1,5 +1,8 @@
+ //! Tables (graphic frames with `a:tbl`).
+ 
++mod builtin;
++
++pub use builtin::builtin_style;
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::style::{ColorRef, Fill, Line};
+diff --git a/crates/model/src/table/builtin.rs b/crates/model/src/table/builtin.rs
+new file mode 100644
+index 00000000..a92209d9
+--- /dev/null
++++ b/crates/model/src/table/builtin.rs
+@@ -0,0 +1,389 @@
++//! PowerPoint's own table styles. A table names one by its id, and a file needn't define it:
++//! PowerPoint writes the definition only of those applied in it, not of a table pasted or made by
++//! another program.
++
++use std::sync::OnceLock;
++
++use deckcraft_color::{ColorTransform, SchemeSlot};
++
++use super::{TableBorder, TablePart, TablePartStyle, TableStyleDef};
++use crate::style::{ColorRef, Fill, Line};
++
++/// Styles that differ only in their colour.
++struct Family {
++    name: &'static str,
++    /// The colour of the style that names none.
++    base: SchemeSlot,
++    /// The accent (0: none) and the id of each style.
++    ids: &'static [(u8, &'static str)],
++    /// `part key=value…; …`: `bold`, `text`, `fill`, a `theme` fill (`index:colour`) and borders. The
++    /// letters of a border's key are its sides (left, right, top, bottom, inside horizontal and
++    /// vertical) and its value the points or the index in the theme, and the colour. A colour is a slot
++    /// of the theme, `accent` or, in a style of two accents, `accentB`, and a tint (`%`), a
++    /// shade (`/`) or an opacity (`~`).
++    parts: &'static str,
++}
++
++const FAMILIES: &[Family] = &[
++    Family {
++        name: "No Style, No Grid",
++        base: SchemeSlot::Tx1,
++        ids: &[(0, "{2D5ABB26-0587-4C30-8999-92F81FD0307C}")],
++        parts: "wholeTbl text=accent fill=none lrtbhv=none",
++    },
++    Family {
++        name: "No Style, Table Grid",
++        base: SchemeSlot::Tx1,
++        ids: &[(0, "{5940675A-B579-460E-94D1-54222C63F5DA}")],
++        parts: "wholeTbl text=accent fill=none lrtbhv=1:accent",
++    },
++    Family {
++        name: "Themed Style 1",
++        base: SchemeSlot::Dk1,
++        ids: &[
++            (1, "{3C2FFA5D-87B4-456A-9821-1D502468CF0F}"),
++            (2, "{284E427A-3D55-4303-BF80-6455036E1DE7}"),
++            (3, "{69C7853C-536D-4A76-A0AE-DD22124D55A5}"),
++            (4, "{775DCB02-9BB8-47FD-8907-85C794F793BA}"),
++            (5, "{35758FB7-9AC5-4552-8A53-C91805E547FA}"),
++            (6, "{08FB837D-C827-4EFA-A057-4D05807E0F7C}"),
++        ],
++        parts: "tblBg theme=2:accent; \
++         wholeTbl text=dk1 fill=none lrtbhv=theme1:accent; \
++         band1H fill=accent~40; \
++         band1V fill=accent~40 tb=theme1:accent; \
++         lastCol bold l=theme2:accent rtbh=theme1:accent v=none; \
++         firstCol bold ltbh=theme1:accent r=theme2:accent v=none; \
++         lastRow bold fill=none lr=theme1:accent tb=theme2:accent hv=none; \
++         firstRow bold text=lt1 fill=accent lrt=theme1:accent b=theme2:lt1 hv=none",
++    },
++    Family {
++        name: "Themed Style 2",
++        base: SchemeSlot::Dk1,
++        ids: &[
++            (1, "{D113A9D2-9D6B-4929-AA2D-F23B5EE8CBE7}"),
++            (2, "{18603FDC-E32A-4AB5-989C-0864C3EAD2B8}"),
++            (3, "{306799F8-075E-4A3A-A7F6-7FBC6576F1A4}"),
++            (4, "{E269D01E-BC32-4049-B463-5C60D7B0CCD2}"),
++            (5, "{327F97BB-C833-4FB7-BDE5-3F7075034690}"),
++            (6, "{638B1855-1B75-4FBE-930C-398BA8C253C6}"),
++        ],
++        parts: "tblBg theme=3:accent; \
++         wholeTbl text=lt1 fill=none lrtb=theme1:accent%50 hv=none; \
++         band1H fill=lt1~20; \
++         band1V fill=lt1~20; \
++         lastCol bold l=theme2:lt1; \
++         firstCol bold r=theme2:lt1; \
++         lastRow bold fill=none t=theme2:lt1; \
++         seCell lt=none; \
++         swCell rt=none; \
++         firstRow bold fill=none b=theme3:lt1; \
++         neCell b=none",
++    },
++    Family {
++        name: "Light Style 1",
++        base: SchemeSlot::Tx1,
++        ids: &[
++            (0, "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}"),
++            (1, "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}"),
++            (2, "{0E3FDE45-AF77-4B5C-9715-49D594BDF05E}"),
++            (3, "{C083E6E3-FA7D-4D7B-A595-EF9225AFEA82}"),
++            (4, "{D27102A9-8310-4765-A935-A1911B00CA55}"),
++            (5, "{5FD0F851-EC5A-4D38-B0AD-8093EC10F338}"),
++            (6, "{68D230F3-CF80-4859-8CE7-A43EE81993B5}"),
++        ],
++        parts: "wholeTbl text=tx1 fill=none lrhv=none tb=1:accent; \
++         band1H fill=accent~20; \
++         band1V fill=accent~20; \
++         lastCol bold; \
++         firstCol bold; \
++         lastRow bold fill=none t=1:accent; \
++         firstRow bold fill=none b=1:accent",
++    },
++    Family {
++        name: "Light Style 2",
++        base: SchemeSlot::Tx1,
++        ids: &[
++            (0, "{7E9639D4-E3E2-4D34-9284-5A2195B3D0D7}"),
++            (1, "{69012ECD-51FC-41F1-AA8D-1B2483CD663E}"),
++            (2, "{72833802-FEF1-4C79-8D5D-14CF1EAF98D9}"),
++            (3, "{F2DE63D5-997A-4646-A377-4702673A728D}"),
++            (4, "{17292A2E-F333-43FB-9621-5CBBE7FDCDCB}"),
++            (5, "{5A111915-BE36-4E01-A7E5-04B1672EAD32}"),
++            (6, "{912C8C85-51F0-491E-9774-3900AFEF0FD7}"),
++        ],
++        parts: "wholeTbl text=tx1 fill=none lrtb=theme1:accent hv=none; \
++         band1H tb=theme1:accent; \
++         band1V lr=theme1:accent; \
++         band2V lr=theme1:accent; \
++         lastCol bold; \
++         firstCol bold; \
++         lastRow bold t=4dbl:accent; \
++         firstRow bold text=bg1 theme=1:accent",
++    },
++    Family {
++        name: "Light Style 3",
++        base: SchemeSlot::Tx1,
++        ids: &[
++            (0, "{616DA210-FB5B-4158-B5E0-FEB733F419BA}"),
++            (1, "{BC89EF96-8CEA-46FF-86C4-4CE0E7609802}"),
++            (2, "{5DA37D80-6434-44D0-A028-1B22A696006F}"),
++            (3, "{8799B23B-EC83-4686-B30A-512413B5E67A}"),
++            (4, "{ED083AE6-46FA-4A59-8FB0-9F97EB10719F}"),
++            (5, "{BDBED569-4797-4DF1-A0F4-6AAB3CD982D8}"),
++            (6, "{E8B1032C-EA38-4F05-BA0D-38AFFFC7BED3}"),
++        ],
++        parts: "wholeTbl text=tx1 fill=none lrtbhv=1:accent; \
++         band1H fill=accent~20; \
++         band1V fill=accent~20; \
++         lastCol bold; \
++         firstCol bold; \
++         lastRow bold fill=none t=4dbl:accent; \
++         firstRow bold fill=none b=2:accent",
++    },
++    Family {
++        name: "Medium Style 1",
++        base: SchemeSlot::Dk1,
++        ids: &[
++            (0, "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}"),
++            (1, "{B301B821-A1FF-4177-AEE7-76D212191A09}"),
++            (2, "{9DCAF9ED-07DC-4A11-8D7F-57B35C25682E}"),
++            (3, "{1FECB4D8-DB02-4DC6-A0A2-4F2EBAE1DC90}"),
++            (4, "{1E171933-4619-4E11-9A3F-F7608DF75F80}"),
++            (5, "{FABFCF23-3B69-468F-B69F-88F6DE6A72F2}"),
++            (6, "{10A1B5D5-9B99-4C35-A422-299274C87663}"),
++        ],
++        parts: "wholeTbl text=dk1 fill=lt1 lrtbh=1:accent v=none; \
++         band1H fill=accent%20; \
++         band1V fill=accent%20; \
++         lastCol bold; \
++         firstCol bold; \
++         lastRow bold fill=lt1 t=4dbl:accent; \
++         firstRow bold text=lt1 fill=accent",
++    },
++    Family {
++        name: "Medium Style 2",
++        base: SchemeSlot::Dk1,
++        ids: &[
++            (0, "{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}"),
++            (1, "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"),
++            (2, "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}"),
++            (3, "{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}"),
++            (4, "{00A15C55-8517-42AA-B614-E9B94910E393}"),
++            (5, "{7DF18680-E054-41AD-8BC1-D1AEF772440D}"),
++            (6, "{93296810-A885-4BE3-A3E7-6D5BEEA58F35}"),
++        ],
++        parts: "wholeTbl text=dk1 fill=accent%20 lrtbhv=1:lt1; \
++         band1H fill=accent%40; \
++         band1V fill=accent%40; \
++         lastCol bold text=lt1 fill=accent; \
++         firstCol bold text=lt1 fill=accent; \
++         lastRow bold text=lt1 fill=accent t=3:lt1; \
++         firstRow bold text=lt1 fill=accent b=3:lt1",
++    },
++    Family {
++        name: "Medium Style 3",
++        base: SchemeSlot::Dk1,
++        ids: &[
++            (0, "{8EC20E35-A176-4012-BC5E-935CFFF8708E}"),
++            (1, "{6E25E649-3F16-4E02-A733-19D2CDBF48F0}"),
++            (2, "{85BE263C-DBD7-4A20-BB59-AAB30ACAA65A}"),
++            (3, "{EB344D84-9AFB-497E-A393-DC336BA19D2E}"),
++            (4, "{EB9631B5-78F2-41C9-869B-9F39066F8104}"),
++            (5, "{74C1A8A3-306A-4EB7-A6B1-4F7E0EB9C5D6}"),
++            (6, "{2A488322-F2BA-4B5B-9748-0D474271808F}"),
++        ],
++        parts: "wholeTbl text=dk1 fill=lt1 lrhv=none tb=2:dk1; \
++         band1H fill=dk1%20; \
++         band1V fill=dk1%20; \
++         lastCol bold text=lt1 fill=accent; \
++         firstCol bold text=lt1 fill=accent; \
++         lastRow bold fill=lt1 t=4dbl:dk1; \
++         seCell bold text=dk1; \
++         swCell bold text=dk1; \
++         firstRow bold text=lt1 fill=accent b=2:dk1",
++    },
++    Family {
++        name: "Medium Style 4",
++        base: SchemeSlot::Dk1,
++        ids: &[
++            (0, "{D7AC3CCA-C797-4891-BE02-D94E43425B78}"),
++            (1, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}"),
++            (2, "{8A107856-5554-42FB-B03E-39F5DBC370BA}"),
++            (3, "{0505E3EF-67EA-436B-97B2-0124C06EBD24}"),
++            (4, "{C4B1156A-380E-4F78-BDF5-A606A8083BF9}"),
++            (5, "{22838BEF-8BB2-4498-84A7-C5851F593DF1}"),
++            (6, "{16D9F66E-5EB9-4882-86FB-DCBF35E3C3E4}"),
++        ],
++        parts: "wholeTbl text=dk1 fill=accent%20 lrtbhv=1:accent; \
++         band1H fill=accent%40; \
++         band1V fill=accent%40; \
++         lastCol bold; \
++         firstCol bold; \
++         lastRow bold fill=accent%20 t=2:accent; \
++         firstRow bold fill=accent%20",
++    },
++    Family {
++        name: "Dark Style 1",
++        base: SchemeSlot::Dk1,
++        ids: &[(0, "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}")],
++        parts: "wholeTbl text=lt1 fill=accent%20 lrtbhv=none; \
++         band1H fill=accent%40; \
++         band1V fill=accent%40; \
++         lastCol bold fill=accent%60 l=2:lt1; \
++         firstCol bold fill=accent%60 r=2:lt1; \
++         lastRow bold fill=accent%60 t=2:lt1; \
++         seCell l=none; \
++         swCell r=none; \
++         firstRow bold fill=accent b=2:lt1; \
++         neCell l=none; \
++         nwCell r=none",
++    },
++    Family {
++        name: "Dark Style 1",
++        base: SchemeSlot::Dk1,
++        ids: &[
++            (1, "{125E5076-3810-47DD-B79F-674D7AD40C01}"),
++            (2, "{37CE84F3-28C3-443E-9E96-99CF82512B78}"),
++            (3, "{D03447BB-5D67-496B-8E87-E561075AD55C}"),
++            (4, "{E929F9F4-4A8F-4326-A1B4-22849713DDAB}"),
++            (5, "{8FD4443E-F989-4FC4-A0C8-D5A2AF1F390B}"),
++            (6, "{AF606853-7671-496A-8E4F-DF71F8EC918B}"),
++        ],
++        parts: "wholeTbl text=lt1 fill=accent lrtbhv=none; \
++         band1H fill=accent/60; \
++         band1V fill=accent/60; \
++         lastCol bold fill=accent/60 l=2:lt1; \
++         firstCol bold fill=accent/60 r=2:lt1; \
++         lastRow bold fill=accent/40 t=2:lt1; \
++         seCell l=none; \
++         swCell r=none; \
++         firstRow bold fill=dk1 b=2:lt1; \
++         neCell l=none; \
++         nwCell r=none",
++    },
++    Family {
++        name: "Dark Style 2",
++        base: SchemeSlot::Dk1,
++        ids: &[
++            (0, "{5202B0CA-FC54-4496-8BCA-5EF66A818D29}"),
++            (1, "{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}"),
++            (3, "{91EBBBCC-DAD2-459C-BE2E-F6DE35CF9A28}"),
++            (5, "{46F890A9-2807-4EBB-B81D-B2AA78EC7F39}"),
++        ],
++        parts: "wholeTbl text=dk1 fill=accent%20 lrtbhv=none; \
++         band1H fill=accent%40; \
++         band1V fill=accent%40; \
++         lastCol bold; \
++         firstCol bold; \
++         lastRow bold fill=accent%20 t=4dbl:dk1; \
++         firstRow bold text=lt1 fill=accentB",
++    },
++];
++
++const ACCENTS: [SchemeSlot; 6] =
++    [SchemeSlot::Accent1, SchemeSlot::Accent2, SchemeSlot::Accent3, SchemeSlot::Accent4, SchemeSlot::Accent5, SchemeSlot::Accent6];
++
++/// The built-in style with this id.
++pub fn builtin_style(id: &str) -> Option<&'static TableStyleDef> {
++    static ALL: OnceLock<Vec<TableStyleDef>> = OnceLock::new();
++    let all = ALL.get_or_init(|| FAMILIES.iter().flat_map(|f| f.ids.iter().map(|(accent, id)| build(f, usize::from(*accent), id))).collect());
++    all.iter().find(|d| d.id.eq_ignore_ascii_case(id))
++}
++
++fn build(f: &Family, accent: usize, id: &str) -> TableStyleDef {
++    let slot = |i: usize| i.checked_sub(1).and_then(|i| ACCENTS.get(i)).copied().unwrap_or(f.base);
++    let colours = (slot(accent), slot(if accent == 0 { 0 } else { accent + 1 }));
++    let mut def = TableStyleDef { id: id.into(), name: f.name.into(), ..Default::default() };
++    if accent > 0 {
++        def.name += &format!(" - Accent {accent}");
++    }
++    for part in f.parts.split(';') {
++        let mut words = part.split_whitespace();
++        let name = words.next().unwrap_or("");
++        let style = part_style(words, colours);
++        match TablePart::from_xml(name) {
++            Some(p) => def.parts.push((p, style)),
++            None => def.background = Some(style),
++        }
++    }
++    def
++}
++
++fn part_style<'a>(words: impl Iterator<Item = &'a str>, colours: (SchemeSlot, SchemeSlot)) -> TablePartStyle {
++    let mut out = TablePartStyle::default();
++    for word in words {
++        let (key, value) = word.split_once('=').unwrap_or((word, ""));
++        let (size, last) = value.split_once(':').unwrap_or(("", value));
++        let colour = colour(last, colours);
++        match key {
++            "bold" => out.bold = Some(true),
++            "text" => out.text_color = Some(colour),
++            "fill" => out.fill = Some(if value == "none" { Fill::None } else { Fill::solid(colour) }),
++            "theme" => out.fill_ref = Some((size.parse().unwrap_or(1), colour)),
++            sides => {
++                let border = if value == "none" {
++                    TableBorder::Line { line: Line::none() }
++                } else if let Some(idx) = size.strip_prefix("theme") {
++                    TableBorder::Ref { idx: idx.parse().unwrap_or(1), color: colour }
++                } else {
++                    let double = size.strip_suffix("dbl");
++                    let mut line = Line::solid(colour, double.unwrap_or(size).parse().unwrap_or(1.0));
++                    line.compound = double.map(|_| crate::style::Compound::Double);
++                    TableBorder::Line { line }
++                };
++                for (slot, _) in out.borders.iter_mut().zip("lrtbhv".chars()).filter(|(_, side)| sides.contains(*side)) {
++                    *slot = Some(border.clone());
++                }
++            }
++        }
++    }
++    out
++}
++
++fn colour(word: &str, (accent, second): (SchemeSlot, SchemeSlot)) -> ColorRef {
++    let at = word.find(['%', '/', '~']).unwrap_or(word.len());
++    let (name, change) = word.split_at(at);
++    let slot = match name {
++        "accent" => accent,
++        "accentB" => second,
++        "lt1" => SchemeSlot::Lt1,
++        "bg1" => SchemeSlot::Bg1,
++        "tx1" => SchemeSlot::Tx1,
++        _ => SchemeSlot::Dk1,
++    };
++    let mut out = ColorRef::scheme(slot);
++    let kind = change.chars().next();
++    let amount = change.get(1..).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0) * 1000;
++    out.mods.extend(match kind {
++        Some('%') => Some(ColorTransform::Tint(amount)),
++        Some('/') => Some(ColorTransform::Shade(amount)),
++        Some('~') => Some(ColorTransform::Alpha(amount)),
++        _ => None,
++    });
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn each_built_in_style_has_its_own_parts_and_colour() {
++        let ids: Vec<_> = FAMILIES.iter().flat_map(|f| f.ids).collect();
++        assert_eq!(ids.len(), 74);
++        // Light Style 2 - Accent 6: a filled header and lines between the rows.
++        let s = builtin_style("{912c8c85-51f0-491e-9774-3900afef0fd7}").expect("built in");
++        assert_eq!(s.name, "Light Style 2 - Accent 6");
++        let accent = ColorRef::scheme(SchemeSlot::Accent6);
++        assert_eq!(s.part(TablePart::FirstRow).and_then(|p| p.fill_ref.clone()), Some((1, accent.clone())));
++        let whole = s.part(TablePart::WholeTbl).expect("whole table");
++        assert_eq!(whole.fill, Some(Fill::None));
++        assert_eq!(whole.borders[2], Some(TableBorder::Ref { idx: 1, color: accent }));
++        assert_eq!(whole.borders[4], Some(TableBorder::Line { line: Line::none() }));
++        // Dark Style 2 pairs two accents.
++        let s = builtin_style("{91EBBBCC-DAD2-459C-BE2E-F6DE35CF9A28}").expect("built in");
++        assert_eq!(s.part(TablePart::FirstRow).and_then(|p| p.fill.clone()), Some(Fill::solid(ColorRef::scheme(SchemeSlot::Accent4))));
++        assert!(builtin_style("{00000000-0000-0000-0000-000000000000}").is_none());
++    }
++}
+diff --git a/crates/model/src/tests.rs b/crates/model/src/tests.rs
+index b610b95d..df195023 100644
+--- a/crates/model/src/tests.rs
++++ b/crates/model/src/tests.rs
+@@ -193,6 +193,7 @@ fn hyperlinked_runs_take_the_theme_hyperlink_look() {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     let hlink = Some(Fill::solid(ColorRef::scheme(SchemeSlot::Hlink)));
+     // The title's master style colours its text tx1; a link is hlink and underlined instead.
+@@ -208,6 +209,7 @@ fn hyperlinked_runs_take_the_theme_hyperlink_look() {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     assert_eq!(resolve::run(&ctx, title, &para, &RunProps { link: slide, ..Default::default() }).fill, hlink);
+     // The run's own colour and underline win; u="none" removes the underline.
+@@ -219,6 +221,36 @@ fn hyperlinked_runs_take_the_theme_hyperlink_look() {
+     assert_eq!((dbl.fill, dbl.underline.as_deref()), (hlink, Some("dbl")));
+ }
+ 
++/// PowerPoint draws a coloured link of a file in the theme's hyperlink colour unless the file says
++/// the text keeps its own; a colour given here is the text's own.
++#[test]
++fn a_coloured_link_of_a_file_takes_the_theme_colour() {
++    use crate::text::{Action, Hyperlink, Paragraph, RunProps};
++    let p = Presentation::default();
++    let ctx = Ctx::for_slide(&p, &p.slides[0]).unwrap();
++    let red = Some(Fill::solid(ColorRef::rgb(deckcraft_color::Rgba::rgb(255, 0, 0))));
++    let run = |text_color| RunProps {
++        fill: red.clone(),
++        link: Some(Hyperlink {
++            action: Action::Url { url: "https://example.org".into() },
++            tooltip: String::new(),
++            highlight_click: false,
++            sound: None,
++            stop_sound: false,
++            zoom_return: None,
++            text_color,
++        }),
++        ..Default::default()
++    };
++    let drawn = |r: &RunProps| resolve::run(&ctx, &p.slides[0].shapes[0], &Paragraph::default(), r).fill;
++    assert_eq!(drawn(&run(Some(false))), Some(Fill::solid(ColorRef::scheme(SchemeSlot::Hlink))));
++    assert_eq!(drawn(&run(Some(true))), red);
++    assert_eq!(drawn(&run(None)), red);
++    let mut r = run(Some(false));
++    r.set_color(Fill::solid(ColorRef::rgb(deckcraft_color::Rgba::rgb(255, 0, 0))));
++    assert_eq!(drawn(&r), red);
++}
++
+ #[test]
+ fn linked_text_stays_readable_on_accent_filled_shapes_in_builtin_themes() {
+     use crate::text::{Action, Hyperlink};
+@@ -236,6 +268,7 @@ fn linked_text_stays_readable_on_accent_filled_shapes_in_builtin_themes() {
+                 sound: None,
+                 stop_sound: false,
+                 zoom_return: None,
++                text_color: None,
+             }),
+             ..Default::default()
+         };
+@@ -269,6 +302,7 @@ fn other_themes_keep_their_hyperlink_colour_on_any_fill() {
+             sound: None,
+             stop_sound: false,
+             zoom_return: None,
++            text_color: None,
+         }),
+         ..Default::default()
+     };
+@@ -295,6 +329,7 @@ fn a_hyperlink_colour_the_user_picked_is_kept_with_built_in_accents() {
+             sound: None,
+             stop_sound: false,
+             zoom_return: None,
++            text_color: None,
+         }),
+         ..Default::default()
+     };
+@@ -319,6 +354,7 @@ fn linked_text_uses_opaque_highlight_as_its_background() {
+             sound: None,
+             stop_sound: false,
+             zoom_return: None,
++            text_color: None,
+         }),
+         ..Default::default()
+     };
+@@ -343,6 +379,7 @@ fn translucent_highlight_keeps_the_theme_hyperlink_colour() {
+             sound: None,
+             stop_sound: false,
+             zoom_return: None,
++            text_color: None,
+         }),
+         ..Default::default()
+     };
+@@ -380,6 +417,7 @@ fn automatic_hyperlink_ink_rejects_transparent_theme_colours() {
+                     sound: None,
+                     stop_sound: false,
+                     zoom_return: None,
++                    text_color: None,
+                 }),
+                 ..Default::default()
+             };
+diff --git a/crates/model/src/text.rs b/crates/model/src/text.rs
+index 50824d7f..acf1e7aa 100644
+--- a/crates/model/src/text.rs
++++ b/crates/model/src/text.rs
+@@ -478,6 +478,11 @@ pub struct Hyperlink {
+     /// advanced past, go back to the slide with the zoom. Saved to .pptx as a plain slide link.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub zoom_return: Option<crate::SlideId>,
++    /// On a run's link: whether the text keeps its own colour (`ahyp:hlinkClr val="tx"`) or takes the
++    /// theme's hyperlink colour, as PowerPoint draws a coloured run of a file that doesn't say so.
++    /// `None`: a colour on the run is drawn, and saved as the text's own.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub text_color: Option<bool>,
+ }
+ 
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+@@ -569,6 +574,16 @@ impl RunProps {
+     }
+ }
+ 
++impl RunProps {
++    /// Paint the text with `fill`, a link's too.
++    pub fn set_color(&mut self, fill: crate::style::Fill) {
++        self.fill = Some(fill);
++        if let Some(link) = &mut self.link {
++            link.text_color = None;
++        }
++    }
++}
++
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase", tag = "kind")]
+ pub enum RunKind {
+diff --git a/crates/pdf/src/tests.rs b/crates/pdf/src/tests.rs
+index ac9a00b9..bfeaff06 100644
+--- a/crates/pdf/src/tests.rs
++++ b/crates/pdf/src/tests.rs
+@@ -121,7 +121,15 @@ fn text_layer_links_and_bookmarks_survive_serialization() {
+     let last = p.slides[1].id;
+     let slide = Arc::make_mut(&mut p.slides[0]);
+     for (shape, action) in slide.shapes.iter_mut().zip([Action::Url { url: "https://example.com/deck".into() }, Action::Slide { slide: last }]) {
+-        shape.click = Some(Hyperlink { action, tooltip: "Link".into(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None });
++        shape.click = Some(Hyperlink {
++            action,
++            tooltip: "Link".into(),
++            highlight_click: false,
++            sound: None,
++            stop_sound: false,
++            zoom_return: None,
++            text_color: None,
++        });
+     }
+     for text_layer in [true, false] {
+         let bytes = export(&p, &PdfOptions { text_layer, ..opts(PageLayout::Slides) }).unwrap();
+@@ -183,6 +191,7 @@ fn unsafe_url_links_are_not_exported() {
+                 sound: None,
+                 stop_sound: false,
+                 zoom_return: None,
++                text_color: None,
+             }),
+             ..Default::default()
+         })
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index 9d7a42d9..935e5767 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -700,6 +700,7 @@ fn hyperlink_to(h: &dm_text::Hyperlink) -> cd_text::Hyperlink {
+         sound: h.sound.map(media_id_to),
+         stop_sound: h.stop_sound,
+         zoom_return: h.zoom_return.map(slide_id_to),
++        text_color: h.text_color,
+     }
+ }
+ 
+@@ -711,6 +712,7 @@ fn hyperlink_from(h: cd_text::Hyperlink) -> dm_text::Hyperlink {
+         sound: h.sound.map(media_id_from),
+         stop_sound: h.stop_sound,
+         zoom_return: h.zoom_return.map(slide_id_from),
++        text_color: h.text_color,
+     }
+ }
+ 
+diff --git a/crates/pptx/tests/it/corpus.rs b/crates/pptx/tests/it/corpus.rs
+index 4f8a2b00..5086fea5 100644
+--- a/crates/pptx/tests/it/corpus.rs
++++ b/crates/pptx/tests/it/corpus.rs
+@@ -65,6 +65,7 @@ fn talk() -> Presentation {
+                                     sound: None,
+                                     stop_sound: false,
+                                     zoom_return: None,
++                                    text_color: None,
+                                 }),
+                                 ..Default::default()
+                             },
+diff --git a/crates/pptx/tests/it/corpus_elements.rs b/crates/pptx/tests/it/corpus_elements.rs
+index f6bae69a..3a9eebce 100644
+--- a/crates/pptx/tests/it/corpus_elements.rs
++++ b/crates/pptx/tests/it/corpus_elements.rs
+@@ -14,7 +14,7 @@ use deckcraft_model::{Comment, CustomShow, Geom, LayoutType, PhType, Presentatio
+ const CHIME: &[u8] = b"RIFFdeckcraft-chime-WAVEfmt ";
+ 
+ fn link(action: Action) -> Hyperlink {
+-    Hyperlink { action, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None }
++    Hyperlink { action, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None, text_color: None }
+ }
+ 
+ fn box_at(p: &mut Presentation, name: &str, x: f64, y: f64) -> Shape {
+@@ -73,6 +73,7 @@ fn deck() -> Presentation {
+                             sound: None,
+                             stop_sound: false,
+                             zoom_return: None,
++                            text_color: None,
+                         }),
+                         ..Default::default()
+                     },
+@@ -99,6 +100,7 @@ fn deck() -> Presentation {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     a.shapes.push(site);
+ 
+@@ -125,6 +127,7 @@ fn deck() -> Presentation {
+         sound: None,
+         stop_sound: true,
+         zoom_return: None,
++        text_color: None,
+     });
+     a.shapes.push(hover);
+ 
+@@ -137,6 +140,7 @@ fn deck() -> Presentation {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     a.shapes.push(home);
+ 
+@@ -148,6 +152,7 @@ fn deck() -> Presentation {
+         sound: Some(chime),
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     a.shapes.push(board);
+ 
+diff --git a/crates/pptx/tests/it/corpus_kinds.rs b/crates/pptx/tests/it/corpus_kinds.rs
+index b229f3ff..8d8a62bd 100644
+--- a/crates/pptx/tests/it/corpus_kinds.rs
++++ b/crates/pptx/tests/it/corpus_kinds.rs
+@@ -157,6 +157,7 @@ fn sections() -> Presentation {
+                             sound: None,
+                             stop_sound: false,
+                             zoom_return: None,
++                            text_color: None,
+                         }),
+                         ..Default::default()
+                     },
+diff --git a/crates/pptx/tests/it/roundtrip.rs b/crates/pptx/tests/it/roundtrip.rs
+index 00ec5d1f..155a39c6 100644
+--- a/crates/pptx/tests/it/roundtrip.rs
++++ b/crates/pptx/tests/it/roundtrip.rs
+@@ -85,6 +85,7 @@ pub fn rich_deck() -> Presentation {
+                                 sound: None,
+                                 stop_sound: false,
+                                 zoom_return: None,
++                                text_color: None,
+                             }),
+                             ..Default::default()
+                         },
+@@ -165,6 +166,7 @@ pub fn rich_deck() -> Presentation {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     let mut c = shape(&mut p, "Freeform", 450.0, 120.0, 100.0, 100.0);
+     c.geom = Geom::Custom {
+@@ -358,6 +360,7 @@ pub fn rich_deck() -> Presentation {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     let mut eq = shape(&mut p, "Equation", 100.0, 450.0, 300.0, 40.0);
+     eq.text = Some(TextBody {
+diff --git a/crates/render/src/paint.rs b/crates/render/src/paint.rs
+index 93d10bb1..811c32cc 100644
+--- a/crates/render/src/paint.rs
++++ b/crates/render/src/paint.rs
+@@ -190,7 +190,7 @@ pub fn circle_gradient(focus: [f64; 4], bounds: Rect, tile: Rect) -> peniko::Gra
+ /// be decoded (a placeholder box is drawn instead).
+ pub fn picture(ctx: &mut RenderContext, pres: &Presentation, pf: &PictureFill, bounds: Rect, m: Affine, gif_time: Option<f64>) -> bool {
+     let Some(item) = pres.media(pf.media) else {
+-        missing(ctx, bounds);
++        missing(ctx, bounds, m);
+         return false;
+     };
+     let px_scale = crate::scale_of(m);
+@@ -212,7 +212,7 @@ pub fn picture(ctx: &mut RenderContext, pres: &Presentation, pf: &PictureFill, b
+     let want = (dest.width().abs().max(dest.height().abs()) * px_scale).max(1.0);
+     let frame = gif_time.and_then(|t| images::gif_pixmap(&item.data, &pf.adjust, t));
+     let Some(pm) = frame.or_else(|| images::decode_for(&item.data, want, &pf.adjust)) else {
+-        missing(ctx, bounds);
++        missing(ctx, bounds, m);
+         return false;
+     };
+     let (iw, ih) = (pm.width() as f64, pm.height() as f64);
+@@ -349,7 +349,8 @@ fn draw_image(ctx: &mut RenderContext, image: &vello_cpu::Image, iw: f64, ih: f6
+     }
+ }
+ 
+-fn missing(ctx: &mut RenderContext, b: Rect) {
++fn missing(ctx: &mut RenderContext, b: Rect, m: Affine) {
++    ctx.set_transform(m);
+     ctx.set_paint(peniko::Color::from_rgba8(230, 230, 230, 255));
+     ctx.fill_rect(&b);
+     ctx.set_paint(peniko::Color::from_rgba8(160, 160, 160, 255));
+diff --git a/crates/render/src/table.rs b/crates/render/src/table.rs
+index 07d0609a..af7a83ce 100644
+--- a/crates/render/src/table.rs
++++ b/crates/render/src/table.rs
+@@ -139,10 +139,12 @@ fn border_look(ctx: &Ctx, b: &TableBorder) -> (Rgba, f64) {
+ }
+ 
+ /// The definition of a table's style in the presentation. A built-in style is known by its name here
+-/// and by its id in a .pptx, whose own definition of it is the one to follow.
++/// and by its id in a .pptx, whose own definition of it is the one to follow. One of PowerPoint's
++/// that the file doesn't define, and that has no look of its own here, is as PowerPoint has it.
+ pub fn resolve_style<'a>(ctx: &'a Ctx, t: &Table) -> Option<&'a TableStyleDef> {
+     let find = |id: &str| ctx.pres.table_styles.iter().find(|d| d.id.eq_ignore_ascii_case(id));
+-    find(&t.style).or_else(|| find(&deckcraft_model::table::file_style_id(&t.style)))
++    let id = deckcraft_model::table::file_style_id(&t.style);
++    find(&t.style).or_else(|| find(&id)).or_else(|| t.style.starts_with('{').then(|| deckcraft_model::table::builtin_style(&id))?)
+ }
+ 
+ #[allow(dead_code)]
+@@ -292,7 +294,10 @@ pub fn cell_body_with_def(rctx: &Ctx, def: Option<&TableStyleDef>, t: &Table, r:
+     }
+     for p in &mut body.paragraphs {
+         for run in &mut p.runs {
++            // A link keeps the theme's hyperlink colour.
++            let link = run.props.link.as_ref().is_some_and(|l| l.text_color != Some(true));
+             if run.props.fill.is_none()
++                && !link
+                 && let Some(tc) = lk.text
+             {
+                 run.props.fill = Some(Fill::solid(ColorRef::rgb(tc)));
+diff --git a/crates/render/src/tests.rs b/crates/render/src/tests.rs
+index e636cb9f..c031331f 100644
+--- a/crates/render/src/tests.rs
++++ b/crates/render/src/tests.rs
+@@ -1178,6 +1178,7 @@ fn hyperlinks_draw_in_the_hyperlink_colour_underlined() {
+         sound: None,
+         stop_sound: false,
+         zoom_return: None,
++        text_color: None,
+     });
+     let hlink = Some(Fill::solid(ColorRef::scheme(deckcraft_color::SchemeSlot::Hlink)));
+     let red = Some(Fill::solid(ColorRef::rgb(Rgba::rgb(200, 0, 0))));
+@@ -1681,6 +1682,81 @@ fn a_new_table_follows_the_files_definition_of_its_style() {
+     assert_eq!(img.pixel(150, 175)[..3], [255, 0, 0]);
+ }
+ 
++/// The box that stands for a picture that can't be read is where the picture is, whatever was drawn
++/// before it.
++#[test]
++fn an_unreadable_picture_is_marked_in_its_own_place() {
++    use deckcraft_model::style::PictureFill;
++    let mut p = deck_with(vec![]);
++    let media = p.add_media("a.pict", "image/x-pict", vec![0; 600]).expect("media");
++    let picture = |x: f64, w: f64| Shape {
++        id: ShapeId(780),
++        xfrm: Some(Xfrm::new(x, 300.0, w, 60.0)),
++        geom: deckcraft_model::Geom::preset("rect"),
++        fill: Some(Fill::Picture(PictureFill { media, ..Default::default() })),
++        ..Default::default()
++    };
++    std::sync::Arc::make_mut(&mut p.slides[0]).shapes = vec![picture(300.0, 100.0)];
++    let img = render_slide(&p, 0, &RenderOpts { scale: 1.0, ..Default::default() });
++    assert_eq!(img.pixel(350, 310)[..3], [230, 230, 230]);
++    for (x, y) in [(50, 30), (350, 280), (290, 330), (420, 330)] {
++        assert_eq!(img.pixel(x, y)[..3], [255, 255, 255], "{x} {y}");
++    }
++}
++
++/// PowerPoint leaves its own styles out of the file: a table names one by its id alone.
++#[test]
++fn a_table_finds_a_built_in_style_the_file_does_not_define() {
++    let pixel = |style: &str| {
++        let mut t = Table::new(3, 2, 200.0, 50.0);
++        t.style = style.into();
++        let tbl = Shape { id: ShapeId(798), xfrm: Some(Xfrm::new(100.0, 100.0, 200.0, 150.0)), kind: ShapeKind::Table(t), ..Default::default() };
++        let p = deck_with(vec![tbl]);
++        let accent = |s| p.masters[0].theme.colors.get(s);
++        let (header, img) = (accent(deckcraft_color::SchemeSlot::Accent3), render_slide(&p, 0, &RenderOpts { scale: 1.0, ..Default::default() }));
++        (img.pixel(150, 125), [header.r, header.g, header.b])
++    };
++    // Medium Style 1 - Accent 3: its header is the third accent.
++    let (got, accent) = pixel("{1FECB4D8-DB02-4DC6-A0A2-4F2EBAE1DC90}");
++    assert_eq!(got[..3], accent);
++    // One nobody knows is drawn as before.
++    assert_ne!(pixel("{ABCDEF01-2345-4678-9ABC-DEF012345678}").0[..3], accent);
++}
++
++/// A linked word in a table is a link first; the style colours the rest of the text.
++#[test]
++fn a_link_in_a_table_keeps_the_link_colour() {
++    use deckcraft_model::text::{Action, Hyperlink};
++    let render = |text_color: Option<bool>| {
++        let mut t = Table::new(1, 1, 300.0, 80.0);
++        let mut body = TextBody::from_text("HHHHHHHH");
++        body.paragraphs[0].runs[0].props.size = Some(40.0);
++        body.paragraphs[0].runs[0].props.link = Some(Hyperlink {
++            action: Action::NextSlide,
++            tooltip: String::new(),
++            highlight_click: false,
++            sound: None,
++            stop_sound: false,
++            zoom_return: None,
++            text_color,
++        });
++        t.cell_mut(0, 0).unwrap().text = body;
++        let tbl = Shape { id: ShapeId(799), xfrm: Some(Xfrm::new(100.0, 100.0, 300.0, 80.0)), kind: ShapeKind::Table(t), ..Default::default() };
++        let mut p = deck_with(vec![tbl]);
++        std::sync::Arc::make_mut(&mut p.masters[0]).theme.colors.set(deckcraft_color::SchemeSlot::Hlink, Rgba::rgb(255, 0, 0));
++        let img = render_slide(&p, 0, &RenderOpts { scale: 1.0, ..Default::default() });
++        (100..180)
++            .flat_map(|y| (100..400).map(move |x| (x, y)))
++            .filter(|(x, y)| {
++                let [r, g, b, _] = img.pixel(*x, *y);
++                r > 220 && g < 30 && b < 30
++            })
++            .count()
++    };
++    assert!(render(None) > 200 && render(Some(false)) > 200);
++    assert_eq!(render(Some(true)), 0);
++}
++
+ #[test]
+ fn a_table_fill_shows_behind_cells_without_their_own() {
+     // `a:tblPr` solidFill (tdf#127237): cells with no fill show the table's blue.
+@@ -2967,8 +3043,15 @@ fn east_asian_vertical_text_stands_ideographs_upright() {
+ #[test]
+ fn placed_shapes_give_the_click_boxes_of_a_slide_in_drawing_order() {
+     use deckcraft_model::text::{Action, Hyperlink};
+-    let link =
+-        Hyperlink { action: Action::NextSlide, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None };
++    let link = Hyperlink {
++        action: Action::NextSlide,
++        tooltip: String::new(),
++        highlight_click: false,
++        sound: None,
++        stop_sound: false,
++        zoom_return: None,
++        text_color: None,
++    };
+     let rect = |id: u32, x: f64, click: Option<Hyperlink>| Shape {
+         id: ShapeId(id),
+         xfrm: Some(Xfrm::new(x, 50.0, 100.0, 40.0)),
+@@ -3015,6 +3098,7 @@ fn a_text_hyperlink_belongs_to_the_shape_that_holds_the_text() {
+             sound: None,
+             stop_sound: false,
+             zoom_return: None,
++            text_color: None,
+         });
+     }
+     let sh = Shape { id: ShapeId(7), xfrm: Some(Xfrm::new(100.0, 100.0, 300.0, 60.0)), text: Some(body), ..Default::default() };
+diff --git a/crates/ui-egui/src/dialogs/tests.rs b/crates/ui-egui/src/dialogs/tests.rs
+index 2bd8b52d..d8bc52ca 100644
+--- a/crates/ui-egui/src/dialogs/tests.rs
++++ b/crates/ui-egui/src/dialogs/tests.rs
+@@ -13,7 +13,7 @@ use super::{common_click, current_link_of, link_covering};
+ use crate::{Services, SlideApp};
+ 
+ fn link(action: Action, tip: &str) -> Hyperlink {
+-    Hyperlink { action, tooltip: tip.into(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None }
++    Hyperlink { action, tooltip: tip.into(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None, text_color: None }
+ }
+ 
+ fn url(address: &str, tip: &str) -> Hyperlink {
