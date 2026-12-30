@@ -46,7 +46,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/chart-category-levels` | Los nombres de las categorías en varios niveles, que se corrían de sitio si faltaba uno | craft-libs |
 | `fix/pptx-chart-shapes` | Los textos y flechas puestos encima de un gráfico, que no se veían (va encima de `fix/pptx-diagram-layout`) | craft-libs y deckcraft |
 | `fix/bar-series-order` | El orden de las series en las barras horizontales y en la leyenda de al lado | deckcraft |
-| espera a deckcraft 255 y 2828 | Los gráficos dibujados como dice su archivo: relieve, porciones separadas, colores, sitio y letra de cada parte, etiquetas, trazos y niveles de categorías | deckcraft |
+| espera a deckcraft 255 y 2828 | Los gráficos dibujados como dice su archivo: relieve, porciones separadas, colores, sitio, letra y fuente de cada parte, etiquetas, trazos y niveles de categorías | deckcraft |
 | `fix/unchanged-chart` | Los gráficos sin tocar, que a veces se escribían de nuevo sin sus degradados o su idioma | deckcraft |
 | `fix/spelling-units` | La ortografía: ni letras sueltas ni unidades tras un número («20 m») son faltas, y ninguna sugerencia está vacía | deckcraft |
 | `fix/colour-gamma` | Los degradados de PowerPoint 97 a 2003, que salían más claros y perdían su `gamma` al guardar | craft-libs |
