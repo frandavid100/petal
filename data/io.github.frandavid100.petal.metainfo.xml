@@ -58,8 +58,8 @@
     <release version="0.1.0-alpha.5" date="2026-12-30" type="development">
       <description>
         <ul>
-          <li>A damaged or malicious file can no longer freeze Petal or use up the memory when you open it. It affected files with SmartArt or with drawings on a chart, and it is a good reason to update.</li>
-          <li xml:lang="es">Un archivo dañado o malicioso ya no puede bloquear Petal ni agotar la memoria al abrirlo. Pasaba en archivos con SmartArt o con dibujos sobre un gráfico, y es un buen motivo para actualizar.</li>
+          <li>Fixes several cases where a damaged or malicious file, with SmartArt or with drawings on a chart, froze Petal or used up the memory when opened. Files with enormous texts, or the same SmartArt many times, can still keep it busy for minutes.</li>
+          <li xml:lang="es">Corrige varios casos en los que un archivo dañado o malicioso, con SmartArt o con dibujos sobre un gráfico, bloqueaba Petal o agotaba la memoria al abrirlo. Los archivos con textos enormes, o con el mismo SmartArt muchas veces, aún pueden tenerlo ocupado varios minutos.</li>
           <li>The text in charts uses the font that the file asks for.</li>
           <li xml:lang="es">Los textos de los gráficos usan el tipo de letra que pide el archivo.</li>
         </ul>
