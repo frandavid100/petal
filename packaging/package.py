@@ -176,6 +176,10 @@ def mac(common):
              "CFBundleExecutable": "petal", "CFBundleIconFile": "Petal", "CFBundlePackageType": "APPL",
              "CFBundleShortVersionString": VERSION.split("-")[0], "CFBundleVersion": str(SEQUENCE),
              "CFBundleDevelopmentRegion": "en", "CFBundleLocalizations": ["en", "es"],
+             "CFBundleDocumentTypes": [
+                 {"CFBundleTypeName": name, "CFBundleTypeRole": role, "LSHandlerRank": "Alternate",
+                  "CFBundleTypeExtensions": extensions, "LSItemContentTypes": types}
+                 for name, role, extensions, types in PRESENTATIONS],
              "LSMinimumSystemVersion": "15.0", "NSHighResolutionCapable": True,
              "NSHumanReadableCopyright": "David Prieto. GPL-3.0-or-later"}
     (contents / "Info.plist").write_bytes(plistlib.dumps(about))
@@ -196,6 +200,16 @@ def mac(common):
     shutil.rmtree(disk)
 
 
+# Lo que abre Petal (`is_presentation`, en src/files.rs), para que el Finder la ofrezca en «Abrir
+# con». Como alternativa: no quita el sitio a la aplicación que ya abra esos archivos.
+OPEN, OLD = "org.openxmlformats.presentationml", "com.microsoft.powerpoint"
+PRESENTATIONS = [
+    ("PowerPoint presentation", "Editor", ["pptx", "potx", "ppsx"],
+     [f"{OPEN}.presentation", f"{OPEN}.template", f"{OPEN}.slideshow"]),
+    # Petal los abre, pero guarda en pptx.
+    ("PowerPoint presentation with macros", "Viewer", ["pptm"], [f"{OPEN}.presentation.macroenabled"]),
+    ("Older PowerPoint presentation", "Viewer", ["ppt", "pot", "pps"], [f"{OLD}.ppt", f"{OLD}.pot", f"{OLD}.pps"]),
+]
 FFMPEG = pathlib.Path(sys.argv[2]).resolve()
 VERSION = re.search(r'^version = "(.+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 VERSION += f"-{'macos' if MAC else 'windows'}.{SEQUENCE}"
