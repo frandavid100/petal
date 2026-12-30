@@ -1,0 +1,23 @@
+# De un solo uso: añade a la 0.1.0-alpha.4 publicada los paquetes para ARM ya probados. No va a main.
+name: Subir ARM a la alpha.4
+on:
+  push:
+    branches: [arm-alpha4]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  subir:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh run download 52705266862 --name petal-flatpak-aarch64 --dir dist
+          cd dist
+          sha256sum --check SHA256SUMS
+          rm SHA256SUMS
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          ls -l
+          gh release upload v0.1.0-alpha.4 *
