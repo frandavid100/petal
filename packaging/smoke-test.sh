@@ -89,10 +89,24 @@ fi
 # Archivos hechos a propósito para bloquear la app o agotar la memoria. El nombre sale en el
 # título cuando la presentación se ha abierto; la 0.1.0-alpha.4 no llegaba.
 tar -xJf "$(dirname "$0")/hostile.tar.xz" -C "$folder"
-for name in smartart-bucles smartart-texto dibujos-sobre-graficos; do
+# Y después tiene que acabar de dibujarla: con la 0.1.0-alpha.5, dos de ellas tardaban minutos.
+busy() { ps -C petal -o cputimes= | awk '{ total += $1 } END { print total + 0 }'; }
+idle() {
+  local before now
+  before=$(busy)
+  for _ in $(seq 15); do
+    sleep 4
+    now=$(busy)
+    [ $((now - before)) -le 1 ] && return
+    before=$now
+  done
+  return 1
+}
+for name in smartart-bucles smartart-texto smartart-repetido texto-enorme dibujos-sobre-graficos; do
   start "$folder/$name.pptx"
   timeout 30 sh -c "until xdotool search --onlyvisible --class petal getwindowname 2>/dev/null | grep -q '^$name'; do sleep 1; done" \
     || { echo "Petal no abre $name"; exit 1; }
+  idle || { echo "Petal no acaba de dibujar $name"; exit 1; }
   echo "Abierto: $name"
   flatpak kill "$id"
   sleep 2
