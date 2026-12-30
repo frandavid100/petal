@@ -57,7 +57,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/unreadable-picture-box` | El recuadro de una imagen que no se puede leer, que tapaba la diapositiva | deckcraft |
 | `fix/stacked-areas` | Las áreas apiladas, que tapaban las de debajo | deckcraft |
 | espera a deckcraft 255 y 2828 | En los gráficos: colores automáticos, degradados, eje de valores invertido y tamaño del título | deckcraft |
-| sin proponer | El texto que se dibuja: medio millón de letras por diapositiva como mucho, para que un archivo pequeño con un texto sin fin no bloquee la app. No cambia lo que se guarda | deckcraft |
+| `fix/text-shown-limit` | El texto que se dibuja: medio millón de letras por diapositiva como mucho, para que un archivo pequeño con un texto sin fin no bloquee la app. No cambia lo que se guarda | deckcraft |
 | por añadir a `fix/compare-pptx` | Comparar: los saltos de línea del XML de un gráfico no son un cambio | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
