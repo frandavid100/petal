@@ -62,6 +62,16 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-alpha.5" date="2026-12-30" type="development">
+      <description>
+        <ul>
+          <li>Fixes several cases where a damaged or malicious file, with SmartArt or with drawings on a chart, froze Petal or used up the memory when opened. Files with enormous texts, or the same SmartArt many times, can still keep it busy for minutes.</li>
+          <li xml:lang="es">Corrige varios casos en los que un archivo dañado o malicioso, con SmartArt o con dibujos sobre un gráfico, bloqueaba Petal o agotaba la memoria al abrirlo. Los archivos con textos enormes, o con el mismo SmartArt muchas veces, aún pueden tenerlo ocupado varios minutos.</li>
+          <li>The text in charts uses the font that the file asks for.</li>
+          <li xml:lang="es">Los textos de los gráficos usan el tipo de letra que pide el archivo.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-alpha.4" date="2026-12-30" type="development">
       <description>
         <ul>

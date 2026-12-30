@@ -8,3 +8,8 @@ xdotool search --class petal getwindowclassname 2>/dev/null | sort -u
 if [ -f ../prueba/pasos.sh ]; then . ../prueba/pasos.sh; fi
 flatpak kill $id; sleep 2
 grep -v -i "dconf\|portal" app.log | head -30
+# Los archivos que bloqueaban la alpha.4.
+tar -xJf ../prueba/hostile.tar.xz -C ~/Documentos
+for f in smartart-bucles smartart-texto dibujos-sobre-graficos; do
+  abrir $f; echo "TITULO $(xdotool search --onlyvisible --class petal getwindowname)"; flatpak kill $id; sleep 2
+done
