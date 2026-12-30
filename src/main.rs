@@ -112,6 +112,7 @@ fn main() -> glib::ExitCode {
         let quit = gio::SimpleAction::new("quit", None);
         quit.connect_activate(|_, _| {
             glib::spawn_future_local(window::Window::quit());
+            platform::wake();
         });
         app.add_action(&quit);
         if cfg!(target_os = "macos") {
@@ -134,6 +135,7 @@ fn main() -> glib::ExitCode {
         let window = window::Window::active(app);
         window.window.present();
         window.open(list.iter().filter_map(|f| f.path()).collect());
+        platform::wake();
     });
     // Lo usan las pruebas de los paquetes.
     let args: Vec<_> = std::env::args_os().collect();

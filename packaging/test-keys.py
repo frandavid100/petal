@@ -145,7 +145,7 @@ if MAC:
     time.sleep(1)
     leave()
     capture("salir")
-    asks = app.poll() is None and len(texts(deck)) == 2
+    asks = app.poll() is None and len(texts(deck)) == 2  # Que se ve la pregunta lo dice lo siguiente: si no, Escape no la cierra.
     print(f"salir pregunta antes: {'bien' if asks else 'MAL'}", flush=True)
     press("Escape")
     check("cancelar la salida y guardar", [["uno dos tres x"] * 2, [""], [""]])
