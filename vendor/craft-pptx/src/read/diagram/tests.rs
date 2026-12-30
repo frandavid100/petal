@@ -94,6 +94,28 @@ fn colours_run_along_a_diagram_as_its_colour_part_says() {
     assert_eq!(tints("repeat"), [0, 60_000, 0, 60_000]);
 }
 
+/// The author's own fill, outline and form are kept on the point of the document, not on the one
+/// that shows it.
+#[test]
+fn a_shape_wears_what_its_author_gave_the_text_it_shows() {
+    let lo = layout(&format!(
+        r#"<dgm:alg type="lin"/><dgm:shape/><dgm:constrLst><dgm:constr type="w" for="ch" forName="box" refType="w"/></dgm:constrLst>{BOX}"#
+    ));
+    let mut d = data(&["One", "Two"], &ROW);
+    let own = parse(&format!(
+        r#"<dgm:spPr {D}><a:prstGeom prst="hexagon"/><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:ln w="38100"><a:noFill/></a:ln></dgm:spPr>"#
+    ));
+    let list = d.elements_mut().find(|e| e.local() == "ptLst").unwrap();
+    list.elements_mut().find(|p| p.attr_local("modelId") == Some("n0")).unwrap().push(own);
+    let got = draw(&d, &lo, 250.0, 200.0);
+    let xml = |k: usize| shape::shape(&got[k], None, None).to_xml();
+    let (first, second) = (xml(0), xml(1));
+    for part in ["FF0000", "hexagon", "38100"] {
+        assert!(first.contains(part), "{part}: {first}");
+        assert!(!second.contains(part), "{part}: {second}");
+    }
+}
+
 #[test]
 fn odd_layouts_end() {
     // A node that is its own loop, sizes without end and a frame of nothing.

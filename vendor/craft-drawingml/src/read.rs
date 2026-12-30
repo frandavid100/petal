@@ -561,6 +561,7 @@ pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
         stop_sound: h.attr_local("endSnd").and_then(value::to_bool).unwrap_or(false),
         sound: h.child(Local("snd")).and_then(|s| media_ref(src, s)),
         zoom_return: None,
+        text_color: None,
     })
 }
 
@@ -616,6 +617,15 @@ pub fn rpr(src: &mut dyn Source, r: &El) -> RunProps {
             "hlinkMouseOver" => p.hover = hyperlink(src, e),
             _ => {}
         }
+    }
+    // PowerPoint draws a link in the theme's hyperlink colour, whatever the run says, unless the
+    // link says that the text keeps its own.
+    if let Some(l) = &mut p.link {
+        let own = r.child(Local("hlinkClick")).is_some_and(|h| {
+            h.child(Local("extLst"))
+                .is_some_and(|x| x.elements().filter_map(|e| e.child(Local("hlinkClr"))).any(|c| c.attr_local("val") == Some("tx")))
+        });
+        l.text_color = (own || p.fill.is_some()).then_some(own);
     }
     p
 }

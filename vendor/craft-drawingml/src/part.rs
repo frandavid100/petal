@@ -179,6 +179,41 @@ mod tests {
         assert_eq!(w.finish(), r#"<a:hlinkClick r:id="rId1" action="ppaction://hlinksldjump"/>"#);
     }
 
+    /// A coloured link is drawn in the theme's colour unless the file says the text keeps its own,
+    /// and either way that is what is written back.
+    #[test]
+    fn a_link_says_whether_its_text_keeps_its_colour() {
+        let round = |fill: &str, ext: &str| {
+            let xml = format!(r#"<a:rPr xmlns:a="A" xmlns:r="R">{fill}<a:hlinkClick r:id="rId2">{ext}</a:hlinkClick></a:rPr>"#);
+            let p = crate::read::rpr(&mut Part::new(), &parse(xml.as_bytes()).unwrap());
+            let mut w = craft_xml::Writer::new();
+            crate::write::rpr(&mut w, &mut Part::new(), "a:rPr", &p);
+            (p, w.finish())
+        };
+        let ext = |v: &str| {
+            format!(
+                r#"<a:extLst><a:ext uri="{{A12FA001-AC4F-418D-AE19-62706E023703}}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="{v}"/></a:ext></a:extLst>"#
+            )
+        };
+        let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+        let kept = |p: &crate::text::RunProps| p.link.as_ref().unwrap().text_color;
+        let (own, out) = round(red, &ext("tx"));
+        assert_eq!(kept(&own), Some(true));
+        assert!(out.contains(&ext("tx")), "{out}");
+        for theme in [String::new(), ext("hlink")] {
+            let (p, out) = round(red, &theme);
+            assert_eq!(kept(&p), Some(false));
+            assert!(!out.contains("hlinkClr"), "{out}");
+        }
+        assert_eq!(kept(&round("", "").0), None);
+        // A colour given to the link later is the text's own.
+        let mut p = own;
+        p.link.as_mut().unwrap().text_color = None;
+        let mut w = craft_xml::Writer::new();
+        crate::write::rpr(&mut w, &mut Part::new(), "a:rPr", &p);
+        assert!(w.finish().contains("hlinkClr"));
+    }
+
     /// A click that does nothing still keeps the slide show from moving on.
     #[test]
     fn a_link_that_does_nothing_stays() {

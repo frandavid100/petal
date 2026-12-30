@@ -156,13 +156,35 @@ fn drawn_path(d: &Drawn) -> El {
         .with_child(el("a:pathLst").with_child(path))
 }
 
-fn shape(d: &Drawn, colours: Option<&El>, styles: Option<&El>) -> El {
+/// What the author gave this shape: the first fill, outline, geometry… of its own point and of
+/// those it stands for.
+fn given(d: &Drawn) -> El {
+    let kind = |e: &El| match e.local() {
+        "noFill" | "solidFill" | "gradFill" | "blipFill" | "pattFill" | "grpFill" => "fill",
+        "effectLst" | "effectDag" => "effect",
+        "prstGeom" | "custGeom" => "geometry",
+        "xfrm" => "xfrm",
+        "ln" => "ln",
+        "scene3d" => "scene3d",
+        "sp3d" => "sp3d",
+        _ => "",
+    };
+    let mut out = el("dsp:spPr");
+    for e in std::iter::once(&d.point).chain(&d.shows).filter_map(|p| p.child(Local("spPr"))).flat_map(|p| p.elements()) {
+        if !kind(e).is_empty() && !out.elements().any(|o| kind(o) == kind(e)) {
+            out.push(e.clone());
+        }
+    }
+    out
+}
+
+pub(super) fn shape(d: &Drawn, colours: Option<&El>, styles: Option<&El>) -> El {
     let set = d.point.child(Local("prSet"));
     let int = |a: &str| set.and_then(|s| s.attr_local(a)).and_then(value::to_u32_lossy).unwrap_or(0) as usize;
     let (at, of) = (int("presStyleIdx"), int("presStyleCnt"));
     let of_list = |l: &str| colour(colours, &d.style, l, at, of);
-    let own = d.point.child(Local("spPr"));
-    let has = |n: &str| own.and_then(|o| o.child(Local(n)));
+    let own = given(d);
+    let has = |n: &str| own.child(Local(n));
 
     let mut pr = el("dsp:spPr").with_child(xfrm(d.x, d.y, d.w, d.h, d.rot));
     if !d.path.is_empty() {
@@ -180,7 +202,7 @@ fn shape(d: &Drawn, colours: Option<&El>, styles: Option<&El>) -> El {
         pr.push(el("a:ln").with_child(el("a:noFill")));
     } else {
         // What the author gave this shape, over the style.
-        for e in own.into_iter().flat_map(|o| o.elements()).filter(|e| !matches!(e.local(), "xfrm" | "prstGeom" | "custGeom" | "ln")) {
+        for e in own.elements().filter(|e| !matches!(e.local(), "xfrm" | "prstGeom" | "custGeom" | "ln")) {
             pr.push(e.clone());
         }
         let mut ln = has("ln").cloned();
@@ -211,7 +233,7 @@ fn shape(d: &Drawn, colours: Option<&El>, styles: Option<&El>) -> El {
     let mut out = sp().with_child(pr);
 
     // The style, in the colours of the diagram.
-    let own_style = d.point.child(Local("style"));
+    let own_style = std::iter::once(&d.point).chain(&d.shows).find_map(|p| p.child(Local("style")).filter(|s| s.elements().next().is_some()));
     let of_style =
         |n: &str| own_style.and_then(|s| s.child(Local(n))).or_else(|| label.and_then(|l| l.child(Local("style"))).and_then(|s| s.child(Local(n))));
     let mut style = el("dsp:style");

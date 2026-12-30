@@ -10,10 +10,10 @@ description = "Presentaciones para GNOME, sobre el motor de DeckCraft"
 [dependencies]
 # La revisión 28d8cb94 de storytold/deckcraft, la estudiada con archivos reales, con nuestros
 # arreglos (rama petal de la copia): patches/README.md.
-deckcraft-engine = { git = "https://github.com/frandavid100/deckcraft", rev = "f267121efb6b840af118ca4d563c52fa7969dbe7" }
-deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "f267121efb6b840af118ca4d563c52fa7969dbe7" }
-deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "f267121efb6b840af118ca4d563c52fa7969dbe7" }
-deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "f267121efb6b840af118ca4d563c52fa7969dbe7" }
+deckcraft-engine = { git = "https://github.com/frandavid100/deckcraft", rev = "ec2d491af3ec5c3212582321b1a919306fd3160f" }
+deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "ec2d491af3ec5c3212582321b1a919306fd3160f" }
+deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "ec2d491af3ec5c3212582321b1a919306fd3160f" }
+deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "ec2d491af3ec5c3212582321b1a919306fd3160f" }
 # Las piezas comunes a Leaf, Stem y Petal.
 posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "a2ddd197fb244225eabb1ddd04a1bd2a39a5c2a0" }
 serde_json = "1"

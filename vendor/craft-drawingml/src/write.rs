@@ -470,13 +470,23 @@ pub fn hyperlink(w: &mut Writer, out: &mut dyn Sink, tag: &str, h: &Hyperlink) {
         .t("highlightClick", h.highlight_click)
         .t("endSnd", h.stop_sound);
     let sound = h.sound.and_then(|id| out.media_rel(id, "audio").map(|rid| (rid, id)));
-    let Some((sound_rid, sound_id)) = sound else {
+    let own_color = h.text_color == Some(true);
+    if sound.is_none() && !own_color {
         w.tag(tag).list(attrs).empty();
         return;
-    };
+    }
     w.tag(tag).list(attrs).open();
-    let name = out.media_name(sound_id).map(|n| sound_label(&n)).unwrap_or_else(|| "sound.wav".into());
-    w.tag("a:snd").attr("r:embed", sound_rid).attr("name", name).empty();
+    if let Some((rid, id)) = sound {
+        let name = out.media_name(id).map(|n| sound_label(&n)).unwrap_or_else(|| "sound.wav".into());
+        w.tag("a:snd").attr("r:embed", rid).attr("name", name).empty();
+    }
+    if own_color {
+        w.open("a:extLst", &[]);
+        w.open("a:ext", &[("uri", "{A12FA001-AC4F-418D-AE19-62706E023703}")]);
+        w.tag("ahyp:hlinkClr").attr("xmlns:ahyp", "http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor").attr("val", "tx").empty();
+        w.close();
+        w.close();
+    }
     w.close();
 }
 
@@ -762,7 +772,8 @@ pub fn rpr(w: &mut Writer, out: &mut dyn Sink, tag: &str, r: &RunProps) {
     typeface(w, "a:cs", &r.font_cs);
     typeface(w, "a:sym", &r.font_sym);
     if let Some(h) = &r.link {
-        hyperlink(w, out, "a:hlinkClick", h);
+        let text_color = h.text_color.unwrap_or(r.fill.is_some());
+        hyperlink(w, out, "a:hlinkClick", &Hyperlink { text_color: text_color.then_some(true), ..h.clone() });
     }
     // Schema order: hlinkClick, hlinkMouseOver.
     if let Some(h) = &r.hover {

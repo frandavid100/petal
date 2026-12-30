@@ -1,0 +1,132 @@
+diff --git a/crates/drawingml/src/part.rs b/crates/drawingml/src/part.rs
+index 31d85de..f9ca759 100644
+--- a/crates/drawingml/src/part.rs
++++ b/crates/drawingml/src/part.rs
+@@ -179,6 +179,41 @@ mod tests {
+         assert_eq!(w.finish(), r#"<a:hlinkClick r:id="rId1" action="ppaction://hlinksldjump"/>"#);
+     }
+ 
++    /// A coloured link is drawn in the theme's colour unless the file says the text keeps its own,
++    /// and either way that is what is written back.
++    #[test]
++    fn a_link_says_whether_its_text_keeps_its_colour() {
++        let round = |fill: &str, ext: &str| {
++            let xml = format!(r#"<a:rPr xmlns:a="A" xmlns:r="R">{fill}<a:hlinkClick r:id="rId2">{ext}</a:hlinkClick></a:rPr>"#);
++            let p = crate::read::rpr(&mut Part::new(), &parse(xml.as_bytes()).unwrap());
++            let mut w = craft_xml::Writer::new();
++            crate::write::rpr(&mut w, &mut Part::new(), "a:rPr", &p);
++            (p, w.finish())
++        };
++        let ext = |v: &str| {
++            format!(
++                r#"<a:extLst><a:ext uri="{{A12FA001-AC4F-418D-AE19-62706E023703}}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="{v}"/></a:ext></a:extLst>"#
++            )
++        };
++        let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
++        let kept = |p: &crate::text::RunProps| p.link.as_ref().unwrap().text_color;
++        let (own, out) = round(red, &ext("tx"));
++        assert_eq!(kept(&own), Some(true));
++        assert!(out.contains(&ext("tx")), "{out}");
++        for theme in [String::new(), ext("hlink")] {
++            let (p, out) = round(red, &theme);
++            assert_eq!(kept(&p), Some(false));
++            assert!(!out.contains("hlinkClr"), "{out}");
++        }
++        assert_eq!(kept(&round("", "").0), None);
++        // A colour given to the link later is the text's own.
++        let mut p = own;
++        p.link.as_mut().unwrap().text_color = None;
++        let mut w = craft_xml::Writer::new();
++        crate::write::rpr(&mut w, &mut Part::new(), "a:rPr", &p);
++        assert!(w.finish().contains("hlinkClr"));
++    }
++
+     /// A click that does nothing still keeps the slide show from moving on.
+     #[test]
+     fn a_link_that_does_nothing_stays() {
+diff --git a/crates/drawingml/src/read.rs b/crates/drawingml/src/read.rs
+index 24ae633..b88af0b 100644
+--- a/crates/drawingml/src/read.rs
++++ b/crates/drawingml/src/read.rs
+@@ -561,6 +561,7 @@ pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
+         stop_sound: h.attr_local("endSnd").and_then(value::to_bool).unwrap_or(false),
+         sound: h.child(Local("snd")).and_then(|s| media_ref(src, s)),
+         zoom_return: None,
++        text_color: None,
+     })
+ }
+ 
+@@ -617,6 +618,15 @@ pub fn rpr(src: &mut dyn Source, r: &El) -> RunProps {
+             _ => {}
+         }
+     }
++    // PowerPoint draws a link in the theme's hyperlink colour, whatever the run says, unless the
++    // link says that the text keeps its own.
++    if let Some(l) = &mut p.link {
++        let own = r.child(Local("hlinkClick")).is_some_and(|h| {
++            h.child(Local("extLst"))
++                .is_some_and(|x| x.elements().filter_map(|e| e.child(Local("hlinkClr"))).any(|c| c.attr_local("val") == Some("tx")))
++        });
++        l.text_color = (own || p.fill.is_some()).then_some(own);
++    }
+     p
+ }
+ 
+diff --git a/crates/drawingml/src/text.rs b/crates/drawingml/src/text.rs
+index c414fde..da91601 100644
+--- a/crates/drawingml/src/text.rs
++++ b/crates/drawingml/src/text.rs
+@@ -478,6 +478,11 @@ pub struct Hyperlink {
+     /// advanced past, go back to the slide with the zoom. Saved to .pptx as a plain slide link.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub zoom_return: Option<crate::SlideId>,
++    /// On a run's link: whether the text keeps its own colour (`ahyp:hlinkClr val="tx"`) or takes the
++    /// theme's hyperlink colour, as PowerPoint draws a coloured run of a file that doesn't say so.
++    /// `None`: a colour on the run is drawn, and saved as the text's own.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub text_color: Option<bool>,
+ }
+ 
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+diff --git a/crates/drawingml/src/write.rs b/crates/drawingml/src/write.rs
+index 3141bb8..2b4d2a8 100644
+--- a/crates/drawingml/src/write.rs
++++ b/crates/drawingml/src/write.rs
+@@ -470,13 +470,23 @@ pub fn hyperlink(w: &mut Writer, out: &mut dyn Sink, tag: &str, h: &Hyperlink) {
+         .t("highlightClick", h.highlight_click)
+         .t("endSnd", h.stop_sound);
+     let sound = h.sound.and_then(|id| out.media_rel(id, "audio").map(|rid| (rid, id)));
+-    let Some((sound_rid, sound_id)) = sound else {
++    let own_color = h.text_color == Some(true);
++    if sound.is_none() && !own_color {
+         w.tag(tag).list(attrs).empty();
+         return;
+-    };
++    }
+     w.tag(tag).list(attrs).open();
+-    let name = out.media_name(sound_id).map(|n| sound_label(&n)).unwrap_or_else(|| "sound.wav".into());
+-    w.tag("a:snd").attr("r:embed", sound_rid).attr("name", name).empty();
++    if let Some((rid, id)) = sound {
++        let name = out.media_name(id).map(|n| sound_label(&n)).unwrap_or_else(|| "sound.wav".into());
++        w.tag("a:snd").attr("r:embed", rid).attr("name", name).empty();
++    }
++    if own_color {
++        w.open("a:extLst", &[]);
++        w.open("a:ext", &[("uri", "{A12FA001-AC4F-418D-AE19-62706E023703}")]);
++        w.tag("ahyp:hlinkClr").attr("xmlns:ahyp", "http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor").attr("val", "tx").empty();
++        w.close();
++        w.close();
++    }
+     w.close();
+ }
+ 
+@@ -762,7 +772,8 @@ pub fn rpr(w: &mut Writer, out: &mut dyn Sink, tag: &str, r: &RunProps) {
+     typeface(w, "a:cs", &r.font_cs);
+     typeface(w, "a:sym", &r.font_sym);
+     if let Some(h) = &r.link {
+-        hyperlink(w, out, "a:hlinkClick", h);
++        let text_color = h.text_color.unwrap_or(r.fill.is_some());
++        hyperlink(w, out, "a:hlinkClick", &Hyperlink { text_color: text_color.then_some(true), ..h.clone() });
+     }
+     // Schema order: hlinkClick, hlinkMouseOver.
+     if let Some(h) = &r.hover {

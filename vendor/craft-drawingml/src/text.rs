@@ -478,6 +478,11 @@ pub struct Hyperlink {
     /// advanced past, go back to the slide with the zoom. Saved to .pptx as a plain slide link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom_return: Option<crate::SlideId>,
+    /// On a run's link: whether the text keeps its own colour (`ahyp:hlinkClr val="tx"`) or takes the
+    /// theme's hyperlink colour, as PowerPoint draws a coloured run of a file that doesn't say so.
+    /// `None`: a colour on the run is drawn, and saved as the text's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
