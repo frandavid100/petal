@@ -1,26 +1,19 @@
-# Compila, prueba y prepara un Flatpak de prueba. No publica nada: el paquete queda como
-# artefacto de la ejecución.
-name: Petal
+# De un solo uso: el paquete para ARM de la 0.1.0-alpha.4, con el código de su etiqueta. No va a main.
+name: ARM de la alpha.4
 on:
   push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+    branches: [arm-alpha4]
 permissions:
   contents: read
-concurrency:
-  group: petal-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  flatpak:
-    runs-on: ubuntu-24.04
+  arm:
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with: { ref: v0.1.0-alpha.4 }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
       - name: Dependencias
         run: |
           sudo apt-get update
@@ -30,12 +23,12 @@ jobs:
             fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter
       - name: Compilar
         run: cargo build --release --locked --bin petal --example media
-      - name: Metadatos
-        run: |
-          desktop-file-validate data/*.desktop
-          appstreamcli validate --no-net data/*.metainfo.xml
       - name: Flatpak
-        run: bash packaging/build-bundle.sh target/release/petal
+        run: |
+          bash packaging/build-bundle.sh target/release/petal
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with: { name: petal-flatpak-aarch64, path: dist/ }
       - name: Usar el Flatpak
         run: |
           flatpak --user install -y --noninteractive dist/*.flatpak
@@ -46,19 +39,8 @@ jobs:
           bash packaging/samples.sh muestras
           xvfb-run -a dbus-run-session -- flatpak run --filesystem="$PWD" --env=GSK_RENDERER=cairo \
             --command="$PWD/target/release/examples/media" io.github.frandavid100.petal "$PWD"/muestras/*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: petal-flatpak
-          path: dist/
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: captura
-          path: dist-captura.png
-          if-no-files-found: ignore
       - name: Pruebas
         run: cargo test --release --locked
-      - name: Pruebas de los arreglos del motor
-        run: |
-          cargo test --manifest-path vendor/craft-pptx/Cargo.toml
-          cargo test --manifest-path vendor/craft-drawingml/Cargo.toml --lib
+      - name: Fotos
+        if: always()
+        run: for f in dist-captura*.png; do convert "$f" -resize 900x -quality 60 f.jpg; echo "FOTO $f $(base64 -w0 f.jpg)"; done
