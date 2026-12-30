@@ -1,0 +1,972 @@
+diff --git a/crates/model/src/chart_look.rs b/crates/model/src/chart_look.rs
+index 4bc1ee7c..8cdfd0c8 100644
+--- a/crates/model/src/chart_look.rs
++++ b/crates/model/src/chart_look.rs
+@@ -28,13 +28,26 @@ pub struct TextLook {
+     pub size: Option<f64>,
+     pub bold: Option<bool>,
+     pub color: Option<ColorRef>,
++    pub italic: Option<bool>,
++    /// Latin, East Asian and complex script families, or references to the theme's.
++    pub font: Option<String>,
++    pub font_ea: Option<String>,
++    pub font_cs: Option<String>,
+ }
+ 
+ impl TextLook {
+     /// This text over `under`: what it doesn't set comes from there.
+     #[must_use]
+     pub fn over(&self, under: &TextLook) -> TextLook {
+-        TextLook { size: self.size.or(under.size), bold: self.bold.or(under.bold), color: self.color.clone().or_else(|| under.color.clone()) }
++        TextLook {
++            size: self.size.or(under.size),
++            bold: self.bold.or(under.bold),
++            color: self.color.clone().or_else(|| under.color.clone()),
++            italic: self.italic.or(under.italic),
++            font: self.font.clone().or_else(|| under.font.clone()),
++            font_ea: self.font_ea.clone().or_else(|| under.font_ea.clone()),
++            font_cs: self.font_cs.clone().or_else(|| under.font_cs.clone()),
++        }
+     }
+ }
+ 
+diff --git a/crates/pptx/src/chart_look.rs b/crates/pptx/src/chart_look.rs
+index c6b68f05..dae7e73e 100644
+--- a/crates/pptx/src/chart_look.rs
++++ b/crates/pptx/src/chart_look.rs
+@@ -84,6 +84,10 @@ fn text(e: Option<&El>) -> TextLook {
+         }
+         for c in e.elements() {
+             if c.is(Local("defRPr")) || c.is(Local("rPr")) {
++                let family = |name: &str| {
++                    let face = c.child(Local(name)).and_then(|f| f.attr_local("typeface")).map(str::trim);
++                    face.filter(|f| !f.is_empty()).map(String::from)
++                };
+                 let own = TextLook {
+                     size: c
+                         .attr_local("sz")
+@@ -92,6 +96,10 @@ fn text(e: Option<&El>) -> TextLook {
+                         .map(|v| (v / 100.0).clamp(1.0, 400.0)),
+                     bold: c.attr_local("b").and_then(value::to_bool),
+                     color: c.child(Local("solidFill")).and_then(craft_drawingml::read::color).map(color_ref_from),
++                    italic: c.attr_local("i").and_then(value::to_bool),
++                    font: family("latin"),
++                    font_ea: family("ea"),
++                    font_cs: family("cs"),
+                 };
+                 // A run's own properties win over its paragraph's.
+                 *out = if c.is(Local("rPr")) { own.over(out) } else { out.over(&own) };
+@@ -351,6 +359,15 @@ mod tests {
+         assert_eq!((line.width, line.dash.is_some()), (Some(2.0), true));
+     }
+ 
++    #[test]
++    fn typefaces_of_a_title() {
++        let l = look(
++            r#"<c:title><c:tx><c:rich><a:p><a:pPr><a:defRPr i="1"><a:latin typeface="Inter"/><a:ea typeface="+mn-ea"/></a:defRPr></a:pPr><a:r><a:rPr><a:latin typeface="Lato"/><a:cs typeface=""/></a:rPr><a:t>x</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea/>"#,
++        );
++        let t = &l.title;
++        assert_eq!((t.font.as_deref(), t.font_ea.as_deref(), t.font_cs.as_deref(), t.italic), (Some("Lato"), Some("+mn-ea"), None, Some(true)));
++    }
++
+     #[test]
+     fn the_colours_of_its_own_theme() {
+         use craft_drawingml::chart::{ChartKept, ChartRel};
+diff --git a/crates/render/src/chart.rs b/crates/render/src/chart.rs
+index 08c9068b..854d902d 100644
+--- a/crates/render/src/chart.rs
++++ b/crates/render/src/chart.rs
+@@ -11,13 +11,14 @@ use deckcraft_model::text::{Align, Anchor, Bullet, TextBody};
+ use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
+ use vello_cpu::RenderContext;
+ 
+-use crate::chart_text::{Style, category, point_label};
++use crate::chart_text::{Face, Style, category, point_label};
+ use crate::color;
+ 
+ const SLOTS: [SchemeSlot; 6] =
+     [SchemeSlot::Accent1, SchemeSlot::Accent2, SchemeSlot::Accent3, SchemeSlot::Accent4, SchemeSlot::Accent5, SchemeSlot::Accent6];
+ 
+-fn title_layout(rctx: &Ctx, title: &str, size: f64, bold: bool, col: Rgba, rect: Rect) -> deckcraft_text::TextLayout {
++fn title_layout(rctx: &Ctx, title: &str, st: Style<'_>, rect: Rect) -> deckcraft_text::TextLayout {
++    let Style { size, bold, col, face } = st;
+     let mut body = TextBody::from_text(title);
+     body.body.inset_l = Some(0.0);
+     body.body.inset_r = Some(0.0);
+@@ -31,6 +32,7 @@ fn title_layout(rctx: &Ctx, title: &str, size: f64, bold: bool, col: Rgba, rect:
+         p.props.margin_left = Some(0.0);
+         p.props.indent = Some(0.0);
+         for run in &mut p.runs {
++            face.set(&mut run.props);
+             run.props.size.get_or_insert(size);
+             run.props.bold.get_or_insert(bold);
+             run.props.fill = Some(Fill::solid(ColorRef::rgb(col)));
+@@ -274,16 +276,17 @@ pub(crate) fn series_line(ctx: &Ctx, c: &Chart, i: usize, s: &deckcraft_model::c
+     }
+ }
+ 
+-pub(crate) struct LabelStyle {
++pub(crate) struct LabelStyle<'a> {
+     pub(crate) size: f64,
+     pub(crate) align: Align,
+     pub(crate) anchor: Anchor,
+     pub(crate) col: Rgba,
+     pub(crate) bold: bool,
++    pub(crate) face: Face<'a>,
+ }
+ 
+-pub(crate) fn label(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, text: &str, r: Rect, style: LabelStyle) {
+-    let LabelStyle { size, align, anchor, col, bold } = style;
++pub(crate) fn label(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, text: &str, r: Rect, style: LabelStyle<'_>) {
++    let LabelStyle { size, align, anchor, col, bold, face } = style;
+     let mut body = TextBody::from_text(text);
+     body.body.inset_l = Some(0.0);
+     body.body.inset_r = Some(0.0);
+@@ -297,6 +300,7 @@ pub(crate) fn label(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, text: &str,
+         p.props.margin_left = Some(0.0);
+         p.props.indent = Some(0.0);
+         for run in &mut p.runs {
++            face.set(&mut run.props);
+             run.props.size = Some(size);
+             run.props.bold = Some(bold);
+             run.props.fill = Some(Fill::solid(ColorRef::rgb(col)));
+@@ -474,17 +478,17 @@ fn draw_chart_border(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, w: f64, h:
+ }
+ 
+ /// The chart's own text style, which its parts change.
+-fn chart_style(rctx: &Ctx, c: &Chart, w: f64, h: f64) -> Style {
++fn chart_style<'a>(rctx: &Ctx, c: &'a Chart, w: f64, h: f64) -> Style<'a> {
+     let Some(look) = c.look() else {
+         // Text without a colour of its own takes PowerPoint's default for a new chart, the theme's
+         // text colour at lumMod 65 % / lumOff 35 % (595959 on a light theme, light grey on a dark
+         // one), so a chart on a dark theme is readable (a fixed grey used to vanish there), and a
+         // size that suits the chart.
+         let col = rctx.color(c.text_color.as_ref().unwrap_or(&default_text_color()), None);
+-        return Style { size: c.text_size.unwrap_or_else(|| (h.min(w) / 22.0).clamp(7.0, 18.0)), bold: false, col };
++        return Style { size: c.text_size.unwrap_or_else(|| (h.min(w) / 22.0).clamp(7.0, 18.0)), bold: false, col, face: Face::default() };
+     };
+     // A file that says nothing means 10 pt in the theme's text colour.
+-    Style { size: 10.0, bold: false, col: rctx.color(&ColorRef::scheme(SchemeSlot::Tx1), None) }.with(rctx, &look.text)
++    Style { size: 10.0, bold: false, col: rctx.color(&ColorRef::scheme(SchemeSlot::Tx1), None), face: Face::default() }.with(rctx, &look.text)
+ }
+ 
+ /// The title, laid out where it goes.
+@@ -509,17 +513,17 @@ impl Title {
+ }
+ 
+ /// The title and the room it leaves for the rest of the chart.
+-fn place_title(rctx: &Ctx, c: &Chart, (w, h): (f64, f64), base: Style) -> (Rect, Option<Title>) {
++fn place_title(rctx: &Ctx, c: &Chart, (w, h): (f64, f64), base: Style<'_>) -> (Rect, Option<Title>) {
+     let mut area = Rect::new(w * 0.04, h * 0.04, w * 0.96, h * 0.96);
+     let Some(t) = &c.title else { return (area, None) };
+     // A title without a size or weight of its own is bold and a fifth larger than the chart's text,
+     // or 18 pt when the file gives that no size either.
+     let st = match c.look() {
+-        Some(look) => Style { size: look.text.size.map_or(18.0, |_| base.size * 1.2), bold: true, col: base.col }.with(rctx, &look.title),
++        Some(look) => Style { size: look.text.size.map_or(18.0, |_| base.size * 1.2), bold: true, ..base }.with(rctx, &look.title),
+         None => Style { size: c.title_size.unwrap_or(base.size * 1.4), ..base },
+     };
+     let mut title_rect = Rect::new(0.0, area.y0, w, h);
+-    let layout = title_layout(rctx, t, st.size, st.bold, st.col, title_rect);
++    let layout = title_layout(rctx, t, st, title_rect);
+     let advance = match c.look() {
+         Some(_) => (layout.content_height + st.size * 0.4).min(area.height() * 0.5),
+         None => title_advance(area, layout.content_height, st.size, base.size),
+@@ -578,7 +582,7 @@ fn draw_inner(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, frame: ChartFrame<
+ }
+ 
+ /// Everything but the title and the legend, in the room they leave.
+-fn draw_plot(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, frame: ChartFrame<'_>, base_style: Style, mut area: Rect) {
++fn draw_plot(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, frame: ChartFrame<'_>, base_style: Style<'_>, mut area: Rect) {
+     let ChartFrame { transform: m, width: w, height: h, boxes } = frame;
+     let (base, text_col) = (base_style.size, base_style.col);
+     let grid = axis_line(rctx, c, c.look().and_then(|l| l.value_axis.grid.as_ref()), Rgba::rgb(0xD9, 0xD9, 0xD9));
+@@ -640,7 +644,12 @@ fn draw_plot(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, frame: ChartFrame<'
+     let primary_ticks: Vec<f64> = ticks((min, max, step)).map(|k| log.map_or(k, |(b, _)| b.powf(k))).collect();
+     let label_w = |sec: bool, sc: (f64, f64, f64)| {
+         let vals: Vec<f64> = if sec { ticks(sc).collect() } else { primary_ticks.clone() };
+-        vals.iter().map(|v| c.axis_label(sec, *v).chars().count()).max().unwrap_or(1) as f64 * val.size * 0.55 + val.size * 0.6
++        let names: Vec<String> = vals.iter().map(|v| c.axis_label(sec, *v)).collect();
++        let longest = names.iter().max_by_key(|n| n.chars().count());
++        let guess = longest.map_or(1, |n| n.chars().count()) as f64 * val.size * 0.55;
++        // Some typefaces are wider than that.
++        let real = longest.filter(|_| val.face.named()).map_or(0.0, |n| crate::chart_text::measure(rctx, n, val, 1e4).width);
++        guess.max(real) + val.size * 0.6
+     };
+     let val_hidden = c.y_hidden || c.look().is_some_and(|l| l.value_axis.unlabelled());
+     let ncat = c.categories.len().max(c.series.iter().map(|s| s.values.len()).max().unwrap_or(0)).max(1);
+@@ -858,7 +867,7 @@ struct LegendDraw<'a, 'ctx> {
+     chart: &'a Chart,
+     transform: Affine,
+     items: &'a [(String, Paint, Option<(Rgba, f64)>)],
+-    text: Style,
++    text: Style<'a>,
+     size: (f64, f64),
+ }
+ 
+@@ -880,6 +889,7 @@ fn draw_legend(ctx: Option<&mut RenderContext>, draw: &LegendDraw<'_, '_>, area:
+                 size: e.and_then(|e| e.size).filter(|v| v.is_finite() && *v > 0.0).map_or(base, |v| v.min(400.0)),
+                 bold: e.and_then(|e| e.bold).unwrap_or(draw.text.bold),
+                 col: e.and_then(|e| e.color.as_ref()).map_or(draw.text.col, |cr| rctx.color(cr, None)),
++                face: draw.text.face,
+             };
+             let width = crate::chart_text::measure(rctx, name, style, 1e4).width + style.size * 0.9;
+             // A line shows its dashes, so it needs some length.
+@@ -901,6 +911,15 @@ fn draw_legend(ctx: Option<&mut RenderContext>, draw: &LegendDraw<'_, '_>, area:
+     let one_row = items.iter().map(|i| i.width).sum::<f64>();
+     let vertical = hand.map_or(side, |r| r.height() >= stack * 0.75 && (one_row > r.width() || r.height() > r.width()));
+     let limit = hand.map_or(draw.size.0 * 0.9, |r| r.width() + base * 0.5);
++    if let Some(r) = hand.filter(|_| !vertical) {
++        // The box was made to hold them: the gaps close up before a row goes past its bottom.
++        let held = (r.height() / line).round().max(1.0) as usize;
++        let closer = |by: f64| items.iter().map(|i| LegendItem { width: i.width - i.style.size * by, ..*i }).collect::<Vec<_>>();
++        let fits = |by: &f64| legend_rows(&closer(*by), limit).len() <= held;
++        if let Some(by) = [0.0, 0.1, 0.2, 0.3, 0.4].into_iter().find(fits) {
++            items = closer(by);
++        }
++    }
+     let rows = if vertical { vec![] } else { legend_rows(&items, limit) };
+     let size = if vertical {
+         (widest.min(draw.size.0 * 0.4), stack)
+@@ -948,7 +967,7 @@ struct LegendItem<'a> {
+     name: &'a str,
+     paint: &'a Paint,
+     outline: &'a Option<(Rgba, f64)>,
+-    style: Style,
++    style: Style<'a>,
+     /// Width of the key, and of it all.
+     key: f64,
+     width: f64,
+@@ -956,7 +975,7 @@ struct LegendItem<'a> {
+ 
+ impl LegendItem<'_> {
+     fn draw(&self, ctx: &mut RenderContext, rctx: &Ctx, m: Affine, at: Point) {
+-        let Style { size: sz, bold, col } = self.style;
++        let Style { size: sz, bold, col, face } = self.style;
+         let key = Rect::new(at.x, at.y + sz * 0.3, at.x + self.key, at.y + sz);
+         if let Paint::Line(col, width, marker, Some(line)) = self.paint {
+             let mid = key.center();
+@@ -982,7 +1001,7 @@ impl LegendItem<'_> {
+             m,
+             self.name,
+             Rect::new(at.x + self.key + sz * 0.3, at.y, at.x + self.width + sz * 0.4, at.y + sz * 1.3),
+-            LabelStyle { size: sz, align: Align::Left, anchor: Anchor::Middle, col, bold },
++            LabelStyle { size: sz, align: Align::Left, anchor: Anchor::Middle, col, bold, face },
+         );
+     }
+ }
+@@ -1077,7 +1096,7 @@ struct GridlineDrawing<'a, 'ctx> {
+     plot: Rect,
+     horiz: bool,
+     /// The value labels' text, and whether there are any.
+-    text: Style,
++    text: Style<'a>,
+     hidden: bool,
+     /// How far back the walls of a 3-D chart are.
+     floor: kurbo::Vec2,
+@@ -1100,7 +1119,7 @@ fn draw_gridlines(ctx: &mut RenderContext, draw: &GridlineDrawing<'_, '_>) {
+     let area = draw.area;
+     let plot = draw.plot;
+     let horiz = draw.horiz;
+-    let Style { size: base, bold, col: text_col } = draw.text;
++    let Style { size: base, bold, col: text_col, face } = draw.text;
+     let min = draw.min;
+     let max = draw.max;
+     let step = draw.step;
+@@ -1146,7 +1165,7 @@ fn draw_gridlines(ctx: &mut RenderContext, draw: &GridlineDrawing<'_, '_>) {
+                 m,
+                 &text,
+                 Rect::new(pos - 30.0, plot.y1 + 2.0, pos + 30.0, plot.y1 + base * 1.5),
+-                LabelStyle { size: base, align: Align::Center, anchor: Anchor::Top, col: text_col, bold },
++                LabelStyle { size: base, align: Align::Center, anchor: Anchor::Top, col: text_col, bold, face },
+             );
+         } else {
+             g.move_to((plot.x0, pos));
+@@ -1157,7 +1176,7 @@ fn draw_gridlines(ctx: &mut RenderContext, draw: &GridlineDrawing<'_, '_>) {
+                 m,
+                 &text,
+                 Rect::new(area.x0, pos - base, plot.x0 - base * 0.4, pos + base),
+-                LabelStyle { size: base, align: Align::Right, anchor: Anchor::Middle, col: text_col, bold },
++                LabelStyle { size: base, align: Align::Right, anchor: Anchor::Middle, col: text_col, bold, face },
+             );
+         }
+         if let Some((col, width)) = draw.grid.filter(|_| c.gridlines) {
+@@ -1181,7 +1200,7 @@ fn draw_gridlines(ctx: &mut RenderContext, draw: &GridlineDrawing<'_, '_>) {
+                 m,
+                 &c.axis_label(true, v),
+                 Rect::new(plot.x1 + base * 0.4, pos - base, area.x1, pos + base),
+-                LabelStyle { size: base, align: Align::Left, anchor: Anchor::Middle, col: text_col, bold },
++                LabelStyle { size: base, align: Align::Left, anchor: Anchor::Middle, col: text_col, bold, face },
+             );
+         }
+     }
+@@ -1197,15 +1216,15 @@ struct CategoryLabelDrawing<'a, 'ctx> {
+     band: f64,
+     slot: &'a dyn Fn(usize) -> f64,
+     xscale: Option<(f64, f64, f64)>,
+-    text: Style,
+-    tilt: Option<crate::chart_text::Tilt>,
++    text: Style<'a>,
++    tilt: Option<crate::chart_text::Tilt<'a>>,
+     /// The axis line, where labels next to the axis go.
+     zero: f64,
+ }
+ 
+ fn draw_category_labels(ctx: &mut RenderContext, draw: &CategoryLabelDrawing<'_, '_>) {
+     let (rctx, c, m, plot) = (draw.rctx, draw.chart, draw.transform, draw.plot);
+-    let Style { size: base, bold, col } = draw.text;
++    let Style { size: base, bold, col, face } = draw.text;
+     if let Some(sc) = draw.xscale {
+         for v in axis_ticks(sc) {
+             let pos = plot.x0 + (v - sc.0) / positive_span(sc.1 - sc.0) * plot.width();
+@@ -1215,7 +1234,7 @@ fn draw_category_labels(ctx: &mut RenderContext, draw: &CategoryLabelDrawing<'_,
+                 m,
+                 &fmt_num(v),
+                 Rect::new(pos - 30.0, plot.y1 + 3.0, pos + 30.0, plot.y1 + base * 1.6),
+-                LabelStyle { size: base, align: Align::Center, anchor: Anchor::Top, col, bold },
++                LabelStyle { size: base, align: Align::Center, anchor: Anchor::Top, col, bold, face },
+             );
+         }
+         return;
+@@ -1290,11 +1309,11 @@ fn draw_outer_categories(ctx: &mut RenderContext, draw: &CategoryLabelDrawing<'_
+ const OUTER_ROW: f64 = 1.3;
+ 
+ /// The text of the category and value axes.
+-fn axis_styles(rctx: &Ctx, c: &Chart, base: Style) -> (Style, Style) {
++fn axis_styles<'a>(rctx: &Ctx, c: &'a Chart, base: Style<'a>) -> (Style<'a>, Style<'a>) {
+     c.look().map_or((base, base), |l| (base.with(rctx, &l.category_axis.text), base.with(rctx, &l.value_axis.text)))
+ }
+ 
+-struct Sides {
++struct Sides<'a> {
+     area: Rect,
+     /// The plot itself, when the file places it.
+     inner: Option<Rect>,
+@@ -1303,14 +1322,14 @@ struct Sides {
+     horiz: bool,
+     /// Bands along the category axis.
+     nspan: f64,
+-    cat: Style,
++    cat: Style<'a>,
+     /// Size of the value labels, and whether they are hidden.
+     values: (f64, bool),
+     scatter: bool,
+ }
+ 
+ /// Where the plot goes, with its labels around it, and how the category labels under it fit.
+-fn plot_rect(rctx: &Ctx, c: &Chart, s: &Sides, height: f64) -> (Rect, Option<crate::chart_text::Tilt>) {
++fn plot_rect<'a>(rctx: &Ctx, c: &Chart, s: &Sides<'a>, height: f64) -> (Rect, Option<crate::chart_text::Tilt<'a>>) {
+     let (area, cat) = (s.area, s.cat);
+     let unlabelled = c.look().is_some_and(|l| l.category_axis.unlabelled());
+     if s.horiz {
+@@ -1350,13 +1369,20 @@ fn draw_axis_titles(ctx: &mut RenderContext, rctx: &Ctx, draw: &AxisTitleDrawing
+     let (left_title, bottom_title) =
+         if horiz { (c.axis_titles.0.as_deref(), c.axis_titles.1.as_deref()) } else { (c.axis_titles.1.as_deref(), c.axis_titles.0.as_deref()) };
+     // Bold unless the file says otherwise, each in its own axis' style.
+-    let plain = Style { size: base, bold: true, col: draw.text_color };
++    let plain = Style { size: base, bold: true, col: draw.text_color, face: Face::of(c) };
+     let of = |first: bool| c.look().map_or(plain, |l| plain.with(rctx, if first { &l.category_axis.title } else { &l.value_axis.title }));
+     let (left, bottom) = (of(horiz), of(!horiz));
+     let band_h = bottom.size * 1.6;
+     if let Some(t) = bottom_title.filter(|t| !t.is_empty()) {
+         let r = Rect::new(area.x0, area.y1 - band_h, area.x1, area.y1);
+-        label(ctx, rctx, m, t, r, LabelStyle { size: bottom.size, align: Align::Center, anchor: Anchor::Bottom, col: bottom.col, bold: bottom.bold });
++        label(
++            ctx,
++            rctx,
++            m,
++            t,
++            r,
++            LabelStyle { size: bottom.size, align: Align::Center, anchor: Anchor::Bottom, col: bottom.col, bold: bottom.bold, face: bottom.face },
++        );
+         area.y1 -= band_h + base * 0.3;
+     }
+     let band_h = left.size * 1.6;
+@@ -1370,7 +1396,7 @@ fn draw_axis_titles(ctx: &mut RenderContext, rctx: &Ctx, draw: &AxisTitleDrawing
+             turned,
+             t,
+             Rect::new(-half, -band_h / 2.0, half, band_h / 2.0),
+-            LabelStyle { size: left.size, align: Align::Center, anchor: Anchor::Middle, col: left.col, bold: left.bold },
++            LabelStyle { size: left.size, align: Align::Center, anchor: Anchor::Middle, col: left.col, bold: left.bold, face: left.face },
+         );
+         area.x0 += band_h + base * 0.3;
+     }
+@@ -1391,7 +1417,7 @@ struct BarDrawing<'a, 'ctx> {
+     to_v: &'a dyn Fn(f64) -> f64,
+     to_axis: &'a dyn Fn(bool, f64) -> f64,
+     base: f64,
+-    text: Style,
++    text: Style<'a>,
+     frame: (f64, f64),
+     /// A 3-D chart's view, and how deep its floor is.
+     solid: Option<(&'a deckcraft_model::chart_look::View3D, kurbo::Vec2)>,
+@@ -1412,7 +1438,7 @@ struct LineDrawing<'a, 'ctx> {
+     to_axis: &'a dyn Fn(bool, f64) -> f64,
+     zero: f64,
+     base: f64,
+-    text: Style,
++    text: Style<'a>,
+     frame: (f64, f64),
+     /// Whether a value is past the limits of its axis.
+     outside: &'a dyn Fn(bool, f64) -> bool,
+@@ -1563,7 +1589,7 @@ struct LabelPlace<'a> {
+     plot: Rect,
+ }
+ 
+-fn draw_point_label(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, l: &crate::chart_text::PointLabel, text: Style, p: &LabelPlace<'_>) {
++fn draw_point_label(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, l: &crate::chart_text::PointLabel, text: Style<'_>, p: &LabelPlace<'_>) {
+     let st = text.with(rctx, &l.look.text);
+     let st = if l.plain { Style { size: st.size * 0.9, ..st } } else { st };
+     let width = (p.plot.width() * 0.25).max(st.size * 4.0);
+@@ -2021,7 +2047,14 @@ fn draw_trendlines(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, la
+                 m,
+                 &caption,
+                 Rect::new(x, y, x + box_w, y + box_h),
+-                LabelStyle { size: (base * 0.9).clamp(8.0, 13.0), align: Align::Left, anchor: Anchor::Top, col: text_col, bold: false },
++                LabelStyle {
++                    size: (base * 0.9).clamp(8.0, 13.0),
++                    align: Align::Left,
++                    anchor: Anchor::Top,
++                    col: text_col,
++                    bold: false,
++                    face: Face::of(c),
++                },
+             );
+             label_n += 1;
+         }
+@@ -2054,13 +2087,16 @@ mod tests {
+     fn chart_titles_wrap_and_report_their_actual_height() {
+         let p = deckcraft_model::Presentation::default();
+         let rctx = Ctx::for_slide(&p, &p.slides[0]).expect("slide context");
+-        let two = title_layout(&rctx, "A chart title wrapping onto two lines", 18.0, false, Rgba::BLACK, Rect::new(0.0, 0.0, 260.0, 280.0));
++        let two = title_layout(
++            &rctx,
++            "A chart title wrapping onto two lines",
++            Style { size: 18.0, bold: false, col: Rgba::BLACK, face: Face::default() },
++            Rect::new(0.0, 0.0, 260.0, 280.0),
++        );
+         let three = title_layout(
+             &rctx,
+             "A much longer chart title that should wrap into three lines at this width",
+-            18.0,
+-            false,
+-            Rgba::BLACK,
++            Style { size: 18.0, bold: false, col: Rgba::BLACK, face: Face::default() },
+             Rect::new(0.0, 0.0, 260.0, 280.0),
+         );
+         assert!(two.lines.len() >= 2);
+@@ -2076,9 +2112,7 @@ mod tests {
+         let title = title_layout(
+             &rctx,
+             "A very long chart title that needs more height than the tiny chart provides",
+-            18.0,
+-            false,
+-            Rgba::BLACK,
++            Style { size: 18.0, bold: false, col: Rgba::BLACK, face: Face::default() },
+             Rect::new(0.0, area.y0, area.x1, 100.0),
+         );
+         let base = 13.0;
+diff --git a/crates/render/src/chart_text.rs b/crates/render/src/chart_text.rs
+index a629df2b..2209cee1 100644
+--- a/crates/render/src/chart_text.rs
++++ b/crates/render/src/chart_text.rs
+@@ -7,31 +7,72 @@ use deckcraft_model::chart::{Chart, Series};
+ use deckcraft_model::chart_look::{LabelLook, TextLook, Word};
+ use deckcraft_model::resolve::Ctx;
+ use deckcraft_model::style::{ColorRef, Fill};
+-use deckcraft_model::text::{Align, Anchor, Bullet, TextBody};
++use deckcraft_model::text::{Align, Anchor, Bullet, RunProps, TextBody};
+ use deckcraft_text::TextLayout;
+ use kurbo::{Affine, Point, Rect, Size};
+ use vello_cpu::RenderContext;
+ 
++/// The typeface the file asks for; the theme's where it asks for none.
++#[derive(Clone, Copy, Debug, Default)]
++pub(crate) struct Face<'a> {
++    latin: Option<&'a str>,
++    ea: Option<&'a str>,
++    cs: Option<&'a str>,
++    italic: Option<bool>,
++}
++
++impl<'a> Face<'a> {
++    /// The one of the chart's text.
++    pub(crate) fn of(c: &'a Chart) -> Face<'a> {
++        c.look().map_or_else(Face::default, |l| Face::default().with(&l.text))
++    }
++
++    /// `own` over this one.
++    pub(crate) fn with(self, own: &'a TextLook) -> Face<'a> {
++        Face {
++            latin: own.font.as_deref().or(self.latin),
++            ea: own.font_ea.as_deref().or(self.ea),
++            cs: own.font_cs.as_deref().or(self.cs),
++            italic: own.italic.or(self.italic),
++        }
++    }
++
++    /// Whether it is another than the theme's.
++    pub(crate) fn named(self) -> bool {
++        self.latin.is_some()
++    }
++
++    /// Give it to a run that has none of its own.
++    pub(crate) fn set(self, run: &mut RunProps) {
++        run.font = run.font.take().or_else(|| self.latin.map(String::from));
++        run.font_ea = run.font_ea.take().or_else(|| self.ea.map(String::from));
++        run.font_cs = run.font_cs.take().or_else(|| self.cs.map(String::from));
++        run.italic = run.italic.or(self.italic);
++    }
++}
++
+ #[derive(Clone, Copy, Debug)]
+-pub(crate) struct Style {
++pub(crate) struct Style<'a> {
+     pub(crate) size: f64,
+     pub(crate) bold: bool,
+     pub(crate) col: Rgba,
++    pub(crate) face: Face<'a>,
+ }
+ 
+-impl Style {
++impl<'a> Style<'a> {
+     /// `own` over this style.
+-    pub(crate) fn with(self, rctx: &Ctx, own: &TextLook) -> Style {
++    pub(crate) fn with(self, rctx: &Ctx, own: &'a TextLook) -> Style<'a> {
+         Style {
+             size: own.size.unwrap_or(self.size),
+             bold: own.bold.unwrap_or(self.bold),
+             col: own.color.as_ref().map_or(self.col, |c| rctx.color(c, None)),
++            face: self.face.with(own),
+         }
+     }
+ }
+ 
+ /// `text` laid out in `rect`, wrapped to its width when `wrap`.
+-pub(crate) fn lay(rctx: &Ctx, text: &str, st: Style, align: Align, rect: Rect, wrap: bool) -> TextLayout {
++pub(crate) fn lay(rctx: &Ctx, text: &str, st: Style<'_>, align: Align, rect: Rect, wrap: bool) -> TextLayout {
+     let mut body = TextBody::from_text(text);
+     body.body.inset_l = Some(0.0);
+     body.body.inset_r = Some(0.0);
+@@ -45,6 +86,7 @@ pub(crate) fn lay(rctx: &Ctx, text: &str, st: Style, align: Align, rect: Rect, w
+         p.props.margin_left = Some(0.0);
+         p.props.indent = Some(0.0);
+         for run in &mut p.runs {
++            st.face.set(&mut run.props);
+             run.props.size = Some(st.size);
+             run.props.bold = Some(st.bold);
+             run.props.fill = Some(Fill::solid(ColorRef::rgb(st.col)));
+@@ -56,13 +98,13 @@ pub(crate) fn lay(rctx: &Ctx, text: &str, st: Style, align: Align, rect: Rect, w
+ }
+ 
+ /// Room `text` takes on lines of at most `width`.
+-pub(crate) fn measure(rctx: &Ctx, text: &str, st: Style, width: f64) -> Size {
++pub(crate) fn measure(rctx: &Ctx, text: &str, st: Style<'_>, width: f64) -> Size {
+     let l = lay(rctx, text, st, Align::Left, Rect::new(0.0, 0.0, width.max(1.0), 1.0), true);
+     Size::new(l.content_width, l.content_height)
+ }
+ 
+ /// Draw `text` centred on `at`, on lines of at most `width`, turned by `turn` radians.
+-pub(crate) fn centred(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, text: &str, st: Style, (at, width, turn): (Point, f64, f64)) {
++pub(crate) fn centred(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, text: &str, st: Style<'_>, (at, width, turn): (Point, f64, f64)) {
+     let size = measure(rctx, text, st, width);
+     // A hair wider than measured, so the lines break where they did.
+     let half = size.width.min(width) / 2.0 + 0.5;
+@@ -142,8 +184,8 @@ pub(crate) fn category(c: &Chart, i: usize) -> String {
+ }
+ 
+ /// How the labels under a chart are written so that they fit.
+-pub(crate) struct Tilt {
+-    pub(crate) style: Style,
++pub(crate) struct Tilt<'a> {
++    pub(crate) style: Style<'a>,
+     /// Radians they are turned.
+     pub(crate) angle: f64,
+     /// One label every so many.
+@@ -153,7 +195,7 @@ pub(crate) struct Tilt {
+ }
+ 
+ /// Fit the category labels under bands `band` wide, in at most `room` of height.
+-pub(crate) fn tilt(rctx: &Ctx, c: &Chart, style: Style, band: f64, room: f64) -> Tilt {
++pub(crate) fn tilt<'a>(rctx: &Ctx, c: &Chart, style: Style<'a>, band: f64, room: f64) -> Tilt<'a> {
+     let look = c.look().map(|l| &l.category_axis);
+     let names: Vec<String> = (0..categories(c)).map(|i| category(c, i)).collect();
+     let line = style.size * 1.2;
+@@ -205,7 +247,7 @@ pub(crate) fn tilt(rctx: &Ctx, c: &Chart, style: Style, band: f64, room: f64) ->
+ }
+ 
+ /// Draw one category label at `x` along the axis, its top at `y`.
+-pub(crate) fn draw_category(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, text: &str, t: &Tilt, (x, y, band): (f64, f64, f64)) {
++pub(crate) fn draw_category(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, text: &str, t: &Tilt<'_>, (x, y, band): (f64, f64, f64)) {
+     if t.angle == 0.0 {
+         let width = (band * t.every as f64).max(1.0);
+         let r = Rect::new(x - width / 2.0, y, x + width / 2.0, y + t.height);
+diff --git a/crates/render/src/chartex.rs b/crates/render/src/chartex.rs
+index 9a9a66b8..a84e4abd 100644
+--- a/crates/render/src/chartex.rs
++++ b/crates/render/src/chartex.rs
+@@ -68,7 +68,14 @@ fn funnel(
+                 m,
+                 name,
+                 Rect::new(area.x0, y, plot.x0 - base * 0.4, y + band),
+-                crate::chart::LabelStyle { size: base, align: Align::Right, anchor: Anchor::Middle, col: text_col, bold: false },
++                crate::chart::LabelStyle {
++                    size: base,
++                    align: Align::Right,
++                    anchor: Anchor::Middle,
++                    col: text_col,
++                    bold: false,
++                    face: Default::default(),
++                },
+             );
+         }
+         label(
+@@ -77,7 +84,14 @@ fn funnel(
+             m,
+             &value_label(*v),
+             Rect::new(cx - 60.0, y, cx + 60.0, y + band),
+-            crate::chart::LabelStyle { size: base, align: Align::Center, anchor: Anchor::Middle, col: Rgba::WHITE, bold: false },
++            crate::chart::LabelStyle {
++                size: base,
++                align: Align::Center,
++                anchor: Anchor::Middle,
++                col: Rgba::WHITE,
++                bold: false,
++                face: Default::default(),
++            },
+         );
+     }
+ }
+@@ -144,6 +158,7 @@ fn region_tiles(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area:
+                         anchor: Anchor::Middle,
+                         col: if dark { Rgba::WHITE } else { text_col },
+                         bold: false,
++                        face: Default::default(),
+                     },
+                 );
+             }
+@@ -169,7 +184,14 @@ fn region_tiles(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area:
+             m,
+             &c.data_label(s, min),
+             ly,
+-            crate::chart::LabelStyle { size: base, align: Align::Right, anchor: Anchor::Middle, col: text_col, bold: false },
++            crate::chart::LabelStyle {
++                size: base,
++                align: Align::Right,
++                anchor: Anchor::Middle,
++                col: text_col,
++                bold: false,
++                face: Default::default(),
++            },
+         );
+         let ry = Rect::new(bar.x1 + base * 0.4, bar.y0 - base * 0.2, bar.x1 + base * 8.0, bar.y1 + base * 0.2);
+         label(
+@@ -178,7 +200,7 @@ fn region_tiles(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area:
+             m,
+             &c.data_label(s, max),
+             ry,
+-            crate::chart::LabelStyle { size: base, align: Align::Left, anchor: Anchor::Middle, col: text_col, bold: false },
++            crate::chart::LabelStyle { size: base, align: Align::Left, anchor: Anchor::Middle, col: text_col, bold: false, face: Default::default() },
+         );
+     }
+     let note = Rect::new(area.x0, area.y1 - note_h, area.x1, area.y1);
+@@ -194,6 +216,7 @@ fn region_tiles(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area:
+             anchor: Anchor::Middle,
+             col: mix(text_col, Rgba::WHITE, 0.4),
+             bold: false,
++            face: Default::default(),
+         },
+     );
+ }
+@@ -297,7 +320,14 @@ fn treemap(
+                 m,
+                 &text,
+                 inner,
+-                crate::chart::LabelStyle { size: base, align: Align::Left, anchor: Anchor::Top, col: Rgba::WHITE, bold: false },
++                crate::chart::LabelStyle {
++                    size: base,
++                    align: Align::Left,
++                    anchor: Anchor::Top,
++                    col: Rgba::WHITE,
++                    bold: false,
++                    face: Default::default(),
++                },
+             );
+         }
+     }
+@@ -339,7 +369,14 @@ fn sunburst(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area: Rec
+                 m,
+                 name,
+                 Rect::new(lp.x - 50.0, lp.y - base, lp.x + 50.0, lp.y + base),
+-                crate::chart::LabelStyle { size: base, align: Align::Center, anchor: Anchor::Middle, col: Rgba::WHITE, bold: false },
++                crate::chart::LabelStyle {
++                    size: base,
++                    align: Align::Center,
++                    anchor: Anchor::Middle,
++                    col: Rgba::WHITE,
++                    bold: false,
++                    face: Default::default(),
++                },
+             );
+         }
+         a0 = a1;
+@@ -396,7 +433,14 @@ fn tree_treemap(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area:
+                         m,
+                         &text,
+                         inner,
+-                        crate::chart::LabelStyle { size: base * 0.9, align: Align::Left, anchor: Anchor::Top, col: Rgba::WHITE, bold: false },
++                        crate::chart::LabelStyle {
++                            size: base * 0.9,
++                            align: Align::Left,
++                            anchor: Anchor::Top,
++                            col: Rgba::WHITE,
++                            bold: false,
++                            face: Default::default(),
++                        },
+                     );
+                 }
+                 continue;
+@@ -414,7 +458,14 @@ fn tree_treemap(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area:
+                     m,
+                     &n.name,
+                     head,
+-                    crate::chart::LabelStyle { size: base, align: Align::Left, anchor: Anchor::Middle, col: Rgba::WHITE, bold: true },
++                    crate::chart::LabelStyle {
++                        size: base,
++                        align: Align::Left,
++                        anchor: Anchor::Middle,
++                        col: Rgba::WHITE,
++                        bold: true,
++                        face: Default::default(),
++                    },
+                 );
+             }
+             let inner = Rect::new(t.x0 + 1.0, t.y0 + banner, t.x1 - 1.0, t.y1 - 1.0);
+@@ -497,7 +548,14 @@ fn tree_sunburst(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area
+                     m,
+                     &n.name,
+                     Rect::new(lp.x - half, lp.y - base, lp.x + half, lp.y + base),
+-                    crate::chart::LabelStyle { size: base * 0.9, align: Align::Center, anchor: Anchor::Middle, col: Rgba::WHITE, bold: false },
++                    crate::chart::LabelStyle {
++                        size: base * 0.9,
++                        align: Align::Center,
++                        anchor: Anchor::Middle,
++                        col: Rgba::WHITE,
++                        bold: false,
++                        face: Default::default(),
++                    },
+                 );
+             }
+             if !n.children.is_empty() {
+diff --git a/crates/render/src/pie.rs b/crates/render/src/pie.rs
+index 5e08ecb1..baaf00e6 100644
+--- a/crates/render/src/pie.rs
++++ b/crates/render/src/pie.rs
+@@ -75,7 +75,7 @@ fn slices(rctx: &Ctx, c: &Chart, (si, s): (usize, &Series)) -> Option<(Vec<Slice
+     Some((out, total))
+ }
+ 
+-pub(crate) fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, room: &Room, text: Style) {
++pub(crate) fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, room: &Room, text: Style<'_>) {
+     let doughnut = c.kind == ChartType::Doughnut;
+     // A pie shows one series; a doughnut gives each a ring, the first one innermost.
+     let rings = if doughnut { c.series.len().clamp(1, 100) } else { 1 };
+@@ -88,15 +88,15 @@ pub(crate) fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, ro
+         return;
+     }
+     let pulled = all.iter().flat_map(|r| &r.2).map(|s| s.out).fold(0.0, f64::max);
+-    let labels: Vec<Label> = all
++    let said: Vec<(&Slice, (f64, f64), PointLabel)> = all
+         .iter()
+         .enumerate()
+         .flat_map(|(k, (si, s, list, total))| {
+             let ring = ring_of(hole, rings, k);
+             list.iter().filter_map(move |sl| point_label(c, (*si, s), sl.index, *total).map(|l| (sl, ring, l)))
+         })
+-        .map(|(sl, ring, l)| Label::new(rctx, c, room, text, (sl, ring, l, doughnut)))
+         .collect();
++    let labels: Vec<Label> = said.iter().map(|(sl, ring, l)| Label::new(rctx, c, room, text, (sl, *ring, l, doughnut))).collect();
+     let disc = fit(room, (flat, view.is_some(), pulled), &labels);
+     for (k, (_, s, list, _)) in all.iter().enumerate() {
+         if disc.rim > 0.0 {
+@@ -119,7 +119,7 @@ fn ring_of(hole: f64, rings: usize, k: usize) -> (f64, f64) {
+ }
+ 
+ /// The largest disc that leaves room for the slices pulled out and the labels outside.
+-fn fit(room: &Room, (flat, solid, pulled): (f64, bool, f64), labels: &[Label]) -> Disc {
++fn fit(room: &Room, (flat, solid, pulled): (f64, bool, f64), labels: &[Label<'_>]) -> Disc {
+     let area = room.area;
+     // The rim of a tilted pie: a quarter of its radius, less the more it is seen from above.
+     let rim = if solid { 0.25 * (1.0 - flat * flat).max(0.0).sqrt() } else { 0.0 };
+@@ -221,9 +221,9 @@ fn draw_faces(ctx: &mut RenderContext, rctx: &Ctx, m: Affine, disc: Disc, (c, s,
+     }
+ }
+ 
+-struct Label {
+-    label: PointLabel,
+-    style: Style,
++struct Label<'a> {
++    label: &'a PointLabel,
++    style: Style<'a>,
+     size: Size,
+     width: f64,
+     mid: f64,
+@@ -234,8 +234,14 @@ struct Label {
+     doughnut: bool,
+ }
+ 
+-impl Label {
+-    fn new(rctx: &Ctx, c: &Chart, room: &Room, text: Style, (sl, ring, label, doughnut): (&Slice, (f64, f64), PointLabel, bool)) -> Label {
++impl<'a> Label<'a> {
++    fn new(
++        rctx: &Ctx,
++        c: &Chart,
++        room: &Room,
++        text: Style<'a>,
++        (sl, ring, label, doughnut): (&Slice, (f64, f64), &'a PointLabel, bool),
++    ) -> Label<'a> {
+         // On the slices of a new chart: white, unless the chart's text was given a colour.
+         let plain = if c.look().is_none() && c.text_color.is_none() { Style { col: Rgba::WHITE, ..text } } else { text };
+         let style = plain.with(rctx, &label.look.text);
+diff --git a/crates/render/src/radar.rs b/crates/render/src/radar.rs
+index 9e8df451..33ce3618 100644
+--- a/crates/render/src/radar.rs
++++ b/crates/render/src/radar.rs
+@@ -9,6 +9,7 @@ use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
+ use vello_cpu::RenderContext;
+ 
+ use crate::chart::{label, series_fill, series_line};
++use crate::chart_text::Face;
+ use crate::color;
+ 
+ /// The point at `frac` of the radius along spoke `i` of `n` (the first spoke points up).
+@@ -23,6 +24,7 @@ pub fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area: Rec
+         // Fewer than three spokes make no polygon; PowerPoint draws a line, we draw nothing.
+         return;
+     }
++    let face = Face::of(c);
+     let grid_col = Rgba::rgb(0xD9, 0xD9, 0xD9);
+     // Room for the category labels around the outside.
+     let r = (area.width().min(area.height()) / 2.0 - base * 1.9).max(base);
+@@ -73,7 +75,7 @@ pub fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area: Rec
+                 m,
+                 name,
+                 Rect::new(x0, q.y - base * 0.7, x0 + w, q.y + base * 0.7),
+-                crate::chart::LabelStyle { size: base, align, anchor: Anchor::Middle, col: text_col, bold: false },
++                crate::chart::LabelStyle { size: base, align, anchor: Anchor::Middle, col: text_col, bold: false, face },
+             );
+         }
+     }
+@@ -90,7 +92,7 @@ pub fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area: Rec
+                 m,
+                 &t,
+                 Rect::new(q.x - w - base * 0.3, q.y - base * 0.6, q.x - base * 0.3, q.y + base * 0.6),
+-                crate::chart::LabelStyle { size: base * 0.9, align: Align::Right, anchor: Anchor::Middle, col: text_col, bold: false },
++                crate::chart::LabelStyle { size: base * 0.9, align: Align::Right, anchor: Anchor::Middle, col: text_col, bold: false, face },
+             );
+         }
+     }
+@@ -133,7 +135,7 @@ pub fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, area: Rec
+                         m,
+                         &t,
+                         Rect::new(q.x - 40.0, q.y - base * 1.4, q.x + 40.0, q.y - base * 0.2),
+-                        crate::chart::LabelStyle { size: base * 0.9, align: Align::Center, anchor: Anchor::Bottom, col: text_col, bold: false },
++                        crate::chart::LabelStyle { size: base * 0.9, align: Align::Center, anchor: Anchor::Bottom, col: text_col, bold: false, face },
+                     );
+                 }
+             }
+diff --git a/crates/render/src/tests_chart_look.rs b/crates/render/src/tests_chart_look.rs
+index 1cc7c868..47213f2d 100644
+--- a/crates/render/src/tests_chart_look.rs
++++ b/crates/render/src/tests_chart_look.rs
+@@ -310,3 +310,90 @@ fn a_title_without_a_size_goes_by_the_charts_text() {
+     assert!((height(None) - height(Some(15.0))).abs() <= 1.0);
+     assert!(height(None) > height(Some(10.0)) * 1.3);
+ }
++
++/// The test font (crates/render/tests/fixtures) has a red square at U+E000, which others lack.
++#[test]
++fn every_text_of_a_chart_is_in_the_typeface_the_file_asks_for() {
++    const SQUARE: &str = "\u{E000}";
++    deckcraft_fonts::FontDb::global().add_font(include_bytes!("../tests/fixtures/colr-squares.ttf").to_vec());
++    let font = TextLook { size: Some(20.0), font: Some("DeckCraft Colr Squares".into()), ..Default::default() };
++    let red = |fill: &dyn Fn(&mut Chart, &mut ChartLook)| {
++        let mut look = ChartLook::default();
++        let mut c = chart(ChartType::Column, [&[1.0], &[]], ChartLook::default());
++        c.series[0].fill = Some(solid(BLUE));
++        c.series[0].line = None;
++        c.series[0].name = "s".into();
++        c.y_hidden = true;
++        fill(&mut c, &mut look);
++        c.drawn_as = Some(Box::new(look));
++        of(&draw(c), RED).len()
++    };
++    type Part = (&'static str, fn(&mut Chart), fn(&mut ChartLook) -> &mut TextLook);
++    let parts: [Part; 7] = [
++        ("title", |c| c.title = Some(SQUARE.into()), |l| &mut l.title),
++        ("categories", |c| c.categories = vec![SQUARE.into()], |l| &mut l.category_axis.text),
++        ("category title", |c| c.axis_titles.0 = Some(SQUARE.into()), |l| &mut l.category_axis.title),
++        ("value title", |c| c.axis_titles.1 = Some(SQUARE.into()), |l| &mut l.value_axis.title),
++        (
++            "values",
++            |c| {
++                c.y_hidden = false;
++                c.y_format = Some(format!("\"{SQUARE}\""));
++            },
++            |l| &mut l.value_axis.text,
++        ),
++        (
++            "legend",
++            |c| {
++                c.legend = Some("r".into());
++                c.series[0].name = SQUARE.into();
++            },
++            |l| &mut l.legend,
++        ),
++        (
++            "labels",
++            |_| {},
++            |l| {
++                let labels = LabelLook { value: true, number_format: Some(format!("\"{SQUARE}\"")), ..Default::default() };
++                l.series = vec![SeriesLook { labels, ..Default::default() }];
++                &mut l.series[0].labels.text
++            },
++        ),
++    ];
++    for (name, say, text) in parts {
++        let plain = red(&|c, l| {
++            say(c);
++            let _ = text(l);
++        });
++        let own = red(&|c, l| {
++            say(c);
++            *text(l) = font.clone();
++        });
++        let whole = red(&|c, l| {
++            say(c);
++            let _ = text(l);
++            l.text = font.clone();
++        });
++        assert_eq!(plain, 0, "{name}: no other font has the square");
++        assert!(own > 20 && whole > 20, "{name}: {own} by its own font, {whole} by the chart's");
++    }
++}
++
++#[test]
++fn a_legend_closes_up_to_keep_to_the_height_it_was_given() {
++    // How far down the second key is, in a legend of that width and height.
++    let second = |w: f64, h: f64| {
++        let at = Placed { x: Some(0.1), y: Some(0.1), w: Some(w), h: Some(h), inner: false };
++        let mut c = chart(ChartType::Column, [&[1.0], &[]], ChartLook { legend_at: Some(at), ..Default::default() });
++        c.series[0].name = "HHHH".into();
++        c.series.push(c.series[0].clone());
++        c.series[1].fill = Some(solid(BLUE));
++        c.series[1].values = vec![None];
++        c.legend = Some("b".into());
++        middle(&of(&draw(c), BLUE)).1
++    };
++    let (row, below) = (second(0.6, 0.05), second(0.1, 0.05));
++    assert!(below > row + 5.0, "a legend much too narrow takes two rows");
++    let closed_up = (10..60).map(|w| f64::from(w) / 100.0).any(|w| second(w, 0.05) < row + 1.0 && second(w, 0.073) > row + 5.0);
++    assert!(closed_up, "a little too narrow, it takes a second row only when there is room for it");
++}
