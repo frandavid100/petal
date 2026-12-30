@@ -13,6 +13,8 @@ import tempfile
 program, samples = (pathlib.Path(a).resolve() for a in sys.argv[1:3])
 clips = sorted(samples.iterdir())
 clips.insert(0, samples / "h264.mp4")
+# Presentaciones hechas a propósito para bloquear la app al abrirlas.
+clips += sorted(samples.with_name("hostile").glob("*.pptx"))
 keep = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "USERPROFILE", "USERNAME", "HOME", "USER", "TMPDIR")
 clean = {k: v for k, v in os.environ.items() if k.upper() in keep}
 if os.name == "nt":
