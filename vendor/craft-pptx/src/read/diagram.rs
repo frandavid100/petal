@@ -27,6 +27,8 @@ const MAX_DEPTH: usize = 40;
 struct Drawn<'a> {
     /// The presentation point it is for.
     pub point: &'a El,
+    /// The points of the document this shape stands for: what the author gives a shape is kept there.
+    pub shows: Vec<&'a El>,
     pub x: f64,
     pub y: f64,
     pub w: f64,

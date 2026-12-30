@@ -527,6 +527,19 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// The points node `i` shows the text of; an arrow or a line, the link it is drawn for.
+    fn stands_for(&self, i: usize) -> Vec<&'a El> {
+        let Some(n) = self.nodes.get(i) else {
+            return vec![];
+        };
+        let mut out: Vec<_> = n.text.iter().filter_map(|(t, _)| Some(self.points.get(*t)?.el)).collect();
+        if n.joint.is_some() {
+            let of = self.points.get(n.point).and_then(|p| p.el.child(Local("prSet"))).and_then(|s| s.attr_local("presAssocID"));
+            out.extend(self.points.iter().map(|p| p.el).filter(|p| of.is_some() && p.attr_local("modelId") == of));
+        }
+        out
+    }
+
     pub(super) fn emit(&self) -> Vec<Drawn<'a>> {
         let mut out: Vec<(i64, Drawn<'a>)> = vec![];
         for (i, n) in self.nodes.iter().enumerate() {
@@ -582,6 +595,7 @@ impl<'a> Layout<'a> {
                 out.len() as i64 * 2 + off * 2 + off.signum(),
                 Drawn {
                     point: point.el,
+                    shows: self.stands_for(i),
                     x,
                     y,
                     w,
