@@ -21,7 +21,11 @@
 
 ## Install
 
-Download the `.flatpak` for x86_64 from [Releases](https://github.com/frandavid100/petal/releases) and open it with your software manager, or run `flatpak install --user` with the path of the file. It needs [Flathub](https://flathub.org/setup) for the GNOME runtime. To update, install the newer file.
+[![Get it on FlatPark](https://flatpark.org/badges/get-it-on-flatpark.svg)](https://flatpark.org/apps/io.github.frandavid100.petal/)
+
+Install Petal from [FlatPark](https://flatpark.org/) to get updates through your software manager. It is for x86_64, and needs [Flathub](https://flathub.org/setup) for the GNOME runtime.
+
+You can also download the `.flatpak` from [Releases](https://github.com/frandavid100/petal/releases) and open it with your software manager. To update that one, install the newer file.
 
 There are also occasional, experimental versions for Windows and for Macs with an Apple chip, on the same page. Only automatic checks have run on them: nobody has tried them by hand.
 
@@ -52,4 +56,4 @@ Petal is an independent project, not an official GNOME application. Free softwar
 
 ## En español
 
-Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase alfa: antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Para instalarla, descarga el `.flatpak` de [las versiones publicadas](https://github.com/frandavid100/petal/releases) y ábrelo con tu gestor de software. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.
+Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase alfa: antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Instálala desde [FlatPark](https://flatpark.org/apps/io.github.frandavid100.petal/) para recibir las actualizaciones, o descarga el `.flatpak` de [las versiones publicadas](https://github.com/frandavid100/petal/releases) y ábrelo con tu gestor de software. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.
