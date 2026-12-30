@@ -326,7 +326,7 @@ fn with_parts(imp: &mut Imp, part: &Part, mut picture: Shape, e: &El, label: &st
     };
     let mut parts = Vec::new();
     if xmlx::rel_refs(e).into_iter().all(|id| part.rels.by_id(&id).is_some_and(|rel| opaque_part(imp, rel, id, 0, &mut parts))) {
-        picture.kind = ShapeKind::Opaque { xml: part.keep(e), preview: Some(fill.media), label: label.into(), parts };
+        picture.kind = ShapeKind::Opaque { xml: part.keep_inner(e), preview: Some(fill.media), label: label.into(), parts };
     }
     picture
 }
@@ -738,6 +738,11 @@ fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: u
         }
         let mut one = a.clone();
         without_pictures(&mut one, 0);
+        // Many charts can show one part: its text counts each time.
+        if !one.find_all(Local("txBody")).all(|t| imp.drawn.show(t)) {
+            log::warn!("pptx: {name} has more text than is drawn over charts");
+            break;
+        }
         for mut s in sp_tree(imp, &over, &mut sub, &one, depth + 1) {
             let turned = s.xfrm.unwrap_or_default();
             let (w, h) = (to.0 - from.0, to.1 - from.1);
@@ -772,7 +777,8 @@ fn drawn_diagram(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usiz
     let colours = target("r:cs").and_then(|t| imp.pkg.xml(&t));
     let styles = target("r:qs").and_then(|t| imp.pkg.xml(&t));
     let x = frame.xfrm?;
-    let (tree, level) = super::diagram::tree(&data.root, &layout.root, colours.as_ref().map(|d| &d.root), styles.as_ref().map(|d| &d.root), x.w, x.h);
+    let (tree, level) =
+        super::diagram::tree(&data.root, &layout.root, colours.as_ref().map(|d| &d.root), styles.as_ref().map(|d| &d.root), (x.w, x.h), &imp.drawn);
     // Its pictures are those of the data part.
     let dpart = Part::new(imp.pkg, &data_name, &data);
     let mut sub = IdCtx { fresh: true, ..Default::default() };

@@ -1,5 +1,5 @@
 diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
-index ade5e1ef3..9bc246ebc 100644
+index ade5e1ef36..9bc246ebcf 100644
 --- a/crates/pptx/src/lib.rs
 +++ b/crates/pptx/src/lib.rs
 @@ -521,6 +521,11 @@ pub struct Shape {
@@ -23,7 +23,7 @@ index ade5e1ef3..9bc246ebc 100644
      }
  }
 diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
-index f66411fe8..c201648bd 100644
+index f66411fe83..e158cba3c3 100644
 --- a/crates/pptx/src/read.rs
 +++ b/crates/pptx/src/read.rs
 @@ -1,6 +1,7 @@
@@ -34,12 +34,29 @@ index f66411fe8..c201648bd 100644
  mod shapes;
  mod timing;
  
+@@ -49,6 +50,8 @@ pub struct Imp<'a> {
+     pub rejected_kept: HashMap<String, usize>,
+     /// Bytes of chart parts decoded so far, rejected ones included (see `MAX_CHART_DECODE_BYTES`).
+     pub chart_decode_bytes: usize,
++    /// Room left for the drawings made only to show what the file has no drawing of.
++    pub drawn: diagram::Room,
+     /// Add-in tags parts, parsed once each, by normalized part name.
+     pub tags_by_part: HashMap<String, Arc<[(String, String)]>>,
+     /// Bytes of tags copied into the model so far (see [`MAX_TAG_BYTES`]).
+@@ -86,6 +89,7 @@ impl<'a> Imp<'a> {
+             chart_points_cap,
+             kept_charts: HashMap::new(),
+             rejected_kept: HashMap::new(),
++            drawn: diagram::Room::default(),
+             chart_decode_bytes: 0,
+             tags_by_part: HashMap::new(),
+             tag_bytes: 0,
 diff --git a/crates/pptx/src/read/diagram.rs b/crates/pptx/src/read/diagram.rs
 new file mode 100644
-index 000000000..f7e648662
+index 0000000000..6f791dfa2d
 --- /dev/null
 +++ b/crates/pptx/src/read/diagram.rs
-@@ -0,0 +1,887 @@
+@@ -0,0 +1,928 @@
 +//! Draws a diagram (SmartArt) from its layout definition. PowerPoint 2007, and some other programs,
 +//! save a diagram without a drawing of it: only the data, the layout and the colours.
 +//!
@@ -64,13 +81,46 @@ index 000000000..f7e648662
 +/// Most presentation points drawn.
 +const MAX_NODES: usize = 2000;
 +const MAX_DEPTH: usize = 40;
-+/// Most elements of the layout looked at to find the nodes the points were made from.
-+const MAX_LOOKED_AT: usize = 4_000_000;
-+/// Most text, and most XML of the drawing, copied from the parts, as [`weigh`] counts it. Many
-+/// points can show the same text.
++/// Most elements of the layouts looked at to find the nodes the points were made from.
++const MAX_LOOKED_AT: usize = 20_000_000;
++/// Most XML in the drawings, as [`weigh`] counts it.
 +const MAX_COPIED: usize = 32 << 20;
++/// Most text shown, in bytes. Whoever draws it lays out every letter, which takes hundreds of
++/// times that memory.
++const MAX_SHOWN: usize = 2 << 20;
 +/// Font sizes, in points, as DrawingML allows them.
 +const FONTS: (f64, f64) = (1.0, 4000.0);
++
++/// What is left for what a presentation only shows, all of it together: many points can show the
++/// same text, and many frames the same diagram.
++pub struct Room {
++    looks: Cell<usize>,
++    copied: Cell<usize>,
++    text: Cell<usize>,
++}
++
++impl Default for Room {
++    fn default() -> Self {
++        Room { looks: Cell::new(MAX_LOOKED_AT), copied: Cell::new(MAX_COPIED), text: Cell::new(MAX_SHOWN) }
++    }
++}
++
++impl Room {
++    /// Take from `left` what `count` needs; when it needs more, nothing is left after it.
++    fn take(left: &Cell<usize>, count: impl FnOnce(usize) -> Option<usize>) -> bool {
++        let rest = count(left.get());
++        left.set(rest.unwrap_or(0));
++        rest.is_some()
++    }
++    /// Is there room to copy `e` into a drawing?
++    fn copy(&self, e: &El) -> bool {
++        Room::take(&self.copied, |left| weigh(e, left))
++    }
++    /// Is there room to show the text in `e`?
++    pub fn show(&self, e: &El) -> bool {
++        Room::take(&self.text, |left| spell(e, left))
++    }
++}
 +
 +/// One shape of the drawing, in points from the corner of the frame.
 +#[derive(Clone, Debug)]
@@ -187,9 +237,7 @@ index 000000000..f7e648662
 +struct Layout<'a> {
 +    /// The loops of the layout that others refer to.
 +    loops: HashMap<&'a str, &'a El>,
-+    /// What is left of [`MAX_LOOKED_AT`] and of [`MAX_COPIED`].
-+    looks: Cell<usize>,
-+    room: usize,
++    room: &'a Room,
 +    points: Vec<Point<'a>>,
 +    nodes: Vec<Node<'a>>,
 +    /// The size of the whole.
@@ -220,11 +268,11 @@ index 000000000..f7e648662
 +pub(super) use shape::tree;
 +
 +/// The shapes of a diagram `w` by `h` points; `None` if it has no presentation points to draw.
-+fn draw<'a>(data: &'a El, layout: &'a El, w: f64, h: f64) -> Option<Vec<Drawn<'a>>> {
++fn draw<'a>(data: &'a El, layout: &'a El, w: f64, h: f64, room: &'a Room) -> Option<Vec<Drawn<'a>>> {
 +    if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
 +        return None;
 +    }
-+    let mut l = Layout::open(data, layout)?;
++    let mut l = Layout::open(data, layout, room)?;
 +    // The text and the boxes depend on each other: lay out, fit the text, and again.
 +    // Fewer for a very large diagram.
 +    for _ in 0..(20_000 / l.nodes.len().max(1)).clamp(2, 80) {
@@ -242,6 +290,16 @@ index 000000000..f7e648662
 +    let own = 64 + e.name.len() + e.attrs.iter().map(|a| 48 + a.0.len() + a.1.len()).sum::<usize>();
 +    e.children.iter().try_fold(room.checked_sub(own)?, |left, c| match c {
 +        craft_xml::Node::El(c) => weigh(c, left),
++        craft_xml::Node::Text(t) | craft_xml::Node::CData(t) => left.checked_sub(t.len()),
++        _ => Some(left),
++    })
++}
++
++/// What is left of `room`, in bytes, after the text of `e`. Each element counts a little too, as a
++/// line break or an empty paragraph takes room without a letter.
++fn spell(e: &El, room: usize) -> Option<usize> {
++    e.children.iter().try_fold(room.checked_sub(8)?, |left, c| match c {
++        craft_xml::Node::El(c) => spell(c, left),
 +        craft_xml::Node::Text(t) | craft_xml::Node::CData(t) => left.checked_sub(t.len()),
 +        _ => Some(left),
 +    })
@@ -291,7 +349,7 @@ index 000000000..f7e648662
 +}
 +
 +impl<'a> Layout<'a> {
-+    fn open(data: &'a El, layout: &'a El) -> Option<Layout<'a>> {
++    fn open(data: &'a El, layout: &'a El, room: &'a Room) -> Option<Layout<'a>> {
 +        let mut points = vec![];
 +        let mut by_id = HashMap::new();
 +        for el in data.child(Local("ptLst"))?.children(Local("pt")) {
@@ -368,8 +426,7 @@ index 000000000..f7e648662
 +        }
 +        let mut l = Layout {
 +            loops,
-+            looks: Cell::new(MAX_LOOKED_AT),
-+            room: MAX_COPIED,
++            room,
 +            points,
 +            nodes: vec![],
 +            frame: (0.0, 0.0),
@@ -402,8 +459,7 @@ index 000000000..f7e648662
 +        let mut shown = HashSet::new();
 +        for t in shows.get(&point).into_iter().flatten().filter(|t| shown.insert(**t)) {
 +            let Some(p) = self.points.get(*t) else { continue };
-+            self.room = weigh(p.el, self.room).unwrap_or(0);
-+            if self.room == 0 {
++            if p.el.child(Local("t")).is_some_and(|t| !self.room.show(t)) {
 +                break;
 +            }
 +            text.push((*t, self.depth(*t) as u32));
@@ -528,7 +584,9 @@ index 000000000..f7e648662
 +            return None;
 +        }
 +        for e in body.elements() {
-+            self.looks.set(self.looks.get().checked_sub(1)?);
++            if !Room::take(&self.room.looks, |left| left.checked_sub(1)) {
++                return None;
++            }
 +            let found = match e.local() {
 +                "layoutNode" => (e.attr_local("name") == Some(s.name)).then_some(e),
 +                "forEach" => {
@@ -929,7 +987,7 @@ index 000000000..f7e648662
 +}
 diff --git a/crates/pptx/src/read/diagram/algorithm.rs b/crates/pptx/src/read/diagram/algorithm.rs
 new file mode 100644
-index 000000000..6becfc066
+index 0000000000..6becfc0663
 --- /dev/null
 +++ b/crates/pptx/src/read/diagram/algorithm.rs
 @@ -0,0 +1,963 @@
@@ -1898,7 +1956,7 @@ index 000000000..6becfc066
 +}
 diff --git a/crates/pptx/src/read/diagram/shape.rs b/crates/pptx/src/read/diagram/shape.rs
 new file mode 100644
-index 000000000..7f313b54c
+index 0000000000..b432b5e450
 --- /dev/null
 +++ b/crates/pptx/src/read/diagram/shape.rs
 @@ -0,0 +1,310 @@
@@ -1906,7 +1964,7 @@ index 000000000..7f313b54c
 +
 +use craft_xml::{El, Local, value};
 +
-+use super::{Drawn, MAX_COPIED, draw, number, weigh};
++use super::{Drawn, Room, draw, number};
 +
 +const EMU: f64 = 12_700.0;
 +/// How far text with bullets is moved in for each level, in ems.
@@ -1963,10 +2021,10 @@ index 000000000..7f313b54c
 +}
 +
 +/// The `spTree` of the drawing, and for each of its shapes whether its text stays level.
-+pub fn tree(data: &El, layout: &El, colours: Option<&El>, styles: Option<&El>, w: f64, h: f64) -> (El, Vec<bool>) {
++pub fn tree(data: &El, layout: &El, colours: Option<&El>, styles: Option<&El>, (w, h): (f64, f64), room: &Room) -> (El, Vec<bool>) {
 +    let mut out = el("dsp:spTree");
 +    let mut level = vec![];
-+    let Some(shapes) = draw(data, layout, w, h) else { return (out, level) };
++    let Some(shapes) = draw(data, layout, w, h, room) else { return (out, level) };
 +    // What the author put behind the whole.
 +    if let Some(bg) = data.child(Local("bg")).filter(|b| b.elements().any(|e| e.local().ends_with("Fill") && e.local() != "noFill")) {
 +        let mut pr = el("dsp:spPr").with_child(xfrm(0.0, 0.0, w, h, 0.0)).with_child(preset("rect", &[]));
@@ -1977,11 +2035,11 @@ index 000000000..7f313b54c
 +        out.push(sp().with_child(pr));
 +        level.push(false);
 +    }
-+    let mut room = MAX_COPIED;
 +    for d in shapes {
 +        let s = shape(&d, colours, styles);
-+        let Some(left) = weigh(&s, room) else { break };
-+        room = left;
++        if !room.copy(&s) {
++            break;
++        }
 +        out.push(s);
 +        level.push(d.look.level && d.rot != 0.0);
 +    }
@@ -2214,17 +2272,17 @@ index 000000000..7f313b54c
 +}
 diff --git a/crates/pptx/src/read/diagram/tests.rs b/crates/pptx/src/read/diagram/tests.rs
 new file mode 100644
-index 000000000..55121ec4c
+index 0000000000..0f3198c853
 --- /dev/null
 +++ b/crates/pptx/src/read/diagram/tests.rs
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,235 @@
 +use super::*;
 +
 +const D: &str =
 +    r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
 +
 +fn draw<'a>(data: &'a El, layout: &'a El, w: f64, h: f64) -> Vec<Drawn<'a>> {
-+    super::draw(data, layout, w, h).unwrap_or_default()
++    super::draw(data, layout, w, h, Box::leak(Box::default())).unwrap_or_default()
 +}
 +
 +fn parse(xml: &str) -> El {
@@ -2337,7 +2395,7 @@ index 000000000..55121ec4c
 +    let t =
 +        d.child_mut(Local("ptLst")).unwrap().elements_mut().find(|p| p.attr_local("modelId") == Some("n0")).unwrap().child_mut(Local("t")).unwrap();
 +    *t = parse(&format!("<dgm:t {D}><a:p>{paragraph}</a:p></dgm:t>"));
-+    Layout::open(&d, &lo).unwrap().needs(1, 10.0, 100.0)
++    Layout::open(&d, &lo, &Room::default()).unwrap().needs(1, 10.0, 100.0)
 +}
 +
 +#[test]
@@ -2385,7 +2443,8 @@ index 000000000..55121ec4c
 +    for (kind, from, to) in [("parOf", "n0", "n0"), ("parOf", "n1", "n0"), ("parOf", "n0", "doc"), ("presParOf", "a", "a"), ("presParOf", "b", "a")] {
 +        links.push(parse(&format!(r#"<dgm:cxn {D} modelId="z" type="{kind}" srcId="{from}" destId="{to}" srcOrd="0"/>"#)));
 +    }
-+    let l = Layout::open(&d, &lo).unwrap();
++    let room = Room::default();
++    let l = Layout::open(&d, &lo, &room).unwrap();
 +    assert_eq!(l.nodes.len(), 4);
 +    assert!(l.points.iter().all(|p| p.children.len() < 7));
 +}
@@ -2434,7 +2493,7 @@ index 000000000..55121ec4c
 +    let shapes = |pres: &[(&str, &str, &str, &str, &str)]| {
 +        let mut d = data(&["A"], pres);
 +        d.push(parse(&format!("<dgm:bg {D}><a:solidFill/></dgm:bg>")));
-+        tree(&d, &lo, None, None, 100.0, 100.0).1.len()
++        tree(&d, &lo, None, None, (100.0, 100.0), &Room::default()).1.len()
 +    };
 +    assert_eq!((shapes(&ROW[..2]), shapes(&[])), (2, 0));
 +}
@@ -2447,13 +2506,14 @@ index 000000000..55121ec4c
 +    pres.extend(ids.iter().map(|id| (id.as_str(), "box", "n0", "t", "")));
 +    let lo = layout(&format!(r#"<dgm:alg type="lin"/><dgm:shape/>{BOX}"#));
 +    let d = data(&[&long], &pres);
-+    let l = Layout::open(&d, &lo).unwrap();
-+    let shown = l.nodes.iter().filter(|n| !n.text.is_empty()).count();
-+    assert!((1..40).contains(&shown), "{shown}");
++    let room = Room::default();
++    let shown = || Layout::open(&d, &lo, &room).unwrap().nodes.iter().filter(|n| !n.text.is_empty()).count();
++    assert_eq!(shown(), 1, "2 MB in all, a little of it for the elements");
++    assert_eq!(shown(), 0, "for all the diagrams together");
 +}
 diff --git a/crates/pptx/src/read/diagram/text.rs b/crates/pptx/src/read/diagram/text.rs
 new file mode 100644
-index 000000000..6591b50b7
+index 0000000000..6591b50b7f
 --- /dev/null
 +++ b/crates/pptx/src/read/diagram/text.rs
 @@ -0,0 +1,673 @@
@@ -3131,7 +3191,7 @@ index 000000000..6591b50b7
 +    }
 +}
 diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
-index 0029d2c9e..2567132fa 100644
+index 0029d2c9e1..0a22c5daee 100644
 --- a/crates/pptx/src/read/shapes.rs
 +++ b/crates/pptx/src/read/shapes.rs
 @@ -475,6 +475,9 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
@@ -3144,7 +3204,7 @@ index 0029d2c9e..2567132fa 100644
      }
      // Something we don't model: keep its XML and show a preview picture when it has one.
      let preview = {
-@@ -629,6 +632,50 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
+@@ -629,6 +632,51 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
      Some(g)
  }
  
@@ -3161,7 +3221,8 @@ index 0029d2c9e..2567132fa 100644
 +    let colours = target("r:cs").and_then(|t| imp.pkg.xml(&t));
 +    let styles = target("r:qs").and_then(|t| imp.pkg.xml(&t));
 +    let x = frame.xfrm?;
-+    let (tree, level) = super::diagram::tree(&data.root, &layout.root, colours.as_ref().map(|d| &d.root), styles.as_ref().map(|d| &d.root), x.w, x.h);
++    let (tree, level) =
++        super::diagram::tree(&data.root, &layout.root, colours.as_ref().map(|d| &d.root), styles.as_ref().map(|d| &d.root), (x.w, x.h), &imp.drawn);
 +    // Its pictures are those of the data part.
 +    let dpart = Part::new(imp.pkg, &data_name, &data);
 +    let mut sub = IdCtx { fresh: true, ..Default::default() };
@@ -3197,10 +3258,10 @@ index 0029d2c9e..2567132fa 100644
  /// shape's text on that rectangle. `shapes` are what [`sp_tree`] read from `tree`, in order.
 diff --git a/crates/pptx/tests/it/diagram.rs b/crates/pptx/tests/it/diagram.rs
 new file mode 100644
-index 000000000..ad464ada7
+index 0000000000..726c5701c9
 --- /dev/null
 +++ b/crates/pptx/tests/it/diagram.rs
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,151 @@
 +//! SmartArt from a file that has no drawing of it, as PowerPoint 2007 saves it.
 +
 +use super::common;
@@ -3324,8 +3385,36 @@ index 000000000..ad464ada7
 +    assert!(find(&first).is_some());
 +    assert_eq!(find(&first), find(&again));
 +}
++
++/// Many frames can show one diagram: the text of their drawings has one limit, whatever each frame
++/// repeats, and every frame stays.
++#[test]
++fn frames_that_repeat_a_large_diagram_have_one_limit() {
++    let long = "lorem ipsum ".repeat(60_000);
++    let bytes = rewrite(
++        &pptx(),
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            Some(match name {
++                "ppt/diagrams/data1.xml" => s.replace("Plan", &long).into_bytes(),
++                "ppt/slides/slide1.xml" => {
++                    let (from, to) = (s.find("<p:graphicFrame>").unwrap(), s.find("</p:graphicFrame>").unwrap() + "</p:graphicFrame>".len());
++                    [&s[..to], &s[from..to].repeat(9), &s[to..]].concat().into_bytes()
++                }
++                _ => data.to_vec(),
++            })
++        },
++        &[],
++    );
++    let p = import(&bytes);
++    let frames: Vec<_> = p.slides[0].shapes.iter().filter(|s| s.name == "Steps").collect();
++    assert_eq!(frames.len(), 10);
++    let texts = frames.iter().filter_map(|f| f.drawing.as_ref()).flat_map(|d| d.children()).filter_map(|c| c.text.as_ref());
++    let shown: usize = texts.flat_map(|t| &t.paragraphs).map(|p| p.text().len()).sum();
++    assert!((long.len()..=2 << 20).contains(&shown), "{shown}");
++}
 diff --git a/crates/pptx/tests/it/main.rs b/crates/pptx/tests/it/main.rs
-index 3c5df5eaf..141b63f23 100644
+index 3c5df5eaf8..141b63f239 100644
 --- a/crates/pptx/tests/it/main.rs
 +++ b/crates/pptx/tests/it/main.rs
 @@ -5,6 +5,7 @@ mod common;

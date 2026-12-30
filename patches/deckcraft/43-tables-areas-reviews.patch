@@ -1,0 +1,277 @@
+diff --git a/crates/render/src/chart.rs b/crates/render/src/chart.rs
+index 854d902d..b5416aa9 100644
+--- a/crates/render/src/chart.rs
++++ b/crates/render/src/chart.rs
+@@ -959,6 +959,11 @@ fn listed_backwards(c: &Chart) -> bool {
+     match c.kind {
+         ChartType::StackedColumn | ChartType::PercentColumn | ChartType::StackedArea => true,
+         ChartType::Bar => !c.cat_reversed,
++        // The bars of a combo chart decide its direction, as when it is drawn.
++        ChartType::Combo => {
++            let bars = c.series.iter().map(|s| c.series_kind(s)).find(|k| k.is_bar_like());
++            bars == Some(ChartType::Bar) && !c.cat_reversed
++        }
+         _ => false,
+     }
+ }
+@@ -1458,13 +1463,16 @@ fn draw_lines(ctx: &mut RenderContext, draw: &mut LineDrawing<'_, '_>) {
+     let zero = draw.zero;
+     let base = draw.base;
+     let err_marks = &mut draw.error_marks;
+-    let mut acc = vec![0.0; ncat];
++    // The top of the stack at each category, on the main and the secondary value axis.
++    let mut tops = [vec![0.0; ncat], vec![0.0; ncat]];
+     for (si, s) in c.series.iter().enumerate() {
+         let kind = c.series_kind(s);
+         if kind.is_bar_like() || kind == ChartType::Stock {
+             continue;
+         }
+         let sec = c.on_secondary(s);
++        let [main, secondary] = &mut tops;
++        let acc = if sec { secondary } else { main };
+         let stacked = kind.stacked();
+         let area_kind = matches!(kind, ChartType::Area | ChartType::StackedArea | ChartType::FilledRadar);
+         let col = if area_kind { series_fill(rctx, c, si, Some(s)) } else { series_line(rctx, c, si, s) };
+diff --git a/crates/render/src/table.rs b/crates/render/src/table.rs
+index af7a83ce..569fe145 100644
+--- a/crates/render/src/table.rs
++++ b/crates/render/src/table.rs
+@@ -3,7 +3,7 @@
+ use deckcraft_color::{ColorTransform, Rgba, SchemeSlot};
+ use deckcraft_model::Shape;
+ use deckcraft_model::resolve::Ctx;
+-use deckcraft_model::style::{ColorRef, Fill};
++use deckcraft_model::style::{ColorRef, Compound, Fill, Line};
+ use deckcraft_model::table::{Cell, Table, TableBorder, TablePart, TablePartStyle, TableStyleDef};
+ use deckcraft_model::text::{Anchor, TextBody, TextDir};
+ use deckcraft_text::Fields;
+@@ -20,7 +20,7 @@ pub struct CellLook {
+     pub border: Option<(Rgba, f64)>,
+     /// Left, right, top and bottom borders from a file-defined style (a fully transparent colour
+     /// means no border); `None` falls back to `border`.
+-    pub sides: [Option<(Rgba, f64)>; 4],
++    pub sides: [Option<(Rgba, f64, Compound)>; 4],
+     /// A file-defined style's fill as a paint (gradients, see-through colours), with its
+     /// placeholder colour; drawn instead of `fill`.
+     pub paint: Option<(Fill, Option<Rgba>)>,
+@@ -123,17 +123,22 @@ fn fill_color(ctx: &Ctx, f: &Fill, ph: Option<Rgba>) -> Option<Rgba> {
+     }
+ }
+ 
+-/// A style border's colour and width (a transparent colour for no line).
+-fn border_look(ctx: &Ctx, b: &TableBorder) -> (Rgba, f64) {
++/// A style border's colour, width and kind of line (a transparent colour for no line).
++fn border_look(ctx: &Ctx, b: &TableBorder) -> (Rgba, f64, Compound) {
++    const NONE: (Rgba, f64, Compound) = (Rgba::TRANSPARENT, 0.0, Compound::Single);
+     match b {
+         TableBorder::Line { line } => match &line.fill {
+-            Some(Fill::Solid { color: c }) => (ctx.color(c, None), line.width.unwrap_or(0.75)),
+-            Some(Fill::Gradient(g)) => (g.stops.first().map(|s| ctx.color(&s.color, None)).unwrap_or(Rgba::BLACK), line.width.unwrap_or(0.75)),
+-            _ => (Rgba::TRANSPARENT, 0.0),
++            Some(Fill::Solid { color: c }) => (ctx.color(c, None), line.width.unwrap_or(0.75), line.compound.unwrap_or_default()),
++            Some(Fill::Gradient(g)) => {
++                let first = g.stops.first().map(|s| ctx.color(&s.color, None)).unwrap_or(Rgba::BLACK);
++                (first, line.width.unwrap_or(0.75), line.compound.unwrap_or_default())
++            }
++            _ => NONE,
+         },
+         TableBorder::Ref { idx, color } => {
+-            let w = ctx.master.theme.format.lines.get((*idx as usize).saturating_sub(1)).and_then(|l| l.width).unwrap_or(0.75);
+-            if *idx == 0 { (Rgba::TRANSPARENT, 0.0) } else { (ctx.color(color, None), w) }
++            let line = ctx.master.theme.format.lines.get((*idx as usize).saturating_sub(1));
++            let w = line.and_then(|l| l.width).unwrap_or(0.75);
++            if *idx == 0 { NONE } else { (ctx.color(color, None), w, line.and_then(|l| l.compound).unwrap_or_default()) }
+         }
+     }
+ }
+@@ -147,6 +152,11 @@ pub fn resolve_style<'a>(ctx: &'a Ctx, t: &Table) -> Option<&'a TableStyleDef> {
+     find(&t.style).or_else(|| find(&id)).or_else(|| t.style.starts_with('{').then(|| deckcraft_model::table::builtin_style(&id))?)
+ }
+ 
++/// Does the style draw a double or triple line over cell (`r`, `c`)?
++fn has_compound_top(ctx: &Ctx, def: Option<&TableStyleDef>, t: &Table, r: usize, c: usize) -> bool {
++    r < t.rows.len() && matches!(look_with_def(ctx, def, t, r, c).sides, [_, _, Some((_, w, compound)), _] if w > 0.0 && compound != Compound::Single)
++}
++
+ #[allow(dead_code)]
+ pub fn look(ctx: &Ctx, t: &Table, r: usize, c: usize) -> CellLook {
+     look_with_def(ctx, resolve_style(ctx, t), t, r, c)
+@@ -446,7 +456,7 @@ pub fn draw(
+         ];
+         for (i, e) in edges.iter().enumerate() {
+             let line = cell.borders.get(i).and_then(|b| b.as_ref());
+-            let (col, wd) = match line {
++            let (col, wd, compound) = match line {
+                 // An explicit border is drawn like any line: dashed, compound, gradient.
+                 Some(l) => {
+                     if l.fill.as_ref().is_some_and(|f| !f.is_none()) {
+@@ -457,7 +467,10 @@ pub fn draw(
+                     }
+                     continue;
+                 }
+-                None => match lk.sides.get(i).copied().flatten().or(lk.border) {
++                // A double line over the cell below is seen through its gap: this cell's own line would
++                // fill it.
++                None if i == 3 && has_compound_top(rctx, style_def, t, *r + cell.row_span.max(1) as usize, *c) => continue,
++                None => match lk.sides.get(i).copied().flatten().or(lk.border.map(|(c, w)| (c, w, Compound::Single))) {
+                     Some(b) if b.0.a > 0 && b.1 > 0.0 => b,
+                     _ => continue,
+                 },
+@@ -465,6 +478,11 @@ pub fn draw(
+             let mut p = BezPath::new();
+             p.move_to((e.0, e.1));
+             p.line_to((e.2, e.3));
++            if compound != Compound::Single {
++                let l = Line { compound: Some(compound), ..Line::solid(ColorRef::rgb(col), wd) };
++                crate::stroke(ctx, rctx, &l, None, &p, None, m, wd.max(0.25), 1.0);
++                continue;
++            }
+             ctx.set_transform(m);
+             ctx.set_paint(color(col, 1.0));
+             ctx.set_stroke(kurbo::Stroke::new(wd.max(0.25)));
+diff --git a/crates/render/src/tests.rs b/crates/render/src/tests.rs
+index c031331f..9671a686 100644
+--- a/crates/render/src/tests.rs
++++ b/crates/render/src/tests.rs
+@@ -371,6 +371,49 @@ fn chart_axis_titles_are_drawn() {
+     assert!(ink(&titled, bottom) > ink(&bare, bottom) + 30, "category axis title");
+ }
+ 
++/// Each area lies on the one before it. An area is painted see-through, so one that went down to the
++/// axis would tint those under it.
++#[test]
++fn stacked_areas_do_not_cover_those_under_them() {
++    let mut c = Chart::sample(ChartType::StackedArea);
++    let series = |rgb| deckcraft_model::chart::Series {
++        values: vec![Some(10.0), Some(10.0)],
++        fill: Some(Fill::solid(ColorRef::rgb(rgb))),
++        ..Default::default()
++    };
++    c.categories = vec!["a".into(), "b".into()];
++    c.series = vec![series(Rgba::rgb(255, 0, 0)), series(Rgba::rgb(0, 0, 255))];
++    (c.title, c.legend, c.gridlines) = (None, None, false);
++    let chart =
++        Shape { id: ShapeId(781), xfrm: Some(Xfrm::new(100.0, 100.0, 400.0, 300.0)), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() };
++    let img = render_slide(&deck_with(vec![chart]), 0, &RenderOpts { scale: 1.0, ..Default::default() });
++    let count = |f: fn([u8; 4]) -> bool| (100..400).flat_map(|y| (100..500).map(move |x| (x, y))).filter(|(x, y)| f(img.pixel(*x, *y))).count();
++    let (red, blue) = (count(|p| p[0] > 240 && p[2] < 60), count(|p| p[2] > 240 && p[0] < 60));
++    assert!(red > 5000 && blue > 5000, "{red} {blue}");
++}
++
++/// Areas on the secondary axis are a stack of their own, from that axis's zero.
++#[test]
++fn stacked_areas_on_two_axes_are_two_stacks() {
++    let mut c = Chart::sample(ChartType::Combo);
++    let series = |v: f64, rgb, secondary_axis| deckcraft_model::chart::Series {
++        values: vec![Some(v), Some(v)],
++        fill: Some(Fill::solid(ColorRef::rgb(rgb))),
++        kind: Some(ChartType::StackedArea),
++        secondary_axis,
++        ..Default::default()
++    };
++    c.categories = vec!["a".into(), "b".into()];
++    c.series = vec![series(100.0, Rgba::rgb(255, 0, 0), false), series(10.0, Rgba::rgb(0, 0, 255), true)];
++    (c.title, c.legend, c.gridlines) = (None, None, false);
++    let chart =
++        Shape { id: ShapeId(782), xfrm: Some(Xfrm::new(100.0, 100.0, 400.0, 300.0)), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() };
++    let img = render_slide(&deck_with(vec![chart]), 0, &RenderOpts { scale: 1.0, ..Default::default() });
++    let blue =
++        (100..400).flat_map(|y| (100..500).map(move |x| (x, y))).filter(|(x, y)| img.pixel(*x, *y)[2] > 200 && img.pixel(*x, *y)[0] < 80).count();
++    assert!(blue > 5000, "{blue}");
++}
++
+ #[test]
+ fn column_series_draw_their_pattern_fill_and_no_fill_with_their_outline() {
+     // Three column series, as PowerPoint draws them: a red-on-yellow pattern, no fill with a blue
+@@ -1702,6 +1745,17 @@ fn an_unreadable_picture_is_marked_in_its_own_place() {
+     for (x, y) in [(50, 30), (350, 280), (290, 330), (420, 330)] {
+         assert_eq!(img.pixel(x, y)[..3], [255, 255, 255], "{x} {y}");
+     }
++    // Called with another transform left over from what was drawn before.
++    let mut ctx = vello_cpu::RenderContext::new(100, 100);
++    ctx.set_transform(kurbo::Affine::translate((50.0, 50.0)));
++    let fill = PictureFill { media, ..Default::default() };
++    let drawn = crate::paint::picture(&mut ctx, &p, &fill, kurbo::Rect::new(0.0, 0.0, 20.0, 20.0), kurbo::Affine::translate((10.0, 10.0)), None);
++    assert!(!drawn);
++    ctx.flush();
++    let mut px = vec![0u8; 100 * 100 * 4];
++    ctx.render(vello_cpu::PixmapMut::new(100, 100, &mut px).unwrap(), &mut vello_cpu::Resources::new());
++    let grey = |x: usize, y: usize| px[(y * 100 + x) * 4 + 3] > 0;
++    assert!(grey(20, 14) && !grey(60, 54), "in its own place");
+ }
+ 
+ /// PowerPoint leaves its own styles out of the file: a table names one by its id alone.
+@@ -1757,6 +1811,19 @@ fn a_link_in_a_table_keeps_the_link_colour() {
+     assert_eq!(render(Some(true)), 0);
+ }
+ 
++/// Light Style 2 - Accent 6 has a double line over the total row: two lines with a gap between.
++#[test]
++fn a_built_in_style_draws_its_double_border() {
++    let mut t = Table::new(3, 1, 200.0, 50.0);
++    t.style = "{912C8C85-51F0-491E-9774-3900AFEF0FD7}".into();
++    t.last_row = true;
++    let tbl = Shape { id: ShapeId(799), xfrm: Some(Xfrm::new(100.0, 100.0, 200.0, 150.0)), kind: ShapeKind::Table(t), ..Default::default() };
++    let img = render_slide(&deck_with(vec![tbl]), 0, &RenderOpts { scale: 4.0, ..Default::default() });
++    let column: Vec<bool> = (770..830).map(|y| img.pixel(800, y)[..3].iter().any(|v| *v < 200)).collect();
++    let lines = column.windows(2).filter(|w| !w[0] && w[1]).count();
++    assert_eq!(lines, 2, "{column:?}");
++}
++
+ #[test]
+ fn a_table_fill_shows_behind_cells_without_their_own() {
+     // `a:tblPr` solidFill (tdf#127237): cells with no fill show the table's blue.
+@@ -3734,6 +3801,53 @@ fn pie_data_labels_take_the_chart_text_colour_when_it_has_one() {
+     assert!(count(&plain, &white) > count(&coloured, &white), "the labels were white before");
+ }
+ 
++/// The first series of a horizontal bar chart is the lowest of each group, as the first category
++/// is the lowest of all, and a legend beside the chart lists the series as they are seen.
++#[test]
++fn series_follow_the_direction_of_the_category_axis() {
++    // Where the red and the blue ink are, on average, in columns `from..to`.
++    let height = |kind: ChartType, reversed: bool, legend: Option<&str>, (from, to): (u32, u32)| {
++        let ink = |r, g, b| Some(Fill::solid(ColorRef::rgb(deckcraft_color::Rgba::rgb(r, g, b))));
++        // The series of a combo chart are bars here.
++        let bars = (kind == ChartType::Combo).then_some(ChartType::Bar);
++        let one = |fill| deckcraft_model::chart::Series { name: "s".into(), values: [Some(1.0)].into(), fill, kind: bars, ..Default::default() };
++        let c = Chart {
++            kind,
++            title: None,
++            legend: legend.map(str::to_string),
++            cat_reversed: reversed,
++            categories: vec!["a".into()],
++            series: vec![one(ink(255, 0, 0)), one(ink(0, 0, 255))],
++            ..Default::default()
++        };
++        let sh = Shape { id: ShapeId(634), xfrm: Some(Xfrm::new(0.0, 0.0, 400.0, 300.0)), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() };
++        let img = render_slide(&deck_with(vec![sh]), 0, &RenderOpts { scale: 1.0, ..Default::default() });
++        [[255, 0, 0, 255], [0, 0, 255, 255]].map(|ink| {
++            let rows: Vec<u32> =
++                (from..to).flat_map(|x| (0..300u32).map(move |y| (x, y))).filter(|(x, y)| img.pixel(*x, *y) == ink).map(|p| p.1).collect();
++            assert!(!rows.is_empty(), "{kind:?}: no ink");
++            f64::from(rows.iter().sum::<u32>()) / rows.len() as f64
++        })
++    };
++    let [first, second] = height(ChartType::Bar, false, None, (0, 400));
++    assert!(first > second + 20.0, "from the bottom up: {first} {second}");
++    let [first, second] = height(ChartType::Bar, true, None, (0, 400));
++    assert!(second > first + 20.0, "a reversed axis: {first} {second}");
++    // The legend's keys, right of the plot.
++    let keys = (345, 400);
++    for (kind, reversed, up) in [
++        (ChartType::Bar, false, true),
++        (ChartType::Bar, true, false),
++        (ChartType::StackedColumn, false, true),
++        (ChartType::Column, false, false),
++        (ChartType::Combo, false, true),
++        (ChartType::Combo, true, false),
++    ] {
++        let [first, second] = height(kind, reversed, Some("r"), keys);
++        assert_eq!(first > second, up, "{kind:?} {reversed}: {first} {second}");
++    }
++}
++
+ /// #2066: a line series that asks for value labels (`c:dLbls/c:showVal`, chart-wide or its own)
+ /// shows each point's value above it; with the chart's text red, the labels add red ink there.
+ /// Area series still draw none (their labels belong inside the area, not on a point).

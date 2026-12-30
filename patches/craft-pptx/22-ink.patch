@@ -1,5 +1,5 @@
 diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
-index f66411fe8..a05a3a142 100644
+index f66411fe83..a05a3a1423 100644
 --- a/crates/pptx/src/read.rs
 +++ b/crates/pptx/src/read.rs
 @@ -199,20 +199,21 @@ pub(crate) fn is_model3d(rel: &craft_opc::Rel) -> bool {
@@ -46,7 +46,7 @@ index f66411fe8..a05a3a142 100644
  }
  
 diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
-index 0029d2c9e..cbe8f384f 100644
+index 0029d2c9e1..5594273c5c 100644
 --- a/crates/pptx/src/read/shapes.rs
 +++ b/crates/pptx/src/read/shapes.rs
 @@ -76,7 +76,7 @@ pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: us
@@ -74,7 +74,7 @@ index 0029d2c9e..cbe8f384f 100644
 +    if let ShapeKind::Picture { fill } = &s.kind
 +        && let Some(parts) = kept_parts(imp, part, e)
 +    {
-+        s.kind = ShapeKind::Opaque { xml: part.keep(e), preview: Some(fill.media), label: "Ink".into(), parts };
++        s.kind = ShapeKind::Opaque { xml: part.keep_inner(e), preview: Some(fill.media), label: "Ink".into(), parts };
 +    }
 +    Some(s)
 +}
@@ -117,7 +117,7 @@ index 0029d2c9e..cbe8f384f 100644
  
  /// The preview picture of an old-style embedded object (`p:oleObj spid` with no `p:pic`): the
 diff --git a/crates/pptx/src/write/shapes.rs b/crates/pptx/src/write/shapes.rs
-index 851323f7f..d52be2332 100644
+index e904eb548d..51b135deb9 100644
 --- a/crates/pptx/src/write/shapes.rs
 +++ b/crates/pptx/src/write/shapes.rs
 @@ -899,7 +899,7 @@ fn opaque(
@@ -150,7 +150,7 @@ index 851323f7f..d52be2332 100644
              w.raw(&root.to_xml());
              return;
          }
-@@ -973,19 +980,40 @@ fn shape_with_id(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Sha
+@@ -973,19 +980,70 @@ fn shape_with_id(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Sha
      }
  }
  
@@ -167,16 +167,46 @@ index 851323f7f..d52be2332 100644
 +    let Some(picture) = find(root, &["Fallback", "pic"]) else { return };
 +    let was = find(picture, &["spPr", "xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0);
 +    place(picture, s);
-+    let Some(ink) = find(root, &["Choice", "contentPart"]) else { return };
-+    let mut moved = Shape { xfrm: None, ..s.clone() };
-+    if let (Some(was), Some(now)) = (was.filter(|x| x.w > 0.0 && x.h > 0.0), s.xfrm)
-+        && was != now
-+        && let Some(at) = find(ink, &["xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0)
-+    {
-+        let (sx, sy) = (now.w / was.w, now.h / was.h);
-+        moved.xfrm = Some(Xfrm { x: now.x + (at.x - was.x) * sx, y: now.y + (at.y - was.y) * sy, w: at.w * sx, h: at.h * sy, ..now });
++    let was = was.filter(|x| x.w > 0.0 && x.h > 0.0);
++    // The file may have the ink in more than one form.
++    for ink in root.elements_mut().filter(|c| c.is(Local("Choice"))).filter_map(|c| find(c, &["contentPart"])) {
++        let mut moved = Shape { xfrm: None, ..s.clone() };
++        if let (Some(was), Some(now)) = (was, s.xfrm)
++            && was != now
++            && let Some(at) = find(ink, &["xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0)
++        {
++            moved.xfrm = Some(follow(&at, &was, &now));
++        }
++        place(ink, &moved);
 +    }
-+    place(ink, &moved);
++}
++
++/// Where something at `at` on a picture goes when the picture goes from `was` to `now`: resized,
++/// turned and flipped about the middle of the picture, not its own.
++fn follow(at: &Xfrm, was: &Xfrm, now: &Xfrm) -> Xfrm {
++    let middle = |x: &Xfrm| (x.x + x.w / 2.0, x.y + x.h / 2.0);
++    let turn = |(x, y): (f64, f64), degrees: f64| {
++        let (sin, cos) = degrees.to_radians().sin_cos();
++        (x * cos - y * sin, x * sin + y * cos)
++    };
++    let flip = |(x, y): (f64, f64), of: &Xfrm| (if of.flip_h { -x } else { x }, if of.flip_v { -y } else { y });
++    let (sx, sy) = (now.w / was.w, now.h / was.h);
++    let (from, to, ink) = (middle(was), middle(now), middle(at));
++    let (x, y) = flip(turn((ink.0 - from.0, ink.1 - from.1), -was.rot), was);
++    let (x, y) = turn(flip((x * sx, y * sy), now), now.rot);
++    let (w, h) = (at.w * sx, at.h * sy);
++    // Its own turn counts the other way round once it is seen in a mirror.
++    let mirrored = [was.flip_h, was.flip_v, now.flip_h, now.flip_v].iter().filter(|f| **f).count() % 2 == 1;
++    let own = if mirrored { was.rot - at.rot } else { at.rot - was.rot };
++    Xfrm {
++        x: to.0 + x - w / 2.0,
++        y: to.1 + y - h / 2.0,
++        w,
++        h,
++        rot: (now.rot + own).rem_euclid(360.0),
++        flip_h: at.flip_h ^ was.flip_h ^ now.flip_h,
++        flip_v: at.flip_v ^ was.flip_v ^ now.flip_v,
++    }
 +}
 +
  /// Kept XML has the place, name and alternative text the object had when it was read: give it the
@@ -197,7 +227,7 @@ index 851323f7f..d52be2332 100644
          _ => "nvSpPr",
      };
      if let Some(p) = find(root, &[nv, "cNvPr"]) {
-@@ -999,7 +1027,7 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
+@@ -999,7 +1057,7 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
          }
      }
      let at: &[&str] = match root.local() {
@@ -208,10 +238,10 @@ index 851323f7f..d52be2332 100644
      };
 diff --git a/crates/pptx/tests/it/ink.rs b/crates/pptx/tests/it/ink.rs
 new file mode 100644
-index 000000000..1bd410c28
+index 0000000000..45e0bb10a5
 --- /dev/null
 +++ b/crates/pptx/tests/it/ink.rs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,173 @@
 +//! Ink drawn with a pen, which PowerPoint saves next to a picture of it.
 +
 +use super::common;
@@ -315,8 +345,78 @@ index 000000000..1bd410c28
 +    assert_eq!(at("<mc:Fallback"), [100, 200, 400, 200]);
 +    assert_eq!(at("<p14:xfrm"), [120, 220, 360, 160]);
 +}
++
++/// The ink turns about the middle of its picture, in every form the file has it, and a picture
++/// without a place in the file gets one.
++#[test]
++fn turned_ink_stays_on_its_picture() {
++    let slide = |change: &dyn Fn(String) -> String, to: Xfrm| {
++        let src = rewrite(
++            &ink(),
++            |name, data| {
++                Some(if name == "ppt/slides/slide1.xml" { change(String::from_utf8(data.to_vec()).unwrap()).into_bytes() } else { data.to_vec() })
++            },
++            &[],
++        );
++        let mut p = import(&src);
++        std::sync::Arc::make_mut(&mut p.slides[0]).shapes.last_mut().unwrap().xfrm = Some(to);
++        let slide = part(&export(&p), "ppt/slides/slide1.xml");
++        common::assert_prefixes_bound("the slide", slide.as_bytes());
++        slide
++    };
++    let at = |slide: &str, of: &str| ["x", "y", "cx", "cy"].map(|a| value(slide, of, a).parse::<i64>().unwrap() / 12_700);
++    // The picture is 200 × 100 at (100, 100); this ink, 160 × 60 at (110, 110), is up and to the left of its middle.
++    let twice = |s: String| {
++        let s = s.replace(r#"cx="2286000" cy="1016000""#, r#"cx="2032000" cy="762000""#);
++        let (from, to) = (s.find("<mc:Choice").unwrap(), s.find("<mc:Fallback>").unwrap());
++        format!("{}{}{}", &s[..to], &s[from..to], &s[to..])
++    };
++    let turned = slide(&twice, Xfrm { rot: 90.0, ..Xfrm::new(100.0, 100.0, 200.0, 100.0) });
++    let second = &turned[turned.rfind("<mc:Choice").unwrap()..];
++    for form in [turned.as_str(), second] {
++        assert_eq!(at(form, "<p14:xfrm"), [130, 110, 160, 60]);
++        assert_eq!(value(form, "<p14:xfrm", "rot"), "5400000");
++    }
++    let flipped = slide(&twice, Xfrm { flip_h: true, ..Xfrm::new(100.0, 100.0, 200.0, 100.0) });
++    assert_eq!(at(&flipped, "<p14:xfrm"), [130, 110, 160, 60]);
++
++    let picture = |s: &str| s[s.find("<mc:Fallback").unwrap()..].to_string();
++    for (without, to) in [(XFRM, ""), (r#"<a:off x="1270000" y="1270000"/>"#, "")] {
++        let bare = |s: String| {
++            let i = s.find("<mc:Fallback").unwrap();
++            format!("{}{}", &s[..i], s[i..].replacen(without, to, 1))
++        };
++        assert_eq!(at(&picture(&slide(&bare, Xfrm::new(10.0, 20.0, 30.0, 40.0))), "<a:xfrm"), [10, 20, 30, 40]);
++    }
++}
++
++/// The ink's prefixes may be declared around it.
++#[test]
++fn ink_in_a_group_keeps_its_prefixes() {
++    let src = rewrite(
++        &ink(),
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            const P14: &str = r#" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main""#;
++            let group =
++                format!(r#"<p:grpSp{P14}><p:nvGrpSpPr><p:cNvPr id="8" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><mc:Alt"#);
++            Some(match name {
++                "ppt/slides/slide1.xml" => s
++                    .replacen(P14, "", 1)
++                    .replacen("<mc:Alt", &group, 1)
++                    .replacen("</mc:AlternateContent>", "</mc:AlternateContent></p:grpSp>", 1)
++                    .into_bytes(),
++                _ => data.to_vec(),
++            })
++        },
++        &[],
++    );
++    let slide = part(&export(&import(&src)), "ppt/slides/slide1.xml");
++    assert!(slide.contains("<p14:xfrm"), "{slide}");
++    common::assert_prefixes_bound("the slide", slide.as_bytes());
++}
 diff --git a/crates/pptx/tests/it/main.rs b/crates/pptx/tests/it/main.rs
-index 3c5df5eaf..d6dae05e0 100644
+index 3c5df5eaf8..d6dae05e00 100644
 --- a/crates/pptx/tests/it/main.rs
 +++ b/crates/pptx/tests/it/main.rs
 @@ -5,6 +5,7 @@ mod common;

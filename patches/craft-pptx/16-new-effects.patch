@@ -1,5 +1,5 @@
 diff --git a/crates/pptx/src/write/timing.rs b/crates/pptx/src/write/timing.rs
-index 020384940..6f1b91032 100644
+index 0203849402..73e836ad2b 100644
 --- a/crates/pptx/src/write/timing.rs
 +++ b/crates/pptx/src/write/timing.rs
 @@ -188,14 +188,17 @@ fn anim_effect(w: &mut Writer, ids: &mut Ids, e: &Eff, dur: u32, filter: &str, o
@@ -64,12 +64,13 @@ index 020384940..6f1b91032 100644
                      anim_effect(w, ids, e, dur, "fade", true);
                  }
                  other => anim_effect(w, ids, e, dur, filter_for(other, &a.option), true),
-@@ -420,6 +425,23 @@ fn behaviors(w: &mut Writer, x: &mut Exp, ids: &mut Ids, e: &Eff) {
+@@ -420,6 +425,24 @@ fn behaviors(w: &mut Writer, x: &mut Exp, ids: &mut Ids, e: &Eff) {
                  w.close();
                  w.close();
              }
 +            // As PowerPoint writes it: the shape half fades and grows a little, and comes back.
 +            "pulse" => {
++                let dur = dur.max(MIN_PULSE);
 +                w.tag("p:animEffect").attr("transition", "out").attr("filter", "fade").open();
 +                w.open("p:cBhvr", &[]);
 +                w.tag("p:cTn").attr("id", ids.next()).attr("dur", dur).attr("tmFilter", "0, 0; .2, .5; .8, .5; 1, 0").empty();
@@ -79,7 +80,7 @@ index 020384940..6f1b91032 100644
 +                let by = (a.amount.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.05).clamp(0.01, 100.0) * 100_000.0).round() as i64;
 +                w.open("p:animScale", &[]);
 +                w.open("p:cBhvr", &[]);
-+                w.tag("p:cTn").attr("id", ids.next()).attr("dur", (dur / 2).max(1)).attr("autoRev", 1).attr("fill", "hold").empty();
++                w.tag("p:cTn").attr("id", ids.next()).attr("dur", dur / 2).attr("autoRev", 1).attr("fill", "hold").empty();
 +                tgt(w, e.spid, e.paragraph);
 +                w.close();
 +                w.tag("p:by").attr("x", by).attr("y", by).empty();
@@ -88,11 +89,30 @@ index 020384940..6f1b91032 100644
              _ => {
                  let s = a.amount.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(if a.effect == "growShrink" { 1.5 } else { 1.1 });
                  let (sx, sy) = match a.option.as_str() {
+@@ -517,13 +540,17 @@ fn effect_par(w: &mut Writer, x: &mut Exp, ids: &mut Ids, e: &Eff, first_in_clic
+     w.close();
+ }
+ 
++/// A pulse goes and comes back, a millisecond each way at least.
++const MIN_PULSE: u32 = 2;
++
+ fn end_time(e: &Eff) -> u32 {
++    let once = if e.a.effect == "pulse" { e.a.duration_ms.max(MIN_PULSE) } else { e.a.duration_ms };
+     let rep = match e.a.repeat {
+         0 | 1 => 1,
+         u32::MAX => 1,
+         n => n.min(100),
+     };
+-    e.a.delay_ms.saturating_add(e.a.duration_ms.saturating_mul(rep)).min(3_600_000)
++    e.a.delay_ms.saturating_add(once.saturating_mul(rep)).min(3_600_000)
+ }
+ 
+ /// click groups → after-groups → effects
 diff --git a/crates/pptx/tests/it/timing.rs b/crates/pptx/tests/it/timing.rs
-index 35a56803a..b996d390d 100644
+index 35a56803ad..88cf25c1c0 100644
 --- a/crates/pptx/tests/it/timing.rs
 +++ b/crates/pptx/tests/it/timing.rs
-@@ -89,3 +89,34 @@ fn every_transition_and_animation_survives_writing_and_reading() {
+@@ -89,3 +89,61 @@ fn every_transition_and_animation_survives_writing_and_reading() {
          }
      }
  }
@@ -124,6 +144,33 @@ index 35a56803a..b996d390d 100644
 +    let fly = written(Exit, "flyOut", "b");
 +    assert!(fly.contains("<p:strVal val=\"ppt_y\"/>") && fly.contains("<p:strVal val=\"1+ppt_h/2\"/>") && !fly.contains("#ppt"));
 +    let pulse = written(Emphasis, "pulse", "");
-+    assert!(pulse.contains("tmFilter=\"0, 0; .2, .5; .8, .5; 1, 0\"") && pulse.contains("<p:by x=\"105000\" y=\"105000\"/>"));
-+    assert!(pulse.contains("dur=\"500\"") && pulse.contains("dur=\"250\" autoRev=\"1\""), "{pulse}");
++    // What the fade and the growth say of themselves.
++    let own = |of: &str| {
++        let from = pulse.split_once(&format!("<{of}")).unwrap().1;
++        from.split_once(&format!("</{of}>")).unwrap().0.to_string()
++    };
++    let (fade, scale) = (own("p:animEffect"), own("p:animScale"));
++    assert!(fade.contains("dur=\"500\" tmFilter=\"0, 0; .2, .5; .8, .5; 1, 0\""), "{fade}");
++    assert!(scale.contains("dur=\"250\" autoRev=\"1\"") && scale.contains("<p:by x=\"105000\" y=\"105000\"/>"), "{scale}");
++}
++
++/// The next effect waits for the way back too, however short the pulse is.
++#[test]
++fn an_effect_after_a_short_pulse_starts_when_it_ends() {
++    let mut p = deck();
++    p.slides.truncate(1);
++    let s = Arc::make_mut(&mut p.slides[0]);
++    let of = |effect: &str, start| Animation {
++        shape: s.shapes[0].id,
++        class: craft_pptx::anim::AnimClass::Emphasis,
++        effect: effect.into(),
++        start,
++        duration_ms: 1,
++        repeat: 100,
++        ..Default::default()
++    };
++    let list = vec![of("pulse", AnimStart::OnClick), of("growShrink", AnimStart::AfterPrevious)];
++    (s.transition, s.animations) = (None, list);
++    let xml = crate::common::part(&crate::common::export(&p), "ppt/slides/slide1.xml");
++    assert!(xml.contains("dur=\"1\" autoRev=\"1\"") && xml.contains("<p:cond delay=\"200\"/>"), "{xml}");
 +}

@@ -24,9 +24,13 @@ fn with_frame(frame: &str, rels: &str, extra: &[(&str, &str)]) -> Vec<u8> {
             Some(match name {
                 "ppt/slides/slide1.xml" => s.replace("</p:spTree>", &format!("{frame}</p:spTree>")).into_bytes(),
                 "ppt/slides/_rels/slide1.xml.rels" => s.replace("</Relationships>", &format!("{rels}</Relationships>")).into_bytes(),
-                "[Content_Types].xml" => {
-                    s.replacen("<Override", r#"<Default Extension="png" ContentType="image/png"/><Default Extension="xlsx" ContentType="application/x-xlsx"/><Override"#, 1).into_bytes()
-                }
+                "[Content_Types].xml" => s
+                    .replacen(
+                        "<Override",
+                        r#"<Default Extension="png" ContentType="image/png"/><Default Extension="xlsx" ContentType="application/x-xlsx"/><Override"#,
+                        1,
+                    )
+                    .into_bytes(),
                 _ => data.to_vec(),
             })
         },
@@ -48,9 +52,14 @@ fn rels_of(pptx: &[u8], name: &str) -> craft_opc::Rels {
 #[test]
 fn a_diagram_without_a_drawing_keeps_its_pictures_and_links() {
     let ids = frame(DGM, &format!(r#"<dgm:relIds xmlns:dgm="{DGM}" r:dm="rId90" r:lo="rId91" r:qs="rId92" r:cs="rId93"/>"#));
-    let rels = [("rId90", "diagramData", "data1"), ("rId91", "diagramLayout", "layout1"), ("rId92", "diagramQuickStyle", "quickStyle1"), ("rId93", "diagramColors", "colors1")]
-        .map(|(id, k, t)| rel(id, k, &format!("../diagrams/{t}.xml"), false))
-        .concat();
+    let rels = [
+        ("rId90", "diagramData", "data1"),
+        ("rId91", "diagramLayout", "layout1"),
+        ("rId92", "diagramQuickStyle", "quickStyle1"),
+        ("rId93", "diagramColors", "colors1"),
+    ]
+    .map(|(id, k, t)| rel(id, k, &format!("../diagrams/{t}.xml"), false))
+    .concat();
     let data = format!(
         r#"<dgm:dataModel xmlns:dgm="{DGM}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="{OFF}"><dgm:ptLst><dgm:pt modelId="1"><dgm:spPr><a:blipFill><a:blip r:embed="rId1"/></a:blipFill></dgm:spPr></dgm:pt></dgm:ptLst></dgm:dataModel>"#
     );
@@ -202,7 +211,12 @@ fn a_new_bubble_chart_gets_a_workbook_with_a_column_per_vector() {
     let mut c = craft_pptx::Chart::sample(craft_pptx::chart::ChartType::Bubble);
     c.series.truncate(1);
     c.series.push(c.series[0].clone());
-    let s = Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: Some(Xfrm::new(0.0, 0.0, 200.0, 100.0)), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() };
+    let s = Shape {
+        id: ShapeId(p.alloc_id().unwrap()),
+        xfrm: Some(Xfrm::new(0.0, 0.0, 200.0, 100.0)),
+        kind: ShapeKind::Chart(Box::new(c)),
+        ..Default::default()
+    };
     std::sync::Arc::make_mut(&mut p.slides[0]).shapes.push(s);
     let out = export(&p);
     let xml = part(&out, "ppt/charts/chart1.xml");
@@ -256,25 +270,46 @@ fn a_file_of_office_2007_still_says_so_and_later_ones_do_not() {
 /// An object kept as it came still goes where it is moved to.
 #[test]
 fn a_kept_object_is_saved_where_it_was_moved() {
-    let place = r#"<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm></p:spPr>"#;
-    let ole = frame(
-        "http://schemas.openxmlformats.org/presentationml/2006/ole",
-        &format!(r#"<p:oleObj name="Sheet" r:id="rId90" imgW="1" imgH="1" progId="Excel.Sheet.12"><p:embed/><p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId91"/></p:blipFill>{place}</p:pic></p:oleObj>"#),
+    let place = r#"<a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/>"#;
+    // The same, with a prefix that only these elements declare.
+    let odd = r#"<q:off xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main" x="0" y="0"/><q:ext xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main" cx="1270000" cy="1270000"/>"#;
+    let ole = format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm>{odd}</p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:v="urn:schemas-microsoft-com:vml" Requires="v"><p:oleObj name="Sheet" r:id="rId90" imgW="1" imgH="1" progId="Excel.Sheet.12"><p:embed/></p:oleObj></mc:Choice><mc:Fallback><p:oleObj name="Sheet" r:id="rId90" imgW="1" imgH="1" progId="Excel.Sheet.12"><p:embed/><p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId91"/></p:blipFill><p:spPr><a:xfrm>{place}</a:xfrm></p:spPr></p:pic></p:oleObj></mc:Fallback></mc:AlternateContent></a:graphicData></a:graphic></p:graphicFrame>"#
     );
-    let rels = rel("rId90", "package", "../embeddings/book.xlsx", false) + &rel("rId91", "image", "../media/pic.png", false);
-    let mut p = import(&with_frame(&ole, &rels, &[("ppt/embeddings/book.xlsx", "the workbook"), ("ppt/media/pic.png", "the picture")]));
-    let same = part(&export(&p), "ppt/slides/slide1.xml");
-    assert_eq!(same.matches(r#"<a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/>"#).count(), 2, "unmoved, untouched: {same}");
+    const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let rels = format!(
+        r#"<Relationship Id="rId90" Type="{REL}/package" Target="../embeddings/book.xlsx"/><Relationship Id="rId91" Type="{REL}/image" Target="../media/pic.png"/></Relationships>"#
+    );
+    let types = r#"<Default Extension="png" ContentType="image/png"/><Default Extension="xlsx" ContentType="application/x-xlsx"/><Override"#;
+    let src = common::rewrite(
+        &common::export(&deck()),
+        |name, data| {
+            let s = String::from_utf8_lossy(data);
+            Some(match name {
+                "ppt/slides/slide1.xml" => s.replace("</p:spTree>", &format!("{ole}</p:spTree>")).into_bytes(),
+                "ppt/slides/_rels/slide1.xml.rels" => s.replace("</Relationships>", &rels).into_bytes(),
+                "[Content_Types].xml" => s.replacen("<Override", types, 1).into_bytes(),
+                _ => data.to_vec(),
+            })
+        },
+        &[("ppt/embeddings/book.xlsx", "the workbook"), ("ppt/media/pic.png", "the picture")],
+    );
+    let mut p = common::import(&src);
+    let xml = part(&common::export(&p), "ppt/slides/slide1.xml");
+    assert_eq!((xml.matches(place).count(), xml.matches(odd).count()), (1, 1), "unmoved, untouched: {xml}");
 
     let s = &mut std::sync::Arc::make_mut(&mut p.slides[0]).shapes[0];
     s.xfrm = Some(Xfrm { rot: 90.0, ..Xfrm::new(10.0, 20.0, 200.0, 50.0) });
     s.name = "Sales".into();
     s.descr = "The \"figures\"".into();
-    let (name, descr, xfrm) = (s.name.clone(), s.descr.clone(), s.xfrm);
-    let out = export(&p);
+    let moved = s.clone();
+    let out = common::export(&p);
     let xml = part(&out, "ppt/slides/slide1.xml");
-    assert_eq!(xml.matches(r#"<a:off x="127000" y="254000"/><a:ext cx="2540000" cy="635000"/>"#).count(), 2, "the frame and its picture: {xml}");
-    let back = &import(&out).slides[0].shapes[0];
+    common::assert_prefixes_bound("the slide", xml.as_bytes());
+    for place in [r#"x="127000" y="254000"/>"#, r#"cx="2540000" cy="635000"/>"#] {
+        assert_eq!(xml.matches(place).count(), 2, "the frame and its picture: {xml}");
+    }
+    let back = &common::import(&out).slides[0].shapes[0];
     assert!(matches!(back.kind, ShapeKind::Opaque { .. }));
-    assert_eq!((&back.name, &back.descr, back.xfrm), (&name, &descr, xfrm));
+    assert_eq!((&back.name, &back.descr, back.xfrm), (&moved.name, &moved.descr, moved.xfrm));
 }

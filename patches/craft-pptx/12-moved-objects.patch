@@ -1,5 +1,5 @@
 diff --git a/crates/pptx/src/write/shapes.rs b/crates/pptx/src/write/shapes.rs
-index bc61494bb..851323f7f 100644
+index bc61494bbc..e904eb548d 100644
 --- a/crates/pptx/src/write/shapes.rs
 +++ b/crates/pptx/src/write/shapes.rs
 @@ -915,6 +915,7 @@ fn opaque(
@@ -10,7 +10,7 @@ index bc61494bb..851323f7f 100644
              ole_fallback(&mut root, x, o, preview);
              let id = cx.id_for(s);
              set_cnvpr_id(&mut root, id);
-@@ -972,6 +973,63 @@ fn shape_with_id(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Sha
+@@ -972,6 +973,86 @@ fn shape_with_id(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Sha
      }
  }
  
@@ -45,8 +45,7 @@ index bc61494bb..851323f7f 100644
 +        _ => &["spPr", "xfrm"],
 +    };
 +    let Some(now) = s.xfrm.filter(|x| x.is_finite()) else { return };
-+    let Some(frame) = find(root, at) else { return };
-+    if craft_drawingml::read::xfrm(frame).0 == now {
++    if find(root, at).is_some_and(|frame| craft_drawingml::read::xfrm(frame).0 == now) {
 +        return;
 +    }
 +    let mut w = Writer::new();
@@ -59,15 +58,39 @@ index bc61494bb..851323f7f 100644
 +        e.attrs.retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
 +        e.attrs.extend(new.attrs.iter().cloned());
 +        for part in ["off", "ext"] {
-+            if let (Some(to), Some(from)) = (find(e, &[part]), new.child(Local(part))) {
-+                to.attrs.clone_from(&from.attrs);
++            let Some(from) = new.child(Local(part)) else { continue };
++            if let Some(to) = find(e, &[part]) {
++                for (k, v) in &from.attrs {
++                    to.set_attr(k, v);
++                }
++            } else {
++                let after = e.children.iter().position(|c| matches!(c, craft_xml::Node::El(c) if c.is(Local("off")))).map_or(0, |i| i + 1);
++                e.children.insert(after, craft_xml::Node::El(from.clone()));
 +            }
 +        }
 +    };
++    // A shape that had no place of its own gets one; other elements always have it.
++    if find(root, at).is_none()
++        && let [props @ .., "xfrm"] = at
++        && !props.is_empty()
++        && let Some(props) = find(root, props)
++    {
++        props.children.insert(0, craft_xml::Node::El(craft_xml::El { name: "a:xfrm".into(), attrs: vec![], children: vec![] }));
++    }
++    let Some(frame) = find(root, at) else { return };
 +    set(frame);
-+    // An embedded object's picture has the place of its frame.
-+    if let Some(pic) = find(root, &["graphic", "graphicData", "oleObj", "pic", "spPr", "xfrm"]) {
-+        set(pic);
++    // An embedded object's picture has the place of its frame. The file may have the object twice,
++    // with the picture only in the `mc:Fallback`.
++    fn pictures(e: &mut craft_xml::El, set: &dyn Fn(&mut craft_xml::El)) {
++        if e.is(Local("oleObj"))
++            && let Some(xfrm) = find(e, &["pic", "spPr", "xfrm"])
++        {
++            set(xfrm);
++        }
++        e.elements_mut().for_each(|c| pictures(c, set));
++    }
++    if let Some(data) = find(root, &["graphic", "graphicData"]) {
++        pictures(data, &set);
 +    }
 +}
 +
@@ -75,10 +98,10 @@ index bc61494bb..851323f7f 100644
  /// won't open the slide without it. We don't write that drawing, so write PowerPoint's own
  /// fallback form instead: no `spid`, and the preview as a `p:pic`.
 diff --git a/crates/pptx/tests/it/write.rs b/crates/pptx/tests/it/write.rs
-index ed058c9f0..d69ad2bf4 100644
+index ed058c9f0e..4f8b5e9800 100644
 --- a/crates/pptx/tests/it/write.rs
 +++ b/crates/pptx/tests/it/write.rs
-@@ -515,3 +515,46 @@ fn a_link_to_a_bare_fragment_stays_an_internal_fragment_and_a_web_link_stays_ext
+@@ -515,3 +515,50 @@ fn a_link_to_a_bare_fragment_stays_an_internal_fragment_and_a_web_link_stays_ext
      assert!(links.contains(&("#_ftn1", false)), "{links:?}");
      assert!(links.contains(&("https://example.com/", true)), "{links:?}");
  }
@@ -87,8 +110,10 @@ index ed058c9f0..d69ad2bf4 100644
 +#[test]
 +fn a_kept_object_is_saved_where_it_was_moved() {
 +    let place = r#"<a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/>"#;
++    // The same, with a prefix that only these elements declare.
++    let odd = r#"<q:off xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main" x="0" y="0"/><q:ext xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main" cx="1270000" cy="1270000"/>"#;
 +    let ole = format!(
-+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm>{place}</p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"><p:oleObj name="Sheet" r:id="rId90" imgW="1" imgH="1" progId="Excel.Sheet.12"><p:embed/><p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId91"/></p:blipFill><p:spPr><a:xfrm>{place}</a:xfrm></p:spPr></p:pic></p:oleObj></a:graphicData></a:graphic></p:graphicFrame>"#
++        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm>{odd}</p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:v="urn:schemas-microsoft-com:vml" Requires="v"><p:oleObj name="Sheet" r:id="rId90" imgW="1" imgH="1" progId="Excel.Sheet.12"><p:embed/></p:oleObj></mc:Choice><mc:Fallback><p:oleObj name="Sheet" r:id="rId90" imgW="1" imgH="1" progId="Excel.Sheet.12"><p:embed/><p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId91"/></p:blipFill><p:spPr><a:xfrm>{place}</a:xfrm></p:spPr></p:pic></p:oleObj></mc:Fallback></mc:AlternateContent></a:graphicData></a:graphic></p:graphicFrame>"#
 +    );
 +    const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 +    let rels = format!(
@@ -110,7 +135,7 @@ index ed058c9f0..d69ad2bf4 100644
 +    );
 +    let mut p = common::import(&src);
 +    let xml = part(&common::export(&p), "ppt/slides/slide1.xml");
-+    assert_eq!(xml.matches(place).count(), 2, "unmoved, untouched: {xml}");
++    assert_eq!((xml.matches(place).count(), xml.matches(odd).count()), (1, 1), "unmoved, untouched: {xml}");
 +
 +    let s = &mut Arc::make_mut(&mut p.slides[0]).shapes[0];
 +    s.xfrm = Some(Xfrm { rot: 90.0, ..Xfrm::new(10.0, 20.0, 200.0, 50.0) });
@@ -119,8 +144,10 @@ index ed058c9f0..d69ad2bf4 100644
 +    let moved = s.clone();
 +    let out = common::export(&p);
 +    let xml = part(&out, "ppt/slides/slide1.xml");
-+    let place = r#"<a:off x="127000" y="254000"/><a:ext cx="2540000" cy="635000"/>"#;
-+    assert_eq!(xml.matches(place).count(), 2, "the frame and its picture: {xml}");
++    common::assert_prefixes_bound("the slide", xml.as_bytes());
++    for place in [r#"x="127000" y="254000"/>"#, r#"cx="2540000" cy="635000"/>"#] {
++        assert_eq!(xml.matches(place).count(), 2, "the frame and its picture: {xml}");
++    }
 +    let back = &common::import(&out).slides[0].shapes[0];
 +    assert!(matches!(back.kind, ShapeKind::Opaque { .. }));
 +    assert_eq!((&back.name, &back.descr, back.xfrm), (&moved.name, &moved.descr, moved.xfrm));

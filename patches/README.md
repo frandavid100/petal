@@ -27,7 +27,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/pptx-transition-duration` | La duración de una transición sin efecto | craft-libs |
 | `fix/pptx-picture-fill` | La imagen que hay detrás de otra | craft-libs |
 | `fix/pptx-moved-objects` | El sitio, el nombre y el texto alternativo de un objeto incrustado, que al guardar volvían a los de antes | craft-libs |
-| `fix/pptx-diagram-layout` | Los SmartArt que el archivo trae sin dibujo (PowerPoint 2007), que salían en blanco: se dibujan con su diseño. Petal enseña como mucho 2 MB de su texto (`MAX_SHOWN`); la propuesta, 32 | craft-libs y deckcraft |
+| `fix/pptx-diagram-layout` | Los SmartArt que el archivo trae sin dibujo (PowerPoint 2007), que salían en blanco: se dibujan con su diseño | craft-libs y deckcraft |
 | `fix/symbol-text` | Las letras y los signos de Symbol y Wingdings, que en Linux no están: el carácter equivalente | deckcraft |
 | espera a craft-libs 10534 | Las ecuaciones, con la imagen que guarda PowerPoint mientras no se editen | craft-libs y deckcraft |
 | `fix/pptx-ink` | Los dibujos a mano, que se quedaban en la imagen de ellos | craft-libs |
@@ -57,6 +57,8 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/unreadable-picture-box` | El recuadro de una imagen que no se puede leer, que tapaba la diapositiva | deckcraft |
 | `fix/stacked-areas` | Las áreas apiladas, que tapaban las de debajo | deckcraft |
 | espera a deckcraft 255 y 2828 | En los gráficos: colores automáticos, degradados, eje de valores invertido y tamaño del título | deckcraft |
+| sin proponer | El texto que se dibuja: medio millón de letras por diapositiva como mucho, para que un archivo pequeño con un texto sin fin no bloquee la app. No cambia lo que se guarda | deckcraft |
+| por añadir a `fix/compare-pptx` | Comparar: los saltos de línea del XML de un gráfico no son un cambio | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.

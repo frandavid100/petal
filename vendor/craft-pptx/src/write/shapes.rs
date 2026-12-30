@@ -986,16 +986,46 @@ fn place_ink(root: &mut craft_xml::El, s: &Shape) {
     let Some(picture) = find(root, &["Fallback", "pic"]) else { return };
     let was = find(picture, &["spPr", "xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0);
     place(picture, s);
-    let Some(ink) = find(root, &["Choice", "contentPart"]) else { return };
-    let mut moved = Shape { xfrm: None, ..s.clone() };
-    if let (Some(was), Some(now)) = (was.filter(|x| x.w > 0.0 && x.h > 0.0), s.xfrm)
-        && was != now
-        && let Some(at) = find(ink, &["xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0)
-    {
-        let (sx, sy) = (now.w / was.w, now.h / was.h);
-        moved.xfrm = Some(Xfrm { x: now.x + (at.x - was.x) * sx, y: now.y + (at.y - was.y) * sy, w: at.w * sx, h: at.h * sy, ..now });
+    let was = was.filter(|x| x.w > 0.0 && x.h > 0.0);
+    // The file may have the ink in more than one form.
+    for ink in root.elements_mut().filter(|c| c.is(Local("Choice"))).filter_map(|c| find(c, &["contentPart"])) {
+        let mut moved = Shape { xfrm: None, ..s.clone() };
+        if let (Some(was), Some(now)) = (was, s.xfrm)
+            && was != now
+            && let Some(at) = find(ink, &["xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0)
+        {
+            moved.xfrm = Some(follow(&at, &was, &now));
+        }
+        place(ink, &moved);
     }
-    place(ink, &moved);
+}
+
+/// Where something at `at` on a picture goes when the picture goes from `was` to `now`: resized,
+/// turned and flipped about the middle of the picture, not its own.
+fn follow(at: &Xfrm, was: &Xfrm, now: &Xfrm) -> Xfrm {
+    let middle = |x: &Xfrm| (x.x + x.w / 2.0, x.y + x.h / 2.0);
+    let turn = |(x, y): (f64, f64), degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        (x * cos - y * sin, x * sin + y * cos)
+    };
+    let flip = |(x, y): (f64, f64), of: &Xfrm| (if of.flip_h { -x } else { x }, if of.flip_v { -y } else { y });
+    let (sx, sy) = (now.w / was.w, now.h / was.h);
+    let (from, to, ink) = (middle(was), middle(now), middle(at));
+    let (x, y) = flip(turn((ink.0 - from.0, ink.1 - from.1), -was.rot), was);
+    let (x, y) = turn(flip((x * sx, y * sy), now), now.rot);
+    let (w, h) = (at.w * sx, at.h * sy);
+    // Its own turn counts the other way round once it is seen in a mirror.
+    let mirrored = [was.flip_h, was.flip_v, now.flip_h, now.flip_v].iter().filter(|f| **f).count() % 2 == 1;
+    let own = if mirrored { was.rot - at.rot } else { at.rot - was.rot };
+    Xfrm {
+        x: to.0 + x - w / 2.0,
+        y: to.1 + y - h / 2.0,
+        w,
+        h,
+        rot: (now.rot + own).rem_euclid(360.0),
+        flip_h: at.flip_h ^ was.flip_h ^ now.flip_h,
+        flip_v: at.flip_v ^ was.flip_v ^ now.flip_v,
+    }
 }
 
 /// Kept XML has the place, name and alternative text the object had when it was read: give it the
@@ -1031,8 +1061,7 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
         _ => &["spPr", "xfrm"],
     };
     let Some(now) = s.xfrm.filter(|x| x.is_finite()) else { return };
-    let Some(frame) = find(root, at) else { return };
-    if craft_drawingml::read::xfrm(frame).0 == now {
+    if find(root, at).is_some_and(|frame| craft_drawingml::read::xfrm(frame).0 == now) {
         return;
     }
     let mut w = Writer::new();
@@ -1045,15 +1074,39 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
         e.attrs.retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
         e.attrs.extend(new.attrs.iter().cloned());
         for part in ["off", "ext"] {
-            if let (Some(to), Some(from)) = (find(e, &[part]), new.child(Local(part))) {
-                to.attrs.clone_from(&from.attrs);
+            let Some(from) = new.child(Local(part)) else { continue };
+            if let Some(to) = find(e, &[part]) {
+                for (k, v) in &from.attrs {
+                    to.set_attr(k, v);
+                }
+            } else {
+                let after = e.children.iter().position(|c| matches!(c, craft_xml::Node::El(c) if c.is(Local("off")))).map_or(0, |i| i + 1);
+                e.children.insert(after, craft_xml::Node::El(from.clone()));
             }
         }
     };
+    // A shape that had no place of its own gets one; other elements always have it.
+    if find(root, at).is_none()
+        && let [props @ .., "xfrm"] = at
+        && !props.is_empty()
+        && let Some(props) = find(root, props)
+    {
+        props.children.insert(0, craft_xml::Node::El(craft_xml::El { name: "a:xfrm".into(), attrs: vec![], children: vec![] }));
+    }
+    let Some(frame) = find(root, at) else { return };
     set(frame);
-    // An embedded object's picture has the place of its frame.
-    if let Some(pic) = find(root, &["graphic", "graphicData", "oleObj", "pic", "spPr", "xfrm"]) {
-        set(pic);
+    // An embedded object's picture has the place of its frame. The file may have the object twice,
+    // with the picture only in the `mc:Fallback`.
+    fn pictures(e: &mut craft_xml::El, set: &dyn Fn(&mut craft_xml::El)) {
+        if e.is(Local("oleObj"))
+            && let Some(xfrm) = find(e, &["pic", "spPr", "xfrm"])
+        {
+            set(xfrm);
+        }
+        e.elements_mut().for_each(|c| pictures(c, set));
+    }
+    if let Some(data) = find(root, &["graphic", "graphicData"]) {
+        pictures(data, &set);
     }
 }
 

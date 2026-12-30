@@ -54,6 +54,8 @@ pub struct Imp<'a> {
     /// `shapes::drawn_on_chart`): many charts can point at one part.
     pub overlay_bytes: usize,
     pub overlay_shapes: usize,
+    /// Room left for the drawings made only to show what the file has no drawing of.
+    pub drawn: diagram::Room,
     /// Add-in tags parts, parsed once each, by normalized part name.
     pub tags_by_part: HashMap<String, Arc<[(String, String)]>>,
     /// Bytes of tags copied into the model so far (see [`MAX_TAG_BYTES`]).
@@ -89,6 +91,7 @@ impl<'a> Imp<'a> {
             rejected_kept: HashMap::new(),
             overlay_bytes: 0,
             overlay_shapes: 0,
+            drawn: diagram::Room::default(),
             chart_decode_bytes: 0,
             tags_by_part: HashMap::new(),
             tag_bytes: 0,
@@ -1042,7 +1045,19 @@ fn inherit_placeholder_geometry(p: &mut Presentation) {
             s.geom = g;
         }
     }
-    // Placeholders inside groups (rare), notes pages and anything still unset: rectangles.
+    // Notes pages follow the notes master.
+    let on_notes_master: Vec<(PhType, Geom)> =
+        p.notes_master.iter().flat_map(|m| &m.shapes).filter(|s| !unset(&s.geom)).filter_map(|s| Some((s.ph_type()?, s.geom.clone()))).collect();
+    for n in p.slides.iter_mut().filter_map(|s| Arc::make_mut(s).notes_page.as_mut()) {
+        walk_shapes_mut(&mut n.shapes, &mut |s| {
+            if unset(&s.geom)
+                && let Some((_, g)) = s.ph_type().and_then(|k| on_notes_master.iter().find(|(m, _)| *m == k))
+            {
+                s.geom = g.clone();
+            }
+        });
+    }
+    // Placeholders inside groups (rare) and anything still unset: rectangles.
     let mut rect = |s: &mut crate::Shape| {
         if unset(&s.geom) {
             s.geom = Geom::default();

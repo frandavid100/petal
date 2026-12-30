@@ -1,5 +1,5 @@
 diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
-index 9bc246ebc..51b7f2992 100644
+index 9bc246ebcf..51b7f29920 100644
 --- a/crates/pptx/src/lib.rs
 +++ b/crates/pptx/src/lib.rs
 @@ -524,6 +524,8 @@ pub struct Shape {
@@ -12,7 +12,7 @@ index 9bc246ebc..51b7f2992 100644
      pub drawing: Option<Box<Shape>>,
  }
 diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
-index c201648bd..1aa491520 100644
+index e158cba3c3..e74ecc705a 100644
 --- a/crates/pptx/src/read.rs
 +++ b/crates/pptx/src/read.rs
 @@ -50,6 +50,10 @@ pub struct Imp<'a> {
@@ -23,20 +23,20 @@ index c201648bd..1aa491520 100644
 +    /// `shapes::drawn_on_chart`): many charts can point at one part.
 +    pub overlay_bytes: usize,
 +    pub overlay_shapes: usize,
+     /// Room left for the drawings made only to show what the file has no drawing of.
+     pub drawn: diagram::Room,
      /// Add-in tags parts, parsed once each, by normalized part name.
-     pub tags_by_part: HashMap<String, Arc<[(String, String)]>>,
-     /// Bytes of tags copied into the model so far (see [`MAX_TAG_BYTES`]).
-@@ -87,6 +91,8 @@ impl<'a> Imp<'a> {
+@@ -89,6 +93,8 @@ impl<'a> Imp<'a> {
              chart_points_cap,
              kept_charts: HashMap::new(),
              rejected_kept: HashMap::new(),
 +            overlay_bytes: 0,
 +            overlay_shapes: 0,
+             drawn: diagram::Room::default(),
              chart_decode_bytes: 0,
              tags_by_part: HashMap::new(),
-             tag_bytes: 0,
 diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
-index 2567132fa..a437badc3 100644
+index 0a22c5daee..eeeb0df2c1 100644
 --- a/crates/pptx/src/read/shapes.rs
 +++ b/crates/pptx/src/read/shapes.rs
 @@ -19,6 +19,8 @@ use super::{Imp, Part, Src, dml};
@@ -56,7 +56,7 @@ index 2567132fa..a437badc3 100644
              return s;
          }
          if uri.ends_with("/diagram")
-@@ -632,6 +635,84 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
+@@ -632,6 +635,89 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
      Some(g)
  }
  
@@ -117,6 +117,11 @@ index 2567132fa..a437badc3 100644
 +        }
 +        let mut one = a.clone();
 +        without_pictures(&mut one, 0);
++        // Many charts can show one part: its text counts each time.
++        if !one.find_all(Local("txBody")).all(|t| imp.drawn.show(t)) {
++            log::warn!("pptx: {name} has more text than is drawn over charts");
++            break;
++        }
 +        for mut s in sp_tree(imp, &over, &mut sub, &one, depth + 1) {
 +            let turned = s.xfrm.unwrap_or_default();
 +            let (w, h) = (to.0 - from.0, to.1 - from.1);
@@ -141,7 +146,7 @@ index 2567132fa..a437badc3 100644
  /// SmartArt without a drawing part: the shapes its layout gives, as a group.
  fn drawn_diagram(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) -> Option<Shape> {
      if depth > 8 {
-@@ -669,9 +750,7 @@ fn drawn_diagram(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usiz
+@@ -670,9 +756,7 @@ fn drawn_diagram(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usiz
          return None;
      }
      // Not shapes of the file, and the same each time it is read.
@@ -154,10 +159,10 @@ index 2567132fa..a437badc3 100644
  }
 diff --git a/crates/pptx/tests/it/chart_shapes.rs b/crates/pptx/tests/it/chart_shapes.rs
 new file mode 100644
-index 000000000..1af9d8e6f
+index 0000000000..d53b28c78a
 --- /dev/null
 +++ b/crates/pptx/tests/it/chart_shapes.rs
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,153 @@
 +//! Text boxes and arrows drawn over a chart, in a part of their own (`c:userShapes`).
 +
 +use super::common;
@@ -300,8 +305,19 @@ index 000000000..1af9d8e6f
 +    assert!((9_000..=20_000).contains(&drawn.iter().sum::<usize>()), "{drawn:?}");
 +    assert_eq!(drawn[3], 0);
 +}
++
++#[test]
++fn the_text_drawn_over_all_the_charts_has_one_limit() {
++    let long = "lorem ipsum ".repeat(60_000);
++    let p = import(&pptx_over(&OVER.replace("Best year", &long), 10));
++    let charts: Vec<_> = p.slides[0].shapes.iter().filter(|s| s.name == "Sales").collect();
++    assert!(charts.len() == 10 && charts.iter().all(|s| matches!(s.kind, ShapeKind::Chart(_))), "every chart is kept");
++    let texts = charts.iter().filter_map(|c| c.drawing.as_ref()).flat_map(|d| d.children()).filter_map(|c| c.text.as_ref());
++    let shown: usize = texts.flat_map(|t| &t.paragraphs).map(|p| p.text().len()).sum();
++    assert!((long.len()..=2 << 20).contains(&shown), "{shown}");
++}
 diff --git a/crates/pptx/tests/it/main.rs b/crates/pptx/tests/it/main.rs
-index 141b63f23..12b22d305 100644
+index 141b63f239..12b22d3057 100644
 --- a/crates/pptx/tests/it/main.rs
 +++ b/crates/pptx/tests/it/main.rs
 @@ -4,6 +4,7 @@

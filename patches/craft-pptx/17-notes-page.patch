@@ -1,5 +1,5 @@
 diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
-index ade5e1ef3..881998a1b 100644
+index ade5e1ef36..9a9e333834 100644
 --- a/crates/pptx/src/lib.rs
 +++ b/crates/pptx/src/lib.rs
 @@ -743,6 +743,9 @@ pub struct Slide {
@@ -12,10 +12,17 @@ index ade5e1ef3..881998a1b 100644
      pub comments: Vec<Comment>,
      /// `clrMapOvr`: a colour map replacing the layout's or master's (`bg1`→`dk1`…); None follows
      /// the layout.
-@@ -756,6 +759,35 @@ pub struct Slide {
+@@ -756,6 +759,42 @@ pub struct Slide {
      pub raw_ext: Option<String>,
  }
  
++impl Slide {
++    /// Is there a notes slide to write for this one?
++    pub(crate) fn has_notes(&self) -> bool {
++        !self.notes.is_empty() || self.has_notes_slide || self.notes_page.is_some()
++    }
++}
++
 +/// A slide's notes page around its text: the picture of the slide, the page number, header, footer
 +/// and date, and whatever else was put on the page.
 +#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -48,7 +55,7 @@ index ade5e1ef3..881998a1b 100644
  impl Default for Slide {
      fn default() -> Self {
          Slide {
-@@ -770,6 +802,7 @@ impl Default for Slide {
+@@ -770,6 +809,7 @@ impl Default for Slide {
              animations: vec![],
              notes: TextBody::default(),
              has_notes_slide: false,
@@ -56,8 +63,19 @@ index ade5e1ef3..881998a1b 100644
              comments: vec![],
              color_map: None,
              tags: vec![],
+@@ -1192,7 +1232,9 @@ impl Presentation {
+         let mut m = self.next_id;
+         for s in &self.slides {
+             m = m.max(s.id.0);
+-            walk(&s.shapes, &mut |sh, _| m = m.max(sh.id.0));
++            for shapes in [Some(&s.shapes), s.notes_page.as_ref().map(|n| &n.shapes)].into_iter().flatten() {
++                walk(shapes, &mut |sh, _| m = m.max(sh.id.0));
++            }
+         }
+         for ma in &self.masters {
+             m = m.max(ma.id.0);
 diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
-index f66411fe8..ab322a8d3 100644
+index f66411fe83..4b42bce664 100644
 --- a/crates/pptx/src/read.rs
 +++ b/crates/pptx/src/read.rs
 @@ -20,7 +20,7 @@ use crate::placeholder::{Owner, parents};
@@ -108,23 +126,34 @@ index f66411fe8..ab322a8d3 100644
      }
  }
  
-@@ -977,13 +985,21 @@ fn inherit_placeholder_geometry(p: &mut Presentation) {
+@@ -977,14 +985,34 @@ fn inherit_placeholder_geometry(p: &mut Presentation) {
              s.geom = g;
          }
      }
 -    // Placeholders inside groups (rare) and anything still unset: rectangles.
-+    // Placeholders inside groups (rare), notes pages and anything still unset: rectangles.
+-    for sl in &mut p.slides {
+-        walk_shapes_mut(&mut Arc::make_mut(sl).shapes, &mut |s| {
+-            if unset(&s.geom) {
+-                s.geom = Geom::default();
++    // Notes pages follow the notes master.
++    let on_notes_master: Vec<(PhType, Geom)> =
++        p.notes_master.iter().flat_map(|m| &m.shapes).filter(|s| !unset(&s.geom)).filter_map(|s| Some((s.ph_type()?, s.geom.clone()))).collect();
++    for n in p.slides.iter_mut().filter_map(|s| Arc::make_mut(s).notes_page.as_mut()) {
++        walk_shapes_mut(&mut n.shapes, &mut |s| {
++            if unset(&s.geom)
++                && let Some((_, g)) = s.ph_type().and_then(|k| on_notes_master.iter().find(|(m, _)| *m == k))
++            {
++                s.geom = g.clone();
+             }
+         });
+     }
++    // Placeholders inside groups (rare) and anything still unset: rectangles.
 +    let mut rect = |s: &mut crate::Shape| {
 +        if unset(&s.geom) {
 +            s.geom = Geom::default();
 +        }
 +    };
-     for sl in &mut p.slides {
--        walk_shapes_mut(&mut Arc::make_mut(sl).shapes, &mut |s| {
--            if unset(&s.geom) {
--                s.geom = Geom::default();
--            }
--        });
++    for sl in &mut p.slides {
 +        let sl = Arc::make_mut(sl);
 +        walk_shapes_mut(&mut sl.shapes, &mut rect);
 +        if let Some(n) = &mut sl.notes_page {
@@ -133,10 +162,11 @@ index f66411fe8..ab322a8d3 100644
 +    }
 +    for m in p.notes_master.iter_mut().chain(&mut p.handout_master) {
 +        walk_shapes_mut(&mut Arc::make_mut(m).shapes, &mut rect);
-     }
++    }
      for m in &mut p.masters {
          for l in &mut Arc::make_mut(m).layouts {
-@@ -1229,27 +1245,28 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
+             walk_shapes_mut(&mut l.shapes, &mut |s| {
+@@ -1229,27 +1257,28 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
      s
  }
  
@@ -185,7 +215,7 @@ index f66411fe8..ab322a8d3 100644
  
  fn read_comments(pkg: &Package, pres: &Part, root: &El, modern: bool) -> Vec<Comment> {
 diff --git a/crates/pptx/src/write.rs b/crates/pptx/src/write.rs
-index c116587fb..c2ee0aa95 100644
+index c116587fb8..a8379cdc15 100644
 --- a/crates/pptx/src/write.rs
 +++ b/crates/pptx/src/write.rs
 @@ -17,8 +17,8 @@ use craft_xml::{Local, Writer};
@@ -199,7 +229,23 @@ index c116587fb..c2ee0aa95 100644
  };
  
  pub(crate) const NS_A: &str = craft_drawingml::ns::NS_A;
-@@ -702,7 +702,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str, comment_
+@@ -459,7 +459,7 @@ struct NotesMasterWrite {
+ fn notes_master_write(p: &Presentation) -> Option<NotesMasterWrite> {
+     let nm = p.notes_master.as_deref();
+     let kept = nm.filter(|m| !m.shapes.is_empty());
+-    let has_notes = p.slides.iter().any(|s| !s.notes.is_empty() || s.has_notes_slide);
++    let has_notes = p.slides.iter().any(|s| s.has_notes());
+     if !has_notes && nm.is_none() {
+         return None;
+     }
+@@ -696,13 +696,13 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str, comment_
+         if let Some(lp) = layout_parts.get(&s.layout) {
+             so.rels.add("slideLayout", &craft_opc::relative(&sname, lp), false);
+         }
+-        if !s.notes.is_empty() || s.has_notes_slide {
++        if s.has_notes() {
+             let nname = format!("ppt/notesSlides/notesSlide{}.xml", i + 1);
+             so.rels.add("notesSlide", &craft_opc::relative(&sname, &nname), false);
              let mut no = Out::new(&nname);
              no.rels.add("notesMaster", &craft_opc::relative(&nname, notes_master), false);
              no.rels.add("slide", &craft_opc::relative(&nname, &sname), false);
@@ -243,7 +289,7 @@ index c116587fb..c2ee0aa95 100644
 -    w.empty("a:masterClrMapping", &[]);
 -    w.close();
 +    });
-+    let mut text = TextBody { paragraphs: s.notes.paragraphs.clone(), ..Default::default() };
++    let mut text = TextBody { body: Default::default(), ..s.notes.clone() };
 +    if let Some(body) = page.body_mut() {
 +        if let Some(own) = body.text.take() {
 +            text.body = own.body;
@@ -277,11 +323,20 @@ index c116587fb..c2ee0aa95 100644
          let pos = |v: f64| if v.is_finite() { (v * 8.0).round().clamp(0.0, 1.0e9) as i64 } else { 0 };
          w.tag("p:pos").attr("x", pos(c.x)).attr("y", pos(c.y)).empty();
          w.leaf("p:text", &[], &c.text);
+@@ -1372,7 +1380,7 @@ fn app_xml(p: &Presentation, application: &str) -> Vec<u8> {
+         .open();
+     w.leaf("Application", &[], application);
+     w.leaf("Slides", &[], &p.slides.len().to_string());
+-    w.leaf("Notes", &[], &p.slides.iter().filter(|s| !s.notes.is_empty() || s.has_notes_slide).count().to_string());
++    w.leaf("Notes", &[], &p.slides.iter().filter(|s| s.has_notes()).count().to_string());
+     w.leaf("HiddenSlides", &[], &p.slides.iter().filter(|s| s.hidden).count().to_string());
+     if !p.props.company.is_empty() {
+         w.leaf("Company", &[], &p.props.company);
 diff --git a/crates/pptx/tests/it/notes.rs b/crates/pptx/tests/it/notes.rs
-index 12602db05..3c534e99c 100644
+index 12602db05d..b31b942762 100644
 --- a/crates/pptx/tests/it/notes.rs
 +++ b/crates/pptx/tests/it/notes.rs
-@@ -88,3 +88,45 @@ fn notes_formatting_survives_a_round_trip() {
+@@ -88,3 +88,94 @@ fn notes_formatting_survives_a_round_trip() {
      assert!(xml.contains(r#"lvl="1""#) && xml.contains(r#"marL="285750""#) && xml.contains(r#"indent="-285750""#), "{xml}");
      assert!(xml.contains(r#"<a:buFont typeface="Wingdings""#) && xml.contains("<a:buChar") && xml.contains("<a:buNone/>"), "{xml}");
  }
@@ -326,4 +381,53 @@ index 12602db05..3c534e99c 100644
 +    assert!(!part(&export(&p), NOTES).contains(r#"type="body""#), "nothing to write, nothing added");
 +    Arc::make_mut(&mut p.slides[0]).notes = TextBody::from_text("New notes");
 +    assert_eq!(import(&export(&p)).slides[0].notes.text(), "New notes");
++}
++
++/// A slide made in memory, not read: its notes page alone is enough to write one, its shapes count
++/// for new ids, and notes without a page keep their list style.
++#[test]
++fn a_notes_page_made_in_memory_is_written() {
++    use craft_pptx::{NotesPage, Shape, ShapeId};
++    let mut p = import(&deck());
++    let slide = Arc::make_mut(&mut p.slides[0]);
++    let run = craft_pptx::text::RunProps { size: Some(31.0), ..Default::default() };
++    let levels = vec![Some(craft_pptx::text::LevelStyle { run, ..Default::default() })];
++    let list_style = craft_pptx::text::ListStyle { levels, ..Default::default() };
++    (slide.notes_page, slide.notes.list_style) = (None, list_style);
++    assert!(part(&export(&p), NOTES).contains(r#"sz="3100""#));
++
++    let id = p.next_id + 7;
++    let slide = Arc::make_mut(&mut p.slides[0]);
++    let text = Some(TextBody::from_text("A label"));
++    slide.notes = TextBody::default();
++    slide.has_notes_slide = false;
++    slide.notes_page = Some(Box::new(NotesPage { shapes: vec![Shape { id: ShapeId(id), text, ..Default::default() }], ..Default::default() }));
++    p.fix_next_id();
++    assert!(p.next_id >= id);
++    assert!(part(&export(&p), NOTES).contains("A label"));
++}
++
++/// A box with a place of its own and no outline has the outline of the notes master's.
++#[test]
++fn a_notes_box_takes_the_outline_of_the_notes_master() {
++    let own = r#"<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm></p:spPr>"#;
++    let at = NOTES_XML.find(r#"type="body""#).unwrap();
++    let page = format!("{}{}", &NOTES_XML[..at], NOTES_XML[at..].replacen("<p:spPr/>", own, 1));
++    let src = rewrite(
++        &export(&import(&deck())),
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            Some(match name {
++                NOTES => page.as_bytes().to_vec(),
++                "ppt/notesMasters/notesMaster1.xml" => {
++                    let at = s.find(r#"type="body""#).unwrap();
++                    format!("{}{}", &s[..at], s[at..].replacen(r#"prst="rect""#, r#"prst="ellipse""#, 1)).into_bytes()
++                }
++                _ => data.to_vec(),
++            })
++        },
++        &[],
++    );
++    let saved = part(&export(&import(&src)), NOTES);
++    assert!(saved.contains(r#"prst="ellipse""#), "{saved}");
 +}

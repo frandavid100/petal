@@ -1,0 +1,343 @@
+diff --git a/crates/model/src/resolve.rs b/crates/model/src/resolve.rs
+index 49618fcd..9dae28a0 100644
+--- a/crates/model/src/resolve.rs
++++ b/crates/model/src/resolve.rs
+@@ -1,6 +1,8 @@
+ //! Inheritance: effective position, fill, line, body and text properties of a shape, following
+ //! slide → layout placeholder → master placeholder → master text styles → theme.
+ 
++use std::cell::Cell;
++
+ use deckcraft_color::{ColorScheme, Rgba, SchemeSlot};
+ use deckcraft_geom::Xfrm;
+ 
+@@ -24,20 +26,48 @@ pub struct Ctx<'a> {
+     pub scheme: ColorScheme,
+     /// The colour map in force: the slide's override, else its layout's, else the master's.
+     pub color_map: Vec<(String, String)>,
++    /// How many more letters are set as text, see [`Ctx::to_show`].
++    pub text_room: Cell<usize>,
+ }
+ 
++/// Most letters of text drawn on a slide, and on its layout and its master, each. Setting them takes
++/// hundreds of times their memory, and a small file can repeat a text without end.
++pub const MAX_SHOWN: usize = 500_000;
++
+ impl<'a> Ctx<'a> {
++    /// The same, for drawing a slide or finding where things are on it: the text past [`MAX_SHOWN`]
++    /// letters is left out of what is seen, never out of the slide.
++    pub fn to_show(self) -> Ctx<'a> {
++        self.text_room.set(MAX_SHOWN);
++        self
++    }
+     pub fn for_slide(pres: &'a Presentation, slide: &Slide) -> Option<Ctx<'a>> {
+         let (master, layout) = pres.master_for(slide)?;
+         let map = slide.color_map.as_ref().or(layout.and_then(|l| l.color_map.as_ref())).unwrap_or(&master.color_map).clone();
+-        Some(Ctx { pres, master, layout, owner: Owner::Slide, scheme: master.scheme_with(&map), color_map: map })
++        Some(Ctx { pres, master, layout, owner: Owner::Slide, scheme: master.scheme_with(&map), color_map: map, text_room: Cell::new(usize::MAX) })
+     }
+     pub fn for_layout(pres: &'a Presentation, master: &'a Master, layout: &'a Layout) -> Ctx<'a> {
+         let map = layout.color_map.as_ref().unwrap_or(&master.color_map).clone();
+-        Ctx { pres, master, layout: Some(layout), owner: Owner::Layout, scheme: master.scheme_with(&map), color_map: map }
++        Ctx {
++            pres,
++            master,
++            layout: Some(layout),
++            owner: Owner::Layout,
++            scheme: master.scheme_with(&map),
++            color_map: map,
++            text_room: Cell::new(usize::MAX),
++        }
+     }
+     pub fn for_master(pres: &'a Presentation, master: &'a Master) -> Ctx<'a> {
+-        Ctx { pres, master, layout: None, owner: Owner::Master, scheme: master.scheme(), color_map: master.color_map.clone() }
++        Ctx {
++            pres,
++            master,
++            layout: None,
++            owner: Owner::Master,
++            scheme: master.scheme(),
++            color_map: master.color_map.clone(),
++            text_room: Cell::new(usize::MAX),
++        }
+     }
+     pub fn color(&self, c: &ColorRef, ph: Option<Rgba>) -> Rgba {
+         let c = match &c.base {
+diff --git a/crates/render/src/chart.rs b/crates/render/src/chart.rs
+index b5416aa9..d14c2090 100644
+--- a/crates/render/src/chart.rs
++++ b/crates/render/src/chart.rs
+@@ -407,7 +407,15 @@ pub fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h
+     });
+     let own_ctx = own.zip(master.as_ref()).map(|((look, _), master)| {
+         let color_map = if look.color_map.is_empty() { rctx.color_map.clone() } else { look.color_map.clone() };
+-        Ctx { pres: rctx.pres, master, layout: None, owner: rctx.owner, scheme: master.scheme_with(&color_map), color_map }
++        Ctx {
++            pres: rctx.pres,
++            master,
++            layout: None,
++            owner: rctx.owner,
++            scheme: master.scheme_with(&color_map),
++            color_map,
++            text_room: rctx.text_room.clone(),
++        }
+     });
+     let rctx = own_ctx.as_ref().unwrap_or(rctx);
+     match c.kind {
+diff --git a/crates/render/src/placed.rs b/crates/render/src/placed.rs
+index 780ac3d8..0332c396 100644
+--- a/crates/render/src/placed.rs
++++ b/crates/render/src/placed.rs
+@@ -63,17 +63,17 @@ pub fn place_slide(pres: &Presentation, index: usize) -> Placed {
+ pub fn place_slide_with(pres: &Presentation, index: usize, opts: &crate::RenderOpts) -> Placed {
+     let mut out = Placed::default();
+     let Some(slide) = pres.slides.get(index) else { return out };
+-    let Some(rctx) = Ctx::for_slide(pres, slide) else { return out };
++    let Some(rctx) = Ctx::for_slide(pres, slide).map(Ctx::to_show) else { return out };
+     let fields = SlideFields::new(pres.slide_number(index), pres.header_footer.footer_text.clone(), opts);
+     let (show_layout, show_master) = resolve::show_master_shapes(slide, rctx.layout);
+     if show_master {
+-        let mctx = Ctx::for_master(pres, rctx.master);
++        let mctx = Ctx::for_master(pres, rctx.master).to_show();
+         for s in rctx.master.shapes.iter().filter(|s| s.ph.is_none()) {
+             place(&mut out, &mctx, &fields, s, Affine::IDENTITY, 0, None, false);
+         }
+     }
+     if show_layout && let Some(l) = rctx.layout {
+-        let lctx = Ctx::for_layout(pres, rctx.master, l);
++        let lctx = Ctx::for_layout(pres, rctx.master, l).to_show();
+         for s in l.shapes.iter().filter(|s| s.ph.is_none()) {
+             place(&mut out, &lctx, &fields, s, Affine::IDENTITY, 0, None, false);
+         }
+@@ -90,7 +90,7 @@ pub fn place_slide_with(pres: &Presentation, index: usize, opts: &crate::RenderO
+ pub fn place_master_texts(pres: &Presentation, master: &deckcraft_model::Master, n: usize) -> Vec<PlacedText> {
+     use deckcraft_model::PhType;
+     let mut out = Placed::default();
+-    let ctx = Ctx::for_master(pres, master);
++    let ctx = Ctx::for_master(pres, master).to_show();
+     let fields = SlideFields::new(u32::try_from(n).unwrap_or(u32::MAX), pres.header_footer.footer_text.clone(), &crate::RenderOpts::default());
+     for s in master.shapes.iter().filter(|s| matches!(s.ph_type(), Some(PhType::Header | PhType::Date | PhType::Footer | PhType::SlideNum))) {
+         let mut s = s.clone();
+diff --git a/crates/render/src/renderer.rs b/crates/render/src/renderer.rs
+index 1534573f..8d25f59c 100644
+--- a/crates/render/src/renderer.rs
++++ b/crates/render/src/renderer.rs
+@@ -150,7 +150,7 @@ impl Renderer {
+         self.background(ctx, f, rctx, Some(slide), view);
+         let (show_layout, show_master) = resolve::show_master_shapes(slide, rctx.layout);
+         if show_master {
+-            let mctx = Ctx::for_master(f.pres, rctx.master);
++            let mctx = Ctx::for_master(f.pres, rctx.master).to_show();
+             for s in &rctx.master.shapes {
+                 if s.ph.is_none() {
+                     self.shape(ctx, f, &mctx, s, view, 0);
+@@ -158,7 +158,7 @@ impl Renderer {
+             }
+         }
+         if show_layout && let Some(l) = rctx.layout {
+-            let lctx = Ctx::for_layout(f.pres, rctx.master, l);
++            let lctx = Ctx::for_layout(f.pres, rctx.master, l).to_show();
+             for s in &l.shapes {
+                 if s.ph.is_none() {
+                     self.shape(ctx, f, &lctx, s, view, 0);
+@@ -174,7 +174,7 @@ impl Renderer {
+         self.in_shadow_pass = false;
+         let (mut ctx, w, h, view) = Self::canvas(pres, opts, needs_filters(pres, slide));
+         let f = Frame { pres, opts, fields: Self::fields(pres, index, opts) };
+-        if let Some(rctx) = Ctx::for_slide(pres, slide) {
++        if let Some(rctx) = Ctx::for_slide(pres, slide).map(Ctx::to_show) {
+             self.backdrop(&mut ctx, &f, &rctx, slide, view);
+             for s in &slide.shapes {
+                 self.shape(&mut ctx, &f, &rctx, s, view, 0);
+@@ -190,7 +190,7 @@ impl Renderer {
+         self.in_shadow_pass = false;
+         let (mut ctx, w, h, view) = Self::canvas(pres, opts, needs_filters(pres, slide));
+         let f = Frame { pres, opts, fields: Self::fields(pres, index, opts) };
+-        if let Some(rctx) = Ctx::for_slide(pres, slide) {
++        if let Some(rctx) = Ctx::for_slide(pres, slide).map(Ctx::to_show) {
+             match part {
+                 SlidePart::Backdrop => self.backdrop(&mut ctx, &f, &rctx, slide, view),
+                 SlidePart::Content => {
+@@ -224,7 +224,9 @@ impl Renderer {
+         self.skip = None;
+         self.in_shadow_pass = false;
+         let (mut ctx, w, h, view) = Self::canvas(pres, opts, needs_filters(pres, old.0) || needs_filters(pres, new.0));
+-        let (Some(co), Some(cn)) = (Ctx::for_slide(pres, old.0), Ctx::for_slide(pres, new.0)) else { return self.finish(ctx, w, h) };
++        let (Some(co), Some(cn)) = (Ctx::for_slide(pres, old.0).map(Ctx::to_show), Ctx::for_slide(pres, new.0).map(Ctx::to_show)) else {
++            return self.finish(ctx, w, h);
++        };
+         if mix < 1.0 {
+             let f = Frame { pres, opts, fields: Self::fields(pres, old.1, opts) };
+             self.backdrop(&mut ctx, &f, &co, old.0, view);
+@@ -279,10 +281,10 @@ impl Renderer {
+         if let Some(m) = pres.masters.get(mi) {
+             match li.and_then(|i| m.layouts.get(i)) {
+                 Some(l) => {
+-                    let c = Ctx::for_layout(pres, m, l);
++                    let c = Ctx::for_layout(pres, m, l).to_show();
+                     self.background(&mut ctx, &f, &c, None, view);
+                     if l.show_master_shapes {
+-                        let mc = Ctx::for_master(pres, m);
++                        let mc = Ctx::for_master(pres, m).to_show();
+                         for s in m.shapes.iter().filter(|s| s.ph.is_none()) {
+                             self.shape(&mut ctx, &f, &mc, s, view, 0);
+                         }
+@@ -292,7 +294,7 @@ impl Renderer {
+                     }
+                 }
+                 None => {
+-                    let c = Ctx::for_master(pres, m);
++                    let c = Ctx::for_master(pres, m).to_show();
+                     self.background(&mut ctx, &f, &c, None, view);
+                     for s in &m.shapes {
+                         self.shape(&mut ctx, &f, &c, s, view, 0);
+diff --git a/crates/render/src/slide.rs b/crates/render/src/slide.rs
+index 2630bb9a..092c9c1c 100644
+--- a/crates/render/src/slide.rs
++++ b/crates/render/src/slide.rs
+@@ -16,7 +16,7 @@ pub fn panics_caught() -> u64 {
+ 
+ /// Does anything on this slide (or its layout/master graphics) use blur-based effects?
+ pub fn needs_filters(pres: &Presentation, slide: &Slide) -> bool {
+-    let Some(rctx) = Ctx::for_slide(pres, slide) else { return false };
++    let Some(rctx) = Ctx::for_slide(pres, slide).map(Ctx::to_show) else { return false };
+     let mut any = false;
+     let mut check = |shapes: &[Shape]| {
+         deckcraft_model::walk(shapes, &mut |s, _| {
+@@ -173,7 +173,7 @@ pub fn render_shapes(pres: &Presentation, slide: &Slide, ids: &[ShapeId], scale:
+     if ids.is_empty() || !scale.is_finite() || scale <= 0.0 {
+         return None;
+     }
+-    let rctx = Ctx::for_slide(pres, slide)?;
++    let rctx = Ctx::for_slide(pres, slide).map(Ctx::to_show)?;
+     let mut items = Vec::new();
+     let mut bounds: Option<Rect> = None;
+     for id in ids.iter().take(256) {
+@@ -213,7 +213,7 @@ pub fn render_shapes(pres: &Presentation, slide: &Slide, ids: &[ShapeId], scale:
+ 
+ /// Render one shape alone onto a transparent canvas (drag previews, copy as picture).
+ pub fn render_shape(pres: &Presentation, slide: &Slide, id: ShapeId, scale: f64) -> Option<Image> {
+-    let rctx = Ctx::for_slide(pres, slide)?;
++    let rctx = Ctx::for_slide(pres, slide).map(Ctx::to_show)?;
+     let s = slide.shape(id)?;
+     let x = resolve::xfrm(&rctx, s);
+     let b = x.bounds().inflate(8.0, 8.0);
+diff --git a/crates/text/src/layout.rs b/crates/text/src/layout.rs
+index d1601b99..77ed01b7 100644
+--- a/crates/text/src/layout.rs
++++ b/crates/text/src/layout.rs
+@@ -1,10 +1,12 @@
++use std::borrow::Cow;
++
+ use super::breaking::{BreakParams, RawLine, Tab, break_lines, line_metrics, measure_str, tab_advance, tab_segment, tabs_of};
+ use super::run::{Deco, DecoLine, GlyphRun};
+ use super::shape::{SUB_SUPER, Upright, shape_para};
+ use super::style::{Cell, Opts, ParaShaped, Style, spacing_pts};
+ use super::{
+-    Align, Anchor, Arc, AutoFit, BodyProps, Bullet, Ctx, FontFace, LineInfo, Rect, Shape, Spacing, Strike, TextBody, TextDir, TextLayout, bidi,
+-    joins_following, joins_preceding, resolve,
++    Align, Anchor, Arc, AutoFit, BodyProps, Bullet, Ctx, FontFace, LineInfo, Paragraph, Rect, Shape, Spacing, Strike, TextBody, TextDir, TextLayout,
++    bidi, joins_following, joins_preceding, resolve,
+ };
+ 
+ use super::PictureBullet;
+@@ -15,8 +17,46 @@ thread_local! {
+     pub(crate) static LAYOUT_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+ }
+ 
++/// The part of `body` there is room to set in `ctx`, taking it from that room, and the letters in it.
++fn within<'b>(ctx: &Ctx, body: &'b TextBody) -> (Cow<'b, TextBody>, usize) {
++    let room = ctx.text_room.get();
++    if room == usize::MAX {
++        return (Cow::Borrowed(body), 0);
++    }
++    // An empty paragraph and a line break have a place too.
++    let cost = body.paragraphs.iter().map(|p| p.char_len() + 1 + p.runs.len()).sum::<usize>();
++    ctx.text_room.set(room.saturating_sub(cost));
++    if cost <= room {
++        return (Cow::Borrowed(body), cost);
++    }
++    let mut left = room;
++    let mut part = TextBody { paragraphs: vec![], body: body.body.clone(), list_style: body.list_style.clone() };
++    for p in &body.paragraphs {
++        let Some(rest) = left.checked_sub(1) else { break };
++        left = rest;
++        let mut some = Paragraph { runs: vec![], ..p.clone() };
++        for r in &p.runs {
++            let Some(rest) = left.checked_sub(1) else { break };
++            let n = r.char_len();
++            let mut r = r.clone();
++            if n > rest {
++                r.text = r.text.chars().take(rest).collect();
++            }
++            left = rest.saturating_sub(n);
++            some.runs.push(r);
++        }
++        part.paragraphs.push(some);
++    }
++    (Cow::Owned(part), room)
++}
++
++/// Times a text is set to find the size at which it fits.
++const FITTING: usize = 13;
++
+ /// Lay out a shape's text body.
+ pub fn layout(ctx: &Ctx, shape: &Shape, body: &TextBody, opts: &Opts) -> TextLayout {
++    let (body, cost) = within(ctx, body);
++    let body = body.as_ref();
+     let bp = resolve::body(ctx, shape);
+     let autofit = bp.autofit.unwrap_or(AutoFit::None);
+     // Shrink on overflow starts from the scale the file was saved with (`fontScale`,
+@@ -40,6 +80,10 @@ pub fn layout(ctx: &Ctx, shape: &Shape, body: &TextBody, opts: &Opts) -> TextLay
+         && l.overflow
+         && !saved
+     {
++        // The next texts of the slide get what this leaves.
++        if cost > 0 {
++            ctx.text_room.set(ctx.text_room.get().saturating_sub(cost.saturating_mul(FITTING)));
++        }
+         // Text that overflows even at the smallest scale gets that scale: every larger one
+         // overflows too, so searching would only lay it out a dozen more times (seconds for a
+         // body of tens of thousands of paragraphs, on every redraw of the slide).
+diff --git a/crates/text/src/lib.rs b/crates/text/src/lib.rs
+index c0571ca9..3c858b17 100644
+--- a/crates/text/src/lib.rs
++++ b/crates/text/src/lib.rs
+@@ -30,7 +30,9 @@ use deckcraft_fonts::script::{self, joins_following, joins_preceding};
+ use deckcraft_fonts::{FontDb, FontFace, FontSlot, ScriptTag, ShapeParams};
+ use deckcraft_geom::{Point, Rect};
+ use deckcraft_model::resolve::{self, Ctx};
+-use deckcraft_model::text::{Align, Anchor, AutoFit, BodyProps, Bullet, Caps, ParaProps, RunKind, RunProps, Spacing, Strike, TextBody, TextDir};
++use deckcraft_model::text::{
++    Align, Anchor, AutoFit, BodyProps, Bullet, Caps, ParaProps, Paragraph, RunKind, RunProps, Spacing, Strike, TextBody, TextDir,
++};
+ use deckcraft_model::{Fill, Shape};
+ use unicode_segmentation::UnicodeSegmentation;
+ 
+diff --git a/crates/text/src/tests.rs b/crates/text/src/tests.rs
+index a548b010..9d14f158 100644
+--- a/crates/text/src/tests.rs
++++ b/crates/text/src/tests.rs
+@@ -2299,3 +2299,22 @@ fn symbol_codes_have_their_own_look_alikes() {
+     }
+     assert_eq!(map_symbol_bullet("•", Some("Symbol")), "•");
+ }
++
++/// Text to show has a limit for all the texts of the slide together, and text to edit has none.
++#[test]
++fn only_so_much_text_is_set_to_be_shown() {
++    use deckcraft_model::resolve::MAX_SHOWN;
++    let set = |l: &TextLayout| l.lines.last().map_or(0, |l| l.end);
++    let (p, sh) = setup(&"a b ".repeat(MAX_SHOWN / 16), 600.0, 300.0);
++    let body = sh.text.as_ref().unwrap();
++    let opts = Opts { rect: Rect::new(0.0, 0.0, 600.0, 300.0), fields: &NoFields, prompt_color: None, no_shrink: true };
++    let ctx = Ctx::for_slide(&p, &p.slides[0]).unwrap();
++    let whole = set(&layout(&ctx, &sh, body, &opts));
++    assert_eq!(whole, body.char_len());
++
++    let ctx = ctx.to_show();
++    let shown: Vec<usize> = (0..6).map(|_| set(&layout(&ctx, &sh, body, &opts))).collect();
++    assert_eq!(shown[..3], [whole; 3]);
++    assert!(shown[3] > whole / 2 && shown[3] < whole, "{shown:?}");
++    assert_eq!(shown[4..], [0; 2]);
++}
