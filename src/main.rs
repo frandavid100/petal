@@ -112,14 +112,30 @@ fn main() -> glib::ExitCode {
         let quit = gio::SimpleAction::new("quit", None);
         quit.connect_activate(|_, _| {
             glib::spawn_future_local(window::Window::quit());
+            platform::wake();
         });
         app.add_action(&quit);
+        if cfg!(target_os = "macos") {
+            // La entrada que GTK pone en el menú de la aplicación.
+            let about = gio::SimpleAction::new("about", None);
+            about.connect_activate(glib::clone!(
+                #[weak]
+                app,
+                move |_, _| {
+                    let window = window::Window::active(&app).window.clone();
+                    window.present();
+                    let _ = gtk::prelude::WidgetExt::activate_action(&window, "win.about", None);
+                }
+            ));
+            app.add_action(&about);
+        }
     });
     app.connect_activate(|app| window::Window::active(app).window.present());
     app.connect_open(|app, list, _| {
         let window = window::Window::active(app);
         window.window.present();
         window.open(list.iter().filter_map(|f| f.path()).collect());
+        platform::wake();
     });
     // Lo usan las pruebas de los paquetes.
     let args: Vec<_> = std::env::args_os().collect();

@@ -3,6 +3,7 @@
 
 Uso: test-keys.py EJECUTABLE (con python-pptx; en Linux, además, xdotool y un gestor de ventanas)
 """
+import base64
 import os
 import pathlib
 import subprocess
@@ -21,6 +22,7 @@ def script(text):
     done = subprocess.run(["osascript", "-e", f'tell application "System Events" to {text}'], capture_output=True, text=True)
     if done.returncode:
         sys.exit(f"osascript: {done.stderr}")
+    return done.stdout.strip()
 
 
 def press(key, *held):
@@ -44,6 +46,24 @@ def press(key, *held):
         name = {"control": "ctrl", " ": "space"}
         subprocess.run(["xdotool", "key", "+".join(name.get(k, k) for k in (*held, key))], check=True)
     time.sleep(0.5)
+
+
+def capture(name):
+    """La pantalla, en el registro: los artefactos no se pueden bajar desde los hilos."""
+    if os.environ.get("VER_CAPTURA"):
+        shot = deck.with_name(f"{name}.png")
+        subprocess.run(["screencapture", "-x", str(shot)])
+        subprocess.run(["sips", "-Z", "1200", str(shot)], capture_output=True)
+        data = base64.b64encode(shot.read_bytes()).decode()
+        for i in range(0, len(data), 4000):
+            print(f"CAPTURA {name} {data[i:i + 4000]}")
+
+
+def leave():
+    """Lo que hacen el Dock y el cierre de sesión en Mac: pedir a la app que salga."""
+    ask = f'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier({app.pid}).terminate'
+    print("pedir que salga:", subprocess.run(["osascript", "-l", "JavaScript", "-e", ask], capture_output=True, text=True).stdout.strip())
+    time.sleep(3)
 
 
 def write(text):
@@ -82,9 +102,6 @@ def check(what, expected):
     print(f"{what}: {'bien' if good else 'MAL'} {found}", flush=True)
 
 
-picture = os.environ.get("CAPTURA_TECLAS")
-if picture and MAC:
-    subprocess.run(["screencapture", "-x", picture])
 press("Tab")
 press("F2")
 press("Right")
@@ -113,7 +130,31 @@ check("copiar y pegar", [["uno dos tres x"] * 2])
 press("m", "control")
 time.sleep(1)
 check("diapositiva nueva", [["uno dos tres x"] * 2, [""]])
-press("w", "ctrl")
-time.sleep(2)
+if MAC:
+    process = f"(first process whose unix id is {app.pid})"
+    entry = f"menu item 1 of menu 1 of menu bar item 2 of menu bar 1 of {process}"
+    enabled = script(f"get {{name, enabled}} of {entry}")
+    script(f"click {entry}")
+    time.sleep(2)
+    print(f"menú de la aplicación: {enabled}", flush=True)
+    failed |= not enabled.endswith("true")
+    capture("acerca")
+    press("Escape")
+    # Salir desde el Dock o al cerrar la sesión, con cambios sin guardar.
+    press("m", "control")
+    time.sleep(1)
+    leave()
+    capture("salir")
+    asks = app.poll() is None and len(texts(deck)) == 2  # Que se ve la pregunta lo dice lo siguiente: si no, Escape no la cierra.
+    print(f"salir pregunta antes: {'bien' if asks else 'MAL'}", flush=True)
+    press("Escape")
+    check("cancelar la salida y guardar", [["uno dos tres x"] * 2, [""], [""]])
+    leave()
+    gone = app.poll() is not None
+    print(f"salir sin cambios: {'bien' if gone else 'MAL'}", flush=True)
+    failed |= not (asks and gone)
+else:
+    press("w", "ctrl")
+    time.sleep(2)
 app.kill()
 sys.exit(failed)

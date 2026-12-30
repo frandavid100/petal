@@ -155,3 +155,11 @@ pub fn keep_maximized(window: &adw::ApplicationWindow) {
 
 #[cfg(not(windows))]
 pub fn keep_maximized(_: &adw::ApplicationWindow) {}
+
+/// En Mac, lo que piden el Dock o el Finder llega mientras GTK espera el siguiente evento. Lo que
+/// se deja pendiente entonces no se haría hasta mover el ratón o pulsar una tecla.
+pub fn wake() {
+    if cfg!(target_os = "macos") {
+        gtk::glib::MainContext::default().wakeup();
+    }
+}
