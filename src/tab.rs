@@ -1118,7 +1118,7 @@ fn connect_clipboard_keys(tab: &std::rc::Weak<Tab>, widget: &gtk::Widget, slides
         let Some(tab) = tab.upgrade() else {
             return glib::Propagation::Proceed;
         };
-        let held = state
+        let held = posy_ui::keys::state(key, state)
             & (gdk::ModifierType::CONTROL_MASK
                 | gdk::ModifierType::SHIFT_MASK
                 | gdk::ModifierType::ALT_MASK);

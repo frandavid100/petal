@@ -272,6 +272,7 @@ impl Editor {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_, key, _, state| {
+                let state = posy_ui::keys::state(key, state);
                 let back = state.contains(gdk::ModifierType::SHIFT_MASK);
                 let row = item.position();
                 if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {

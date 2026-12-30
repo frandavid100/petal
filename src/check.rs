@@ -112,6 +112,12 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     let bytes = std::fs::read(pdf).map_err(|e| e.to_string())?;
     ensure("PDF", bytes.starts_with(b"%PDF-"));
     picture(window, &folder.join("ventana.png"))?;
+    let _ = gtk::prelude::WidgetExt::activate_action(&window.window, "win.shortcuts", None);
+    glib::timeout_future(Duration::from_secs(1)).await;
+    picture(window, &folder.join("atajos.png"))?;
+    if let Some(dialog) = adw::prelude::AdwApplicationWindowExt::visible_dialog(&window.window) {
+        adw::prelude::AdwDialogExt::force_close(&dialog);
+    }
 
     // El primero se reproduce tal como ha quedado en el archivo.
     let mut bad = !plays(&doc, "guardado").await;
