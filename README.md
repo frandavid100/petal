@@ -21,7 +21,11 @@
 
 ## Install
 
-Download the `.flatpak` for x86_64 from [Releases](https://github.com/frandavid100/petal/releases) and open it with your software manager, or run `flatpak install --user` with the path of the file. It needs [Flathub](https://flathub.org/setup) for the GNOME runtime. To update, install the newer file.
+[![Get it on FlatPark](https://flatpark.org/badges/get-it-on-flatpark.svg)](https://flatpark.org/apps/io.github.frandavid100.petal/)
+
+Install Petal from [FlatPark](https://flatpark.org/) to get updates through your software manager. It is for x86_64, and needs [Flathub](https://flathub.org/setup) for the GNOME runtime.
+
+You can also download the `.flatpak` from [Releases](https://github.com/frandavid100/petal/releases) and open it with your software manager. To update that one, install the newer file.
 
 There are also occasional, experimental versions for Windows and for Macs with an Apple chip, on the same page. Only automatic checks have run on them: nobody has tried them by hand.
 
