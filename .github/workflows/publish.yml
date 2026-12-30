@@ -30,10 +30,16 @@ jobs:
           echo "SOURCE=$(jq -r .head_sha run.json)" >> "$GITHUB_ENV"
       - name: Publicar sus paquetes
         run: |
-          gh run download "$RUN" --name petal-flatpak --dir dist
+          mkdir dist
+          # Los dos procesadores salen a la vez: FlatPark no actualiza si falta uno.
+          for arch in x86_64 aarch64; do
+            gh run download "$RUN" --name "petal-flatpak-$arch" --dir "$arch"
+            (cd "$arch" && sha256sum --check SHA256SUMS)
+            mv "$arch"/Petal-*-"$arch".flatpak "$arch"/Petal-*-flatpark-"$arch".tar.xz dist/
+          done
           cd dist
-          sha256sum --check SHA256SUMS
-          bundle=$(ls Petal-*.flatpak)
+          sha256sum -- * > SHA256SUMS
+          bundle=$(ls Petal-*-x86_64.flatpak)
           version=${bundle#Petal-}
           version=${version%-*.flatpak}
           gh api "repos/$GH_REPO/contents/data/io.github.frandavid100.petal.metainfo.xml?ref=$SOURCE" \
