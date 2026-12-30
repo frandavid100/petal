@@ -56,4 +56,4 @@ Petal is an independent project, not an official GNOME application. Free softwar
 
 ## En español
 
-Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase alfa: antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Para instalarla, descarga el `.flatpak` de [las versiones publicadas](https://github.com/frandavid100/petal/releases) y ábrelo con tu gestor de software. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.
+Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase alfa: antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Instálala desde [FlatPark](https://flatpark.org/apps/io.github.frandavid100.petal/) para recibir las actualizaciones, o descarga el `.flatpak` de [las versiones publicadas](https://github.com/frandavid100/petal/releases) y ábrelo con tu gestor de software. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.
