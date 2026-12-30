@@ -114,6 +114,20 @@ fn main() -> glib::ExitCode {
             glib::spawn_future_local(window::Window::quit());
         });
         app.add_action(&quit);
+        if cfg!(target_os = "macos") {
+            // La entrada que GTK pone en el menú de la aplicación.
+            let about = gio::SimpleAction::new("about", None);
+            about.connect_activate(glib::clone!(
+                #[weak]
+                app,
+                move |_, _| {
+                    let window = window::Window::active(&app).window.clone();
+                    window.present();
+                    let _ = gtk::prelude::WidgetExt::activate_action(&window, "win.about", None);
+                }
+            ));
+            app.add_action(&about);
+        }
     });
     app.connect_activate(|app| window::Window::active(app).window.present());
     app.connect_open(|app, list, _| {

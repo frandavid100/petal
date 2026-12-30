@@ -3,6 +3,7 @@
 
 Uso: test-keys.py EJECUTABLE (con python-pptx; en Linux, además, xdotool y un gestor de ventanas)
 """
+import base64
 import os
 import pathlib
 import subprocess
@@ -21,6 +22,7 @@ def script(text):
     done = subprocess.run(["osascript", "-e", f'tell application "System Events" to {text}'], capture_output=True, text=True)
     if done.returncode:
         sys.exit(f"osascript: {done.stderr}")
+    return done.stdout.strip()
 
 
 def press(key, *held):
@@ -82,9 +84,6 @@ def check(what, expected):
     print(f"{what}: {'bien' if good else 'MAL'} {found}", flush=True)
 
 
-picture = os.environ.get("CAPTURA_TECLAS")
-if picture and MAC:
-    subprocess.run(["screencapture", "-x", picture])
 press("Tab")
 press("F2")
 press("Right")
@@ -113,6 +112,22 @@ check("copiar y pegar", [["uno dos tres x"] * 2])
 press("m", "control")
 time.sleep(1)
 check("diapositiva nueva", [["uno dos tres x"] * 2, [""]])
+if MAC:
+    process = f"(first process whose unix id is {app.pid})"
+    entry = f"menu item 1 of menu 1 of menu bar item 2 of menu bar 1 of {process}"
+    enabled = script(f"get {{name, enabled}} of {entry}")
+    script(f"click {entry}")
+    time.sleep(2)
+    print(f"menú de la aplicación: {enabled}", flush=True)
+    failed |= not enabled.endswith("true")
+    if os.environ.get("VER_CAPTURA"):
+        shot = deck.with_name("acerca.png")
+        subprocess.run(["screencapture", "-x", str(shot)])
+        subprocess.run(["sips", "-Z", "1200", str(shot)], capture_output=True)
+        data = base64.b64encode(shot.read_bytes()).decode()
+        for i in range(0, len(data), 4000):
+            print(f"CAPTURA acerca {data[i:i + 4000]}")
+    press("Escape")
 press("w", "ctrl")
 time.sleep(2)
 app.kill()
