@@ -1,0 +1,58 @@
+commit 38a4994d05071cbb940f1521edc52e5da502d25a
+Author: Claude <noreply@anthropic.com>
+Date:   Thu Dec 31 14:18:50 2026 +0000
+
+    Compare: the number a slide-number field last had is no change
+    
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+
+diff --git a/crates/engine/src/compare/noise.rs b/crates/engine/src/compare/noise.rs
+index ed412739..bdb74af1 100644
+--- a/crates/engine/src/compare/noise.rs
++++ b/crates/engine/src/compare/noise.rs
+@@ -70,7 +70,9 @@ fn same(a: &Value, b: &Value, key: &str) -> bool {
+         (Value::Object(x), Value::Object(y)) => {
+             let path = outline(x).zip(outline(y));
+             let drawn = path.as_ref().is_some_and(|(p, q)| p.len() == q.len() && p.iter().zip(q).all(|(p, q)| p.near(q)));
++            let number = slide_number(x) && slide_number(y);
+             x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))).all(|k| match (k.as_str(), x.get(k), y.get(k)) {
++                ("text", ..) if number => true,
+                 ("w" | "h" | "d", ..) if drawn => true,
+                 ("raw" | "xml", Some(Value::String(a)), Some(Value::String(b))) => {
+                     // Reading XML makes every line end one line feed.
+@@ -84,6 +86,12 @@ fn same(a: &Value, b: &Value, key: &str) -> bool {
+     }
+ }
+ 
++/// Whether a run is the number of its slide. Its text is the number it last had, and is written anew
++/// on a save.
++fn slide_number(run: &Map<String, Value>) -> bool {
++    run.get("kind").and_then(|k| k.get("field")).and_then(Value::as_str) == Some("slidenum")
++}
++
+ /// The picture an object is shown with, which is also in its `preview`: a save adds it to the parts.
+ fn preview(part: &Value) -> bool {
+     part.get(1).and_then(Value::as_str).is_some_and(|t| t.ends_with("/image"))
+@@ -268,7 +276,9 @@ mod tests {
+             let rel = |id: &str, to: &str| json!({"id": id, "target": format!("https://example.com/{to}"), "external": true});
+             json!({"raw": format!("<a:hlinkClick r:id=\"{a}\"/><a:hlinkClick r:id=\"{b}\"/>"), "kept": {"rels": [rel(a, "a"), rel(b, "b")]}})
+         };
++        let field = |field: &str, text: &str| json!({"text": text, "kind": {"kind": "field", "field": field}});
+         for (a, b) in [
++            (field("slidenum", "‹#›"), field("slidenum", "4")),
+             (linked("rId1", "rId2"), linked("rId7", "rId3")),
+             (json!({"rot": -10.0, "insetL": 5.400002502677223}), json!({"rot": 350.0, "insetL": 5.4})),
+             (json!({"w": 320.0, "h": 240.0, "d": "M 0 240 L 160 0 Z"}), json!({"w": 100000.0, "h": 75000.0, "d": "M 0 75000 L 50000 0 Z"})),
+@@ -305,7 +315,11 @@ mod tests {
+         };
+         let object =
+             |a: &str, b: &str| json!({"xml": format!("<x r:a=\"{a}\" r:b=\"{b}\"/>"), "parts": [["rId1", "x/data", 7], ["rId2", "x/data", 8]]});
++        let field = |field: &str, text: &str| json!({"text": text, "kind": {"kind": "field", "field": field}});
+         for (a, b) in [
++            (field("datetime1", "1/2/2025"), field("datetime1", "1/3/2025")),
++            (field("slidenum", "4"), field("datetime1", "4")),
++            (json!({"text": "3"}), json!({"text": "4"})),
+             (chart("rId1", "rId2", true), chart("rId2", "rId1", true)),
+             (chart("rId1", "rId2", false), chart("rId2", "rId1", false)),
+             (object("rId1", "rId2"), object("rId2", "rId1")),

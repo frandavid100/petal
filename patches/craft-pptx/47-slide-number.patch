@@ -1,0 +1,115 @@
+diff --git a/crates/drawingml/src/part.rs b/crates/drawingml/src/part.rs
+index f9ca759..20b0b6a 100644
+--- a/crates/drawingml/src/part.rs
++++ b/crates/drawingml/src/part.rs
+@@ -55,6 +55,11 @@ impl Source for NoSource {
+ pub trait Sink {
+     /// The name of the part (`ppt/slides/slide1.xml`); ids derived from content are seeded with it.
+     fn part_name(&self) -> &str;
++    /// The number shown on the slide this part belongs to, for its `slidenum` fields. With `None`
++    /// (a master, a layout) a field is written with the text it has.
++    fn slide_number(&self) -> Option<u32> {
++        None
++    }
+     /// Adds a relationship from this part and returns its id. `kind` is the last segment of the
+     /// relationship type (`hyperlink`, `image`).
+     fn rel(&mut self, kind: &str, target: &str, external: bool) -> String;
+diff --git a/crates/drawingml/src/write.rs b/crates/drawingml/src/write.rs
+index 323be27..5843e77 100644
+--- a/crates/drawingml/src/write.rs
++++ b/crates/drawingml/src/write.rs
+@@ -896,7 +896,8 @@ pub fn paragraph(w: &mut Writer, out: &mut dyn Sink, p: &Paragraph, math: bool,
+                 let ty = (!field.is_empty()).then_some(field.as_str());
+                 w.tag("a:fld").attr("id", id).attr_opt("type", ty).open();
+                 rpr(w, out, "a:rPr", &r.props);
+-                w.leaf("a:t", &[], &r.text);
++                let number = out.slide_number().filter(|_| field == "slidenum").map(|n| n.to_string());
++                w.leaf("a:t", &[], number.as_deref().unwrap_or(&r.text));
+                 w.close();
+             }
+             RunKind::Math { omml } => {
+diff --git a/crates/pptx/src/write.rs b/crates/pptx/src/write.rs
+index 48a4b4d..6064b03 100644
+--- a/crates/pptx/src/write.rs
++++ b/crates/pptx/src/write.rs
+@@ -99,11 +99,13 @@ pub struct Exp<'a> {
+ pub struct Out {
+     pub name: String,
+     pub rels: RelsOut,
++    /// The number of the slide, when the part is a slide or its notes page.
++    slide_number: Option<u32>,
+ }
+ 
+ impl Out {
+     fn new(name: &str) -> Self {
+-        Out { name: name.to_string(), rels: RelsOut::default() }
++        Out { name: name.to_string(), rels: RelsOut::default(), slide_number: None }
+     }
+ }
+ 
+@@ -114,6 +116,9 @@ impl Sink for Snk<'_, '_> {
+     fn part_name(&self) -> &str {
+         &self.1.name
+     }
++    fn slide_number(&self) -> Option<u32> {
++        self.1.slide_number
++    }
+     fn rel(&mut self, kind: &str, target: &str, external: bool) -> String {
+         self.1.rels.add(kind, target, external)
+     }
+@@ -791,6 +796,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
+     for (i, s) in p.slides.iter().enumerate() {
+         let sname = format!("ppt/slides/slide{}.xml", i + 1);
+         let mut so = Out::new(&sname);
++        so.slide_number = Some(p.slide_number(i));
+         if let Some(lp) = layout_parts.get(&s.layout) {
+             so.rels.add("slideLayout", &craft_opc::relative(&sname, lp), false);
+         }
+@@ -798,6 +804,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
+             let nname = format!("ppt/notesSlides/notesSlide{}.xml", i + 1);
+             so.rels.add("notesSlide", &craft_opc::relative(&sname, &nname), false);
+             let mut no = Out::new(&nname);
++            no.slide_number = so.slide_number;
+             no.rels.add("notesMaster", &craft_opc::relative(&nname, notes_master), false);
+             no.rels.add("slide", &craft_opc::relative(&nname, &sname), false);
+             let xml = notes_xml(&mut x, &mut no, s);
+diff --git a/crates/pptx/tests/it/notes.rs b/crates/pptx/tests/it/notes.rs
+index cd6ad7b..764be13 100644
+--- a/crates/pptx/tests/it/notes.rs
++++ b/crates/pptx/tests/it/notes.rs
+@@ -176,3 +176,35 @@ fn a_connector_on_the_notes_page_stays_on_its_shape() {
+     let craft_pptx::ShapeKind::Connector { start, .. } = shapes.last().unwrap().kind else { panic!("the line") };
+     assert_eq!(start.unwrap().0, joined);
+ }
++
++/// The number on a slide and on its notes page is the one the slide has now, not the one it had.
++#[test]
++fn a_moved_slide_and_its_notes_have_their_new_number() {
++    let number = |n: u32| {
++        format!(
++            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Slide Number Placeholder 8"/><p:cNvSpPr/><p:nvPr><p:ph type="sldNum" sz="quarter" idx="5"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{{4B1C5B9E-6F3B-4E0B-9D55-0C3C1B0E7A11}}" type="slidenum"><a:rPr lang="en-US"/><a:t>{n}</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree>"#
++        )
++    };
++    let bytes = rewrite(
++        &deck(),
++        |name, data| {
++            let text = || String::from_utf8(data.to_vec()).unwrap();
++            Some(match name {
++                NOTES | "ppt/slides/slide1.xml" => text().replacen("</p:spTree>", &number(1), 1).into_bytes(),
++                _ => data.to_vec(),
++            })
++        },
++        &[],
++    );
++    let mut p = import(&bytes);
++    let mut other = p.slides[0].clone();
++    Arc::make_mut(&mut other).id = craft_pptx::SlideId(p.next_id);
++    p.next_id += 1;
++    p.slides.insert(0, other);
++    p.first_slide_number = 4;
++    let bytes = export(&p);
++    for (name, n) in [("slides/slide1", 4), ("notesSlides/notesSlide1", 4), ("slides/slide2", 5), ("notesSlides/notesSlide2", 5)] {
++        let xml = part(&bytes, &format!("ppt/{name}.xml"));
++        assert!(xml.contains(&format!("<a:t>{n}</a:t></a:fld>")), "{name}: {xml}");
++    }
++}

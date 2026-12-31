@@ -176,3 +176,35 @@ fn a_connector_on_the_notes_page_stays_on_its_shape() {
     let craft_pptx::ShapeKind::Connector { start, .. } = shapes.last().unwrap().kind else { panic!("the line") };
     assert_eq!(start.unwrap().0, joined);
 }
+
+/// The number on a slide and on its notes page is the one the slide has now, not the one it had.
+#[test]
+fn a_moved_slide_and_its_notes_have_their_new_number() {
+    let number = |n: u32| {
+        format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Slide Number Placeholder 8"/><p:cNvSpPr/><p:nvPr><p:ph type="sldNum" sz="quarter" idx="5"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{{4B1C5B9E-6F3B-4E0B-9D55-0C3C1B0E7A11}}" type="slidenum"><a:rPr lang="en-US"/><a:t>{n}</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree>"#
+        )
+    };
+    let bytes = rewrite(
+        &deck(),
+        |name, data| {
+            let text = || String::from_utf8(data.to_vec()).unwrap();
+            Some(match name {
+                NOTES | "ppt/slides/slide1.xml" => text().replacen("</p:spTree>", &number(1), 1).into_bytes(),
+                _ => data.to_vec(),
+            })
+        },
+        &[],
+    );
+    let mut p = import(&bytes);
+    let mut other = p.slides[0].clone();
+    Arc::make_mut(&mut other).id = craft_pptx::SlideId(p.next_id);
+    p.next_id += 1;
+    p.slides.insert(0, other);
+    p.first_slide_number = 4;
+    let bytes = export(&p);
+    for (name, n) in [("slides/slide1", 4), ("notesSlides/notesSlide1", 4), ("slides/slide2", 5), ("notesSlides/notesSlide2", 5)] {
+        let xml = part(&bytes, &format!("ppt/{name}.xml"));
+        assert!(xml.contains(&format!("<a:t>{n}</a:t></a:fld>")), "{name}: {xml}");
+    }
+}
