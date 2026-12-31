@@ -896,7 +896,8 @@ pub fn paragraph(w: &mut Writer, out: &mut dyn Sink, p: &Paragraph, math: bool, 
                 let ty = (!field.is_empty()).then_some(field.as_str());
                 w.tag("a:fld").attr("id", id).attr_opt("type", ty).open();
                 rpr(w, out, "a:rPr", &r.props);
-                w.leaf("a:t", &[], &r.text);
+                let number = out.slide_number().filter(|_| field == "slidenum").map(|n| n.to_string());
+                w.leaf("a:t", &[], number.as_deref().unwrap_or(&r.text));
                 w.close();
             }
             RunKind::Math { omml } => {

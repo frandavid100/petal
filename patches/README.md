@@ -71,6 +71,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/loose-placeholder` | Los marcadores que no están en su diseño: su sitio es el del patrón | deckcraft |
 | `fix/damaged-pictures` | Las imágenes PNG y JPEG dañadas que PowerPoint sí enseña | deckcraft |
 | `fix/frame-size` | Los objetos incrustados no giran ni se voltean, y las flechas no llevan texto: el archivo no puede guardarlo | deckcraft |
+| `fix/slide-number-text` | El número de una diapositiva y el de su página de notas: al mover diapositivas se guardaba el que tenían antes. PowerPoint y LibreOffice lo recalculan; quien solo lee el texto, no | craft-libs, y deckcraft con `fix/compare-pptx` |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
