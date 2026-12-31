@@ -67,7 +67,7 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     println!("idiomas: {:?}, {}", glib::language_names(), t!("Blank"));
     let icons = gtk::IconTheme::for_display(&gtk::prelude::WidgetExt::display(&window.window));
     for name in [
-        crate::APP_ID,
+        crate::app_id(),
         "petal-present-symbolic",
         "tools-check-spelling-symbolic",
         "window-close-symbolic",

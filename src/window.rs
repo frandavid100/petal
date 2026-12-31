@@ -14,7 +14,7 @@ use posy_ui::{
 use serde_json::json;
 
 use crate::{
-    APP_ID, engine, files, losses,
+    app_id, engine, files, losses,
     passwords::{self, Password},
     print, recent, show, start, t,
     tab::Tab,
@@ -99,6 +99,9 @@ impl Window {
             .content(&tabs)
             .build();
         crate::platform::keep_maximized(&window);
+        if crate::is_devel() {
+            window.add_css_class("devel");
+        }
         let notes = gio::SimpleAction::new_stateful("notes", None, &false.to_variant());
         let this = Rc::new(Self {
             window,
@@ -764,7 +767,7 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 fn about(window: &adw::ApplicationWindow) {
     let about = About {
         name: "Petal",
-        id: APP_ID,
+        id: app_id(),
         version: env!("CARGO_PKG_VERSION"),
         developer: "David Prieto",
         comments: t!("Presentations for GNOME, powered by the DeckCraft engine."),

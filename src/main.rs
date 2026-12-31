@@ -42,7 +42,17 @@ use std::path::PathBuf;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
-pub const APP_ID: &str = "io.github.frandavid100.petal";
+const APP_ID: &str = "io.github.frandavid100.petal";
+const DEVEL_ID: &str = "io.github.frandavid100.petal.Devel";
+
+/// ¿Es el Flatpak de prueba, que se instala junto a la versión publicada? Es el mismo ejecutable.
+pub fn is_devel() -> bool {
+    std::env::var("FLATPAK_ID").is_ok_and(|id| id == DEVEL_ID)
+}
+
+pub fn app_id() -> &'static str {
+    if is_devel() { DEVEL_ID } else { APP_ID }
+}
 
 /// Los textos de los marcadores vacíos, que el motor da en inglés.
 pub fn prompt(text: &str) -> String {
@@ -89,7 +99,7 @@ fn main() -> glib::ExitCode {
     platform::prepare();
     glib::set_application_name("Petal");
     let app = adw::Application::builder()
-        .application_id(APP_ID)
+        .application_id(app_id())
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
@@ -108,7 +118,7 @@ fn main() -> glib::ExitCode {
             &css,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
-        gtk::Window::set_default_icon_name(APP_ID);
+        gtk::Window::set_default_icon_name(app_id());
         theme::restore();
         recovery::start();
         let quit = gio::SimpleAction::new("quit", None);
