@@ -24,6 +24,11 @@ pub fn choose() {
     unsafe {
         std::env::set_var("GSK_RENDERER", "cairo");
         std::env::set_var(name, value);
+        // Redibujando solo una parte, GTK así se come las sombras de lo que queda al lado, como
+        // la de la cabecera. Con la ventana entera sigue gastando mucho menos que con OpenGL.
+        if !set("GSK_DEBUG") {
+            std::env::set_var("GSK_DEBUG", "full-redraw");
+        }
     }
 }
 
