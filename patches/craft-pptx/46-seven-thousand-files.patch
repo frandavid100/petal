@@ -1,0 +1,2593 @@
+diff --git a/crates/drawingml/src/read.rs b/crates/drawingml/src/read.rs
+index b88af0b..0c4f5d4 100644
+--- a/crates/drawingml/src/read.rs
++++ b/crates/drawingml/src/read.rs
+@@ -156,15 +156,17 @@ pub fn blip_fill(src: &mut dyn Source, bf: &El) -> Option<PictureFill> {
+     let media = media?;
+     let mut pf = PictureFill { media, upright: !bf.attr_local("rotWithShape").and_then(value::to_bool).unwrap_or(true), ..Default::default() };
+     if let Some(layer) = blip.and_then(|b| b.child(Local("extLst"))).and_then(|x| x.find(Local("imgLayer")))
+-        && let Some(effect) = layer
+-            .elements()
+-            .filter(|e| e.local() == "imgEffect")
+-            .flat_map(|e| e.elements())
+-            .map(|e| e.local().to_string())
+-            .find(|n| n.starts_with("artistic"))
+         && let Some(original) = media_ref(src, layer)
+     {
+-        pf.artistic = Some(crate::style::Artistic { effect, original });
++        let steps: Vec<&El> = layer.elements().filter(|e| e.is(Local("imgEffect"))).collect();
++        let artistic = steps.iter().flat_map(|e| e.elements()).map(|e| e.local().to_string()).find(|n| n.starts_with("artistic"));
++        pf.artistic = artistic.map(|effect| crate::style::Artistic { effect, original });
++        let effects: String = steps.iter().map(|e| src.keep_inner(e)).collect();
++        // The writer declares it once, around them all.
++        let effects = effects.replace(&format!(" xmlns:a14=\"{}\"", crate::ns::NS_A14), "");
++        if crate::write::valid_effects(&effects).is_some() {
++            pf.layer = Some(Box::new(crate::style::PictureLayer { original, made: media, effects }));
++        }
+     }
+     pf.svg = blip.and_then(|b| b.child(Local("extLst"))).and_then(|extensions| {
+         extensions
+@@ -512,6 +514,17 @@ pub fn ppr(src: &mut dyn Source, p: &El) -> (Option<u8>, ParaProps, Option<RunPr
+     (lvl, pp, def)
+ }
+ 
++/// An action we don't run. Nothing when it needs a part of the package, which we would not keep.
++fn other_action(action: &str, rid: &str, rel: Option<crate::part::Rel>) -> Option<Action> {
++    const MAX_ACTION: usize = 4096;
++    let target = match rel {
++        Some(r) if r.external => r.target,
++        None if rid.is_empty() => String::new(),
++        _ => return None,
++    };
++    (action.len() <= MAX_ACTION).then(|| Action::Other { action: action.to_string(), target })
++}
++
+ pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
+     let rid = h.attr_local("r:id").unwrap_or("");
+     let rel = src.rel(rid);
+@@ -524,7 +537,7 @@ pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
+             "lastslide" => Action::LastSlide,
+             "endshow" => Action::EndShow,
+             "lastslideviewed" => Action::LastViewed,
+-            _ => return None,
++            _ => other_action(action, rid, rel)?,
+         }
+     } else if action.starts_with("ppaction://hlinksldjump") {
+         let slide = rel.as_ref().and_then(|r| src.slide(&r.target))?;
+@@ -552,7 +565,7 @@ pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
+             Action::Url { url: r.target }
+         }
+     } else {
+-        return None;
++        other_action(action, rid, rel)?
+     };
+     Some(Hyperlink {
+         action: a,
+@@ -572,7 +585,7 @@ fn typeface(e: &El) -> Option<String> {
+ 
+ pub fn rpr(src: &mut dyn Source, r: &El) -> RunProps {
+     let mut p = RunProps {
+-        lang: r.attr_local("lang").map(String::from),
++        lang: r.attr_local("lang").map(|lang| lang.chars().take(256).collect()),
+         alt_lang: r.attr_local("altLang").map(|lang| lang.chars().take(256).collect()),
+         size: r.attr_local("sz").and_then(value::to_f64).map(|s| (s / 100.0).clamp(1.0, 4000.0)),
+         bold: r.attr_local("b").and_then(value::to_bool),
+diff --git a/crates/drawingml/src/style.rs b/crates/drawingml/src/style.rs
+index 36b5a69..a5ee178 100644
+--- a/crates/drawingml/src/style.rs
++++ b/crates/drawingml/src/style.rs
+@@ -201,6 +201,9 @@ pub struct PictureFill {
+     /// picture; the original is kept to change or remove the effect.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub artistic: Option<Artistic>,
++    /// What else the file says `media` was made from.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub layer: Option<Box<PictureLayer>>,
+ }
+ 
+ /// An applied artistic effect: its `a14` name (e.g. `artisticBlur`) and the original picture.
+@@ -211,6 +214,18 @@ pub struct Artistic {
+     pub original: MediaId,
+ }
+ 
++/// The picture a file's `media` was made from and what was done to it (`a14:imgLayer`): sharpening,
++/// colour, a removed background. We don't do it: it is kept for a save.
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub struct PictureLayer {
++    pub original: MediaId,
++    /// The picture made from it. With another one in its place, this is no longer true.
++    pub made: MediaId,
++    /// The `a14:imgEffect` elements.
++    pub effects: String,
++}
++
+ /// Picture corrections and colour (Picture Format ▸ Corrections / Color / Transparency).
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ #[serde(default, rename_all = "camelCase")]
+diff --git a/crates/drawingml/src/text.rs b/crates/drawingml/src/text.rs
+index da91601..cf8b9b1 100644
+--- a/crates/drawingml/src/text.rs
++++ b/crates/drawingml/src/text.rs
+@@ -437,6 +437,14 @@ pub enum Action {
+     PlayMedia,
+     /// Nothing happens: the click neither follows a link nor moves the show on. Its sound still plays.
+     NoAction,
++    /// An action we don't run (another presentation, a macro, an object's verb), kept as the file
++    /// has it.
++    Other {
++        action: String,
++        /// The file it opens, if any.
++        #[serde(default, skip_serializing_if = "String::is_empty")]
++        target: String,
++    },
+ }
+ 
+ /// Can a link from a (possibly untrusted) deck be opened outside it, by the slide show or by
+diff --git a/crates/drawingml/src/theme.rs b/crates/drawingml/src/theme.rs
+index bfe435b..0b9fabe 100644
+--- a/crates/drawingml/src/theme.rs
++++ b/crates/drawingml/src/theme.rs
+@@ -236,5 +236,5 @@ pub const NS_EXTRA_COLORS: &str = "urn:deckcraft:theme:extra-colors:1";
+ 
+ mod read;
+ mod write;
+-pub use read::read_theme;
+-pub use write::theme_xml;
++pub use read::{read_override_colors, read_theme};
++pub use write::{override_xml, theme_xml};
+diff --git a/crates/drawingml/src/theme/read.rs b/crates/drawingml/src/theme/read.rs
+index 0f4e4b2..0fc8221 100644
+--- a/crates/drawingml/src/theme/read.rs
++++ b/crates/drawingml/src/theme/read.rs
+@@ -29,27 +29,38 @@ fn font_set(e: Option<&El>) -> FontSet {
+     FontSet { latin: tf("latin"), ea: tf("ea"), cs: tf("cs"), latin_attrs: attrs("latin"), ea_attrs: attrs("ea"), cs_attrs: attrs("cs"), scripts }
+ }
+ 
++/// An `a:clrScheme`, over the colours `usual`. Those it writes as system colours go to `sys_colors` too.
++fn read_colors(cs: &El, usual: [Rgba; 12], sys_colors: &mut Vec<SysColor>) -> ColorScheme {
++    let mut scheme = ColorScheme::new(cs.attr_local("name").unwrap_or(""), usual);
++    for slot in SchemeSlot::THEME {
++        if let Some(c) = cs.child(Local(slot.xml_name())).and_then(dml::color) {
++            let rgb = match c.base {
++                ColorBase::Rgb { rgb } => rgb,
++                ColorBase::System { name, last } => {
++                    sys_colors.push(SysColor { slot, name, last });
++                    last
++                }
++                ColorBase::Preset { name } => crate::color::preset(&name).unwrap_or(Rgba::BLACK),
++                ColorBase::Scheme { .. } => continue,
++            };
++            scheme.set(slot, rgb);
++        }
++    }
++    extra_colors(cs, &mut scheme);
++    scheme
++}
++
++/// The colours a layout or slide has instead of its theme's (`a:themeOverride`).
++pub fn read_override_colors(root: &El) -> Option<ColorScheme> {
++    let usual = Theme::default().colors.colors;
++    root.child(Local("clrScheme")).filter(|_| root.is(Local("themeOverride"))).map(|cs| read_colors(cs, usual, &mut vec![]))
++}
++
+ pub fn read_theme(src: &mut dyn Source, root: &El) -> Theme {
+     let mut t = Theme { name: root.attr_local("name").unwrap_or("Theme").to_string(), ..Default::default() };
+     let Some(te) = root.child(Local("themeElements")) else { return t };
+     if let Some(cs) = te.child(Local("clrScheme")) {
+-        let mut scheme = ColorScheme::new(cs.attr_local("name").unwrap_or(""), t.colors.colors);
+-        for slot in SchemeSlot::THEME {
+-            if let Some(c) = cs.child(Local(slot.xml_name())).and_then(dml::color) {
+-                let rgb = match c.base {
+-                    ColorBase::Rgb { rgb } => rgb,
+-                    ColorBase::System { name, last } => {
+-                        t.sys_colors.push(SysColor { slot, name, last });
+-                        last
+-                    }
+-                    ColorBase::Preset { name } => crate::color::preset(&name).unwrap_or(Rgba::BLACK),
+-                    ColorBase::Scheme { .. } => continue,
+-                };
+-                scheme.set(slot, rgb);
+-            }
+-        }
+-        extra_colors(cs, &mut scheme);
+-        t.colors = scheme;
++        t.colors = read_colors(cs, t.colors.colors, &mut t.sys_colors);
+     }
+     if let Some(fs) = te.child(Local("fontScheme")) {
+         t.fonts = FontScheme {
+diff --git a/crates/drawingml/src/theme/write.rs b/crates/drawingml/src/theme/write.rs
+index bc46d59..851fbb2 100644
+--- a/crates/drawingml/src/theme/write.rs
++++ b/crates/drawingml/src/theme/write.rs
+@@ -2,7 +2,7 @@
+ 
+ use crate::color::{ColorScheme, Rgba, SchemeSlot};
+ use crate::style::{ColorRef, Effects, Fill};
+-use crate::theme::{FontSet, Theme, TypefaceAttrs, default_format};
++use crate::theme::{FontSet, SysColor, Theme, TypefaceAttrs, default_format};
+ 
+ use craft_xml::Writer;
+ 
+@@ -23,7 +23,8 @@ fn font_set(w: &mut Writer, tag: &str, f: &FontSet) {
+             .attr_opt("charset", a.charset.as_deref())
+             .empty();
+     };
+-    face(w, "a:latin", if f.latin.is_empty() { "Arial" } else { &f.latin }, &f.latin_attrs);
++    // An empty name is the theme that names no font: it stays so.
++    face(w, "a:latin", &f.latin, &f.latin_attrs);
+     face(w, "a:ea", &f.ea, &f.ea_attrs);
+     face(w, "a:cs", &f.cs, &f.cs_attrs);
+     for sf in &f.scripts {
+@@ -77,23 +78,36 @@ fn rows(w: &mut Writer, tints: &[Rgba]) {
+     w.close();
+ }
+ 
+-pub fn theme_xml(out: &mut dyn Sink, t: &Theme) -> Vec<u8> {
+-    let mut w = Writer::document();
+-    w.tag("a:theme").attr("xmlns:a", NS_A).attr("xmlns:r", NS_R).attr("name", if t.name.is_empty() { "Theme" } else { &t.name }).open();
+-    w.open("a:themeElements", &[]);
+-    w.tag("a:clrScheme").attr("name", if t.colors.name.is_empty() { &t.name } else { &t.colors.name }).open();
++fn color_scheme(w: &mut Writer, name: &str, colors: &ColorScheme, sys_colors: &[SysColor]) {
++    w.tag("a:clrScheme").attr("name", name).open();
+     for slot in SchemeSlot::THEME {
+         let tag = format!("a:{}", slot.xml_name());
+         w.open(&tag, &[]);
+-        let rgb = t.colors.get(slot);
+-        match t.sys_colors.iter().find(|s| s.slot == slot && s.last == rgb && crate::color::is_system_name(&s.name)) {
++        let rgb = colors.get(slot);
++        match sys_colors.iter().find(|s| s.slot == slot && s.last == rgb && crate::color::is_system_name(&s.name)) {
+             Some(s) => w.tag("a:sysClr").attr("val", &s.name).attr("lastClr", rgb.hex()).empty(),
+             None => w.tag("a:srgbClr").attr("val", rgb.hex()).empty(),
+         }
+         w.close();
+     }
+-    extra_colors(&mut w, &t.colors);
++    extra_colors(w, colors);
++    w.close();
++}
++
++/// The part that gives a layout or slide `colors` instead of its theme's.
++pub fn override_xml(colors: &ColorScheme) -> Vec<u8> {
++    let mut w = Writer::document();
++    w.tag("a:themeOverride").attr("xmlns:a", NS_A).open();
++    color_scheme(&mut w, &colors.name, colors, &[]);
+     w.close();
++    w.into_bytes()
++}
++
++pub fn theme_xml(out: &mut dyn Sink, t: &Theme) -> Vec<u8> {
++    let mut w = Writer::document();
++    w.tag("a:theme").attr("xmlns:a", NS_A).attr("xmlns:r", NS_R).attr("name", if t.name.is_empty() { "Theme" } else { &t.name }).open();
++    w.open("a:themeElements", &[]);
++    color_scheme(&mut w, if t.colors.name.is_empty() { &t.name } else { &t.colors.name }, &t.colors, &t.sys_colors);
+     w.tag("a:fontScheme").attr("name", if t.fonts.name.is_empty() { &t.name } else { &t.fonts.name }).open();
+     font_set(&mut w, "a:majorFont", &t.fonts.major);
+     font_set(&mut w, "a:minorFont", &t.fonts.minor);
+diff --git a/crates/drawingml/src/write.rs b/crates/drawingml/src/write.rs
+index 2b4d2a8..323be27 100644
+--- a/crates/drawingml/src/write.rs
++++ b/crates/drawingml/src/write.rs
+@@ -115,7 +115,8 @@ pub fn blip_fill(w: &mut Writer, out: &mut dyn Sink, tag: &str, pf: &PictureFill
+         || adj.clear_color.is_some()
+         || adj.bilevel.is_some()
+         || adj.alpha_inv
+-        || pf.artistic.is_some();
++        || pf.artistic.is_some()
++        || pf.layer.is_some();
+     let a = if linked { A::new().a("r:link", &rid) } else { A::new().a("r:embed", &rid) };
+     if has_kids {
+         w.tag("a:blip").list(a).open();
+@@ -150,30 +151,41 @@ pub fn blip_fill(w: &mut Writer, out: &mut dyn Sink, tag: &str, pf: &PictureFill
+         if adj.brightness != 0.0 || adj.contrast != 0.0 {
+             w.tag("a:lum").attr("bright", pct(adj.brightness.clamp(-1.0, 1.0))).attr("contrast", pct(adj.contrast.clamp(-1.0, 1.0))).empty();
+         }
+-        // Artistic effect: the blip is the processed picture; the original rides in an
+-        // `a14:imgLayer` with the effect's name, as PowerPoint writes it.
+-        if let Some(art) = &pf.artistic
+-            && art.effect.starts_with("artistic")
+-            && art.effect.chars().all(|c| c.is_ascii_alphanumeric())
+-            && let Some(orig) = out.media_rel(art.original, "image")
+-        {
++        // The blip is the processed picture; the original rides in an `a14:imgLayer` with the
++        // effects, as PowerPoint writes it.
++        let art = pf.artistic.as_ref().filter(|a| a.effect.starts_with("artistic") && a.effect.chars().all(|c| c.is_ascii_alphanumeric()));
++        // The effects as they came, while they are still what made this picture.
++        let kept = pf.layer.as_deref().filter(|l| l.made == pf.media && art.is_none_or(|a| a.original == l.original));
++        let kept = kept.and_then(|l| valid_effects(&l.effects).map(|(xml, artistic)| (l.original, xml, artistic)));
++        let layer = match (art, kept) {
++            (art, Some((original, xml, artistic))) if artistic.as_deref() == art.map(|a| a.effect.as_str()) => Some((original, xml.to_string())),
++            (Some(a), _) => Some((a.original, format!("<a14:imgEffect><a14:{}/></a14:imgEffect>", a.effect))),
++            _ => None,
++        };
++        let layer = layer.and_then(|(original, xml)| {
++            let photo = out.media_name(original).is_some_and(|n| n.to_ascii_lowercase().ends_with(".wdp"));
++            Some((out.media_rel(original, if photo { RT_HD_PHOTO } else { "image" })?, xml))
++        });
++        let svg = pf.svg.and_then(|id| out.media_rel(id, "image"));
++        let extended = layer.is_some() || svg.is_some();
++        if extended {
+             w.open("a:extLst", &[]);
++        }
++        if let Some((orig, xml)) = layer {
+             w.tag("a:ext").attr("uri", "{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}").open();
+             w.tag("a14:imgProps").attr("xmlns:a14", crate::ns::NS_A14).open();
+             w.tag("a14:imgLayer").attr("r:embed", &orig).open();
+-            w.open("a14:imgEffect", &[]);
+-            w.empty(&format!("a14:{}", art.effect), &[]);
+-            w.close();
+-            w.close();
++            w.raw(&xml);
+             w.close();
+             w.close();
+             w.close();
+         }
+-        if let Some(svg) = pf.svg.and_then(|id| out.media_rel(id, "image")) {
+-            w.open("a:extLst", &[]);
++        if let Some(svg) = svg {
+             w.tag("a:ext").attr("uri", "{96DAC541-7B7A-43D3-8B79-37D633B846F1}").open();
+             w.tag("asvg:svgBlip").attr("xmlns:asvg", "http://schemas.microsoft.com/office/drawing/2016/SVG/main").attr("r:embed", &svg).empty();
+             w.close();
++        }
++        if extended {
+             w.close();
+         }
+         w.close();
+@@ -462,6 +474,10 @@ pub fn hyperlink(w: &mut Writer, out: &mut dyn Sink, tag: &str, h: &Hyperlink) {
+         }
+         Action::PlayMedia => (String::new(), Some("ppaction://media".into())),
+         Action::NoAction => (String::new(), Some("ppaction://noaction".into())),
++        Action::Other { action, target } => {
++            let rid = if target.is_empty() { String::new() } else { out.rel("hyperlink", target, true) };
++            (rid, Some(action.clone()))
++        }
+     };
+     let attrs = A::new()
+         .a("r:id", rid)
+@@ -497,6 +513,23 @@ fn sound_label(name: &str) -> String {
+     if label.is_empty() { "sound.wav".into() } else { label }
+ }
+ 
++/// The relationship to a picture's original in the format PowerPoint keeps it.
++const RT_HD_PHOTO: &str = "http://schemas.microsoft.com/office/2007/relationships/hdphoto";
++
++/// The `a14:imgEffect` elements in `raw` if they can go in another part as they are, and the name of
++/// the artistic effect among them.
++pub(crate) fn valid_effects(raw: &str) -> Option<(&str, Option<String>)> {
++    if raw.is_empty() || raw.len() > 64 * 1024 {
++        return None;
++    }
++    let wrap = format!("<r xmlns:a14=\"{}\">{raw}</r>", crate::ns::NS_A14);
++    let doc = crate::xmlx::parse(wrap.as_bytes()).ok()?;
++    let ours = |e: &craft_xml::El| e.prefix() == "a14" && !crate::xmlx::has_rel_refs(e);
++    let whole = doc.elements().count() == doc.children.len() && doc.elements().all(|e| e.local() == "imgEffect" && ours(e) && e.elements().all(ours));
++    let artistic = doc.elements().flat_map(|e| e.elements()).map(|e| e.local().to_string()).find(|n| n.starts_with("artistic"));
++    whole.then_some((raw, artistic))
++}
++
+ /// Validate an unmodelled 3-D fragment (`a:scene3d`, `a:sp3d`, `a:flatTx`) before writing raw XML.
+ pub fn valid_raw3d<'a>(raw: &'a str, allowed: &[&str]) -> Option<&'a str> {
+     if raw.is_empty() || raw.len() > 64 * 1024 {
+diff --git a/crates/drawingml/src/xmlx.rs b/crates/drawingml/src/xmlx.rs
+index ccc8a90..e59f214 100644
+--- a/crates/drawingml/src/xmlx.rs
++++ b/crates/drawingml/src/xmlx.rs
+@@ -237,9 +237,13 @@ pub fn has_rel_refs(el: &El) -> bool {
+ }
+ 
+ /// Namespace prefixes whose `mc:Choice` content the readers understand.
+-pub const SUPPORTED_MC: [&str; 10] = ["p14", "p15", "p159", "a14", "a16", "p1510", "a15", "c14", "p188", "cx1"];
++pub const SUPPORTED_MC: [&str; 11] = ["p14", "p15", "p159", "a14", "a16", "p1510", "a15", "c14", "p188", "cx1", "cx2"];
+ 
+-/// An Office 2016 chart sits in a `cx1` choice; it is taken only when the choice holds a
++/// The prefixes of the Office 2016 charts we draw: `cx1` for most and `cx2` for funnels. A map
++/// (`cx4`) keeps its fallback picture.
++const CHARTEX_MC: [&str; 2] = ["cx1", "cx2"];
++
++/// An Office 2016 chart sits in a [`CHARTEX_MC`] choice; it is taken only when the choice holds a
+ /// `chartex` graphic (the fallback is a picture or "this chart isn't available" text).
+ fn chartex_readable(ch: &El) -> bool {
+     ch.find_all(Local("graphicData")).any(|g| g.attr_local("uri").is_some_and(|u| u.ends_with("/chartex")))
+@@ -289,7 +293,8 @@ fn append_mc(mut ac_el: El, out: &mut Vec<Node>, depth: usize, keep: &dyn Fn(&El
+         }
+         let requires = ch.attr_local("Requires").unwrap_or("");
+         let req_ok = requires.split_whitespace().all(|r| SUPPORTED_MC.contains(&r));
+-        let modelled = !ch.elements().any(|e| e.is(Local("contentPart"))) && (!requires.contains("cx1") || chartex_readable(ch));
++        let modelled = !ch.elements().any(|e| e.is(Local("contentPart")))
++            && (!requires.split_whitespace().any(|r| CHARTEX_MC.contains(&r)) || chartex_readable(ch));
+         req_ok && modelled
+     });
+     let index = choice.or_else(|| ac_el.children.iter().position(|node| matches!(node, Node::El(e) if e.is(Local("Fallback")))));
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+index c0d674f..ceb5310 100644
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -457,6 +457,28 @@ pub enum ShapeKind {
+     },
+ }
+ 
++/// The locks an object can have (`a:spLocks` and the like), by their bit in [`Shape::kept_locks`].
++pub const LOCKS: [&str; 14] = [
++    "noGrp",
++    "noUngrp",
++    "noSelect",
++    "noDrilldown",
++    "noRot",
++    "noChangeAspect",
++    "noMove",
++    "noResize",
++    "noEditPoints",
++    "noAdjustHandles",
++    "noChangeArrowheads",
++    "noChangeShapeType",
++    "noTextEdit",
++    "noCrop",
++];
++
++fn no_locks(bits: &u16) -> bool {
++    *bits == 0
++}
++
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ #[serde(default, rename_all = "camelCase")]
+ pub struct Shape {
+@@ -475,6 +497,10 @@ pub struct Shape {
+     pub text: Option<TextBody>,
+     pub hidden: bool,
+     pub locked: bool,
++    /// Locks of the file that are not all of Lock (`noChangeAspect` alone…): bit _n_ is the _n_th
++    /// of `LOCKS`.
++    #[serde(default, skip_serializing_if = "no_locks")]
++    pub kept_locks: u16,
+     /// Text box (`txBox="1"`): no fill, autosize, wrap off by default.
+     pub text_box: bool,
+     /// Alt text.
+@@ -521,6 +547,7 @@ impl Default for Shape {
+             text: None,
+             hidden: false,
+             locked: false,
++            kept_locks: 0,
+             text_box: false,
+             descr: String::new(),
+             title: String::new(),
+@@ -744,6 +771,9 @@ pub struct Slide {
+     /// the layout.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub color_map: Option<Vec<(String, String)>>,
++    /// The colours of a `themeOverride`, used instead of the theme's.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub theme_colors: Option<craft_drawingml::color::ColorScheme>,
+     /// Add-in tags (`p:custDataLst` → `ppt/tags/tagN.xml`): name/value pairs kept for round trip.
+     #[serde(skip_serializing_if = "Vec::is_empty")]
+     pub tags: Vec<(String, String)>,
+@@ -819,6 +849,7 @@ impl Default for Slide {
+             notes_page: None,
+             comments: vec![],
+             color_map: None,
++            theme_colors: None,
+             tags: vec![],
+             raw_ext: None,
+         }
+@@ -913,6 +944,20 @@ pub struct Layout {
+     /// (dark "section" layouts map `bg1` to `dk1`); None follows the master.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub color_map: Option<Vec<(String, String)>>,
++    /// The colours of a `themeOverride`, used instead of the theme's.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub theme_colors: Option<craft_drawingml::color::ColorScheme>,
++    /// The transition a new slide starts with.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub transition: Option<Transition>,
++    /// Its shapes' effects, which play on every slide before the slide's own.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub animations: Vec<Animation>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub timing: Option<KeptTiming>,
++    /// `p:hf`: which of the date, footer and number a new slide gets.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub header_footer: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub raw_ext: Option<String>,
+ }
+@@ -948,6 +993,17 @@ pub struct Master {
+     /// `bg1`→`lt1` etc. Default mapping when empty.
+     pub color_map: Vec<(String, String)>,
+     pub preserve: bool,
++    /// The transition a new slide starts with.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub transition: Option<Transition>,
++    /// Its shapes' effects, which play on every slide before the slide's own.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub animations: Vec<Animation>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub timing: Option<KeptTiming>,
++    /// `p:hf`: which of the date, footer and number a new slide gets.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub header_footer: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub raw_ext: Option<String>,
+ }
+@@ -1176,6 +1232,9 @@ pub struct Presentation {
+     /// Drawing guides (View › Guides), shared by every slide (`p:guideLst` in viewProps).
+     #[serde(skip_serializing_if = "Vec::is_empty")]
+     pub guides: Vec<DrawGuide>,
++    /// Settings of the presentation nothing here uses (`autoCompressPictures`, `rtl`…), as the file has them.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub settings: Vec<(String, String)>,
+     /// Unmodelled presentation-level XML kept for round-trip.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub raw_ext: Option<String>,
+@@ -1216,6 +1275,7 @@ impl Default for Presentation {
+             tags: vec![],
+             kept_parts: vec![],
+             guides: vec![],
++            settings: vec![],
+             raw_ext: None,
+         }
+     }
+diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
+index 6374ff0..f501959 100644
+--- a/crates/pptx/src/read.rs
++++ b/crates/pptx/src/read.rs
+@@ -2,6 +2,7 @@
+ 
+ pub(crate) mod chart;
+ mod diagram;
++mod legacy;
+ mod shapes;
+ pub(crate) mod timing;
+ 
+@@ -37,6 +38,8 @@ pub struct Imp<'a> {
+     pub table_style_ids: Vec<String>,
+     /// Per legacy VML drawing part: shape id → preview picture part (see `shapes::vml_preview`).
+     pub vml_previews: HashMap<String, HashMap<String, String>>,
++    /// The part with the fonts of the texts of diagrams of PowerPoint 2003 and before.
++    pub old_text_info: Option<craft_opc::Rel>,
+     /// Aggregate byte count of retained chart sidecars across the presentation.
+     pub kept_sidecar_bytes: usize,
+     /// Data slots of the charts decoded so far (see `MAX_PRESENTATION_CHART_POINTS`).
+@@ -84,6 +87,7 @@ impl<'a> Imp<'a> {
+             custom_show_names: HashMap::new(),
+             table_style_ids: Vec::new(),
+             vml_previews: HashMap::new(),
++            old_text_info: None,
+             kept_sidecar_bytes: 0,
+             chart_points: 0,
+             chart_points_cap,
+@@ -384,7 +388,7 @@ fn load(pkg: &Package, name: &str) -> Option<Doc> {
+     // understood), so the shape reader can keep it and its fallback picture.
+     xmlx::resolve_mc_keeping(&mut d.root, &|ac| {
+         let picture = ac.child(Local("Fallback")).is_some_and(|f| f.child(Local("pic")).is_some());
+-        ac.children(Local("Choice")).any(|ch| choice_has_content(ch, &rels, picture))
++        ac.children(Local("Choice")).any(|ch| choice_has_content(ch, &rels, picture) || (picture && shapes::is_zoom(ch)))
+     });
+     Some(d)
+ }
+@@ -500,6 +504,7 @@ fn import_report_with_chart_points(
+     let (docs, max_id) = load_part_docs(&pkg, &master_paths, &slide_entries);
+ 
+     let mut imp = Imp::new(&pkg, defaults, max_id.max(1), chart_points_cap);
++    imp.old_text_info = pres_part.rels.first("legacyDocTextInfo").filter(|r| !r.external).cloned();
+     // Slide ids first so hyperlinks anywhere can point at slides.
+     let slide_ids = register_slides(&mut imp, &docs, &slide_entries, &mut lost_slides);
+     read_custom_show_names(&mut imp, pres_el);
+@@ -524,6 +529,9 @@ fn import_report_with_chart_points(
+     default_text_anchor(&mut p);
+     p.header_footer = header_footer(&p);
+     p.embedded_fonts = read_embedded_fonts(&mut imp, &pres_part, pres_el);
++    if imp.drawn.cut() {
++        imp.warn("some SmartArt or text over a chart is too large to show in full; a save keeps all of it".into());
++    }
+     p.media = std::mem::take(&mut imp.media);
+     p.next_id = imp.next;
+     p.fix_next_id();
+@@ -642,6 +650,7 @@ fn read_presentation_settings(imp: &mut Imp, p: &mut Presentation, pres_part: &P
+     }
+     p.first_slide_number = pres_el.attr_local("firstSlideNum").and_then(value::to_u32_lossy).unwrap_or(1).min(9999);
+     p.save_subset_fonts = pres_el.attr_local("saveSubsetFonts").and_then(value::to_bool).unwrap_or(false);
++    p.settings = SETTINGS.iter().filter_map(|k| Some((k.to_string(), pres_el.attr_local(k)?.to_string()))).collect();
+     if let Some(dts) = pres_el.child(Local("defaultTextStyle")) {
+         p.default_text_style = dml::list_style(&mut Src(imp, pres_part), dts);
+     }
+@@ -720,6 +729,18 @@ fn slide_notes(imp: &mut Imp, part: &Part, owned: &mut HashSet<String>) -> Optio
+     Some(read_notes(imp, &np, &nd.root))
+ }
+ 
++/// The attributes of `p:presentation` that are kept as they are: see [`Presentation::settings`].
++pub(crate) const SETTINGS: [&str; 8] = [
++    "serverZoom",
++    "showSpecialPlsOnTitleSld",
++    "rtl",
++    "removePersonalInfoOnSave",
++    "compatMode",
++    "strictFirstAndLastChars",
++    "autoCompressPictures",
++    "bookmarkIdSeed",
++];
++
+ /// Comments. A modern part and the legacy part can describe the same threads (PowerPoint
+ /// writes both): the modern one wins, its flattened legacy copy is skipped.
+ /// Each comments part is read once, for the first slide that names it.
+@@ -1189,14 +1210,15 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
+     if let Some(cm) = root.child(Local("clrMap")) {
+         m.color_map = color_map(cm);
+     }
++    let mut ctx = shapes::IdCtx::default();
+     if let Some(csld) = root.child(Local("cSld")) {
+         m.name = csld.attr_local("name").unwrap_or("").to_string();
+         m.background = background(imp, &part, csld);
+         if let Some(tree) = csld.child(Local("spTree")) {
+-            let mut ctx = shapes::IdCtx::default();
+             m.shapes = shapes::sp_tree(imp, &part, &mut ctx, tree, 0);
+         }
+     }
++    (m.transition, m.animations, m.timing, m.header_footer) = behaviour(imp, &part, &ctx, root, &m.shapes);
+     if m.name.is_empty() {
+         m.name = m.theme.name.clone();
+     }
+@@ -1249,6 +1271,19 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
+     m
+ }
+ 
++/// What a master or layout does in a show: its transition, its shapes' effects and its `p:hf`.
++type Behaviour = (Option<crate::anim::Transition>, Vec<crate::anim::Animation>, Option<crate::KeptTiming>, Option<String>);
++
++fn behaviour(imp: &mut Imp, part: &Part, ctx: &shapes::IdCtx, root: &El, shapes: &[crate::Shape]) -> Behaviour {
++    let transition = root.child(Local("transition")).and_then(|t| timing::transition(imp, part, t));
++    // PowerPoint leaves an empty tree in most of them.
++    let tree = root.child(Local("timing")).filter(|t| t.find_all(Local("cTn")).nth(1).is_some());
++    let animations = tree.map(|t| timing::animations(ctx, t, shapes)).unwrap_or_default();
++    let kept = tree.and_then(|t| timing::keep(imp, part, ctx, t));
++    let hf = root.child(Local("hf")).filter(|e| !has_rel_refs(e)).map(|e| part.keep(e));
++    (transition, animations, kept, hf)
++}
++
+ fn read_layout(imp: &mut Imp, part: &Part, doc: &Doc) -> Layout {
+     let root = &doc.root;
+     let mut l = Layout {
+@@ -1258,15 +1293,17 @@ fn read_layout(imp: &mut Imp, part: &Part, doc: &Doc) -> Layout {
+         preserve: root.attr_local("preserve").and_then(value::to_bool).unwrap_or(false),
+         ..Default::default()
+     };
++    let mut ctx = shapes::IdCtx::default();
+     if let Some(csld) = root.child(Local("cSld")) {
+         l.name = csld.attr_local("name").unwrap_or("").to_string();
+         l.background = background(imp, part, csld);
+         if let Some(tree) = csld.child(Local("spTree")) {
+-            let mut ctx = shapes::IdCtx::default();
+             l.shapes = shapes::sp_tree(imp, part, &mut ctx, tree, 0);
+         }
+     }
++    (l.transition, l.animations, l.timing, l.header_footer) = behaviour(imp, part, &ctx, root, &l.shapes);
+     l.color_map = color_map_override(root);
++    l.theme_colors = theme_override(imp, part);
+     if let Some(ext) = root.child(Local("extLst")).filter(|e| !has_rel_refs(e)) {
+         l.raw_ext = Some(ext.elements().map(|e| part.keep(e)).collect());
+     }
+@@ -1278,6 +1315,14 @@ fn color_map_override(root: &El) -> Option<Vec<(String, String)>> {
+     root.child(Local("clrMapOvr"))?.child(Local("overrideClrMapping")).map(color_map)
+ }
+ 
++/// The colours a layout or slide has instead of its theme's.
++fn theme_override(imp: &Imp, part: &Part) -> Option<craft_drawingml::color::ColorScheme> {
++    let rel = part.rels.first("themeOverride").filter(|r| !r.external)?;
++    // A colour scheme is a few KB; any number of slides can point at one part.
++    imp.pkg.get(&rel.target).filter(|b| b.len() <= 256 * 1024)?;
++    craft_drawingml::theme::read_override_colors(&imp.pkg.xml(&rel.target)?.root)
++}
++
+ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: LayoutId) -> Slide {
+     let root = &doc.root;
+     let mut s = Slide {
+@@ -1286,6 +1331,7 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
+         hidden: root.attr_local("show").and_then(value::to_bool) == Some(false),
+         show_master_shapes: root.attr_local("showMasterSp").and_then(value::to_bool).unwrap_or(true),
+         color_map: color_map_override(root),
++        theme_colors: theme_override(imp, part),
+         ..Default::default()
+     };
+     let mut ctx = shapes::IdCtx::default();
+@@ -1324,6 +1370,8 @@ fn read_notes(imp: &mut Imp, part: &Part, root: &El) -> (TextBody, NotesPage) {
+     if let Some(csld) = root.child(Local("cSld")) {
+         page.background = background(imp, part, csld);
+         if let Some(tree) = csld.child(Local("spTree")) {
++            // The ids a shape without one gets come after those of this page.
++            max_cnvpr(tree, &mut imp.next);
+             page.shapes = shapes::sp_tree(imp, part, &mut shapes::IdCtx::default(), tree, 0);
+         }
+     }
+diff --git a/crates/pptx/src/read/diagram.rs b/crates/pptx/src/read/diagram.rs
+index 902e84a..97c2601 100644
+--- a/crates/pptx/src/read/diagram.rs
++++ b/crates/pptx/src/read/diagram.rs
+@@ -38,28 +38,42 @@ pub struct Room {
+     looks: Cell<usize>,
+     copied: Cell<usize>,
+     text: Cell<usize>,
++    cut: Cell<bool>,
+ }
+ 
+ impl Default for Room {
+     fn default() -> Self {
+-        Room { looks: Cell::new(MAX_LOOKED_AT), copied: Cell::new(MAX_COPIED), text: Cell::new(MAX_SHOWN) }
++        Room { looks: Cell::new(MAX_LOOKED_AT), copied: Cell::new(MAX_COPIED), text: Cell::new(MAX_SHOWN), cut: Cell::new(false) }
+     }
+ }
+ 
+ impl Room {
++    /// Has something been left out for want of room?
++    pub fn cut(&self) -> bool {
++        self.cut.get()
++    }
+     /// Take from `left` what `count` needs; when it needs more, nothing is left after it.
+-    fn take(left: &Cell<usize>, count: impl FnOnce(usize) -> Option<usize>) -> bool {
++    fn take(&self, left: &Cell<usize>, count: impl FnOnce(usize) -> Option<usize>) -> bool {
+         let rest = count(left.get());
+         left.set(rest.unwrap_or(0));
++        self.cut.set(self.cut.get() || rest.is_none());
+         rest.is_some()
+     }
+     /// Is there room to copy `e` into a drawing?
+     fn copy(&self, e: &El) -> bool {
+-        Room::take(&self.copied, |left| weigh(e, left))
++        self.take(&self.copied, |left| weigh(e, left))
++    }
++    /// Is there room to parse `len` bytes that are only for a drawing?
++    pub fn parse(&self, len: usize) -> bool {
++        self.take(&self.copied, |left| left.checked_sub(len))
++    }
++    /// Is there room to show a text of `len` bytes?
++    pub fn show_bytes(&self, len: usize) -> bool {
++        self.take(&self.text, |left| left.checked_sub(len))
+     }
+     /// Is there room to show the text in `e`?
+     pub fn show(&self, e: &El) -> bool {
+-        Room::take(&self.text, |left| spell(e, left))
++        self.take(&self.text, |left| spell(e, left))
+     }
+ }
+ 
+@@ -527,7 +541,7 @@ impl<'a> Layout<'a> {
+             return None;
+         }
+         for e in body.elements() {
+-            if !Room::take(&self.room.looks, |left| left.checked_sub(1)) {
++            if !self.room.take(&self.room.looks, |left| left.checked_sub(1)) {
+                 return None;
+             }
+             let found = match e.local() {
+diff --git a/crates/pptx/src/read/diagram/shape.rs b/crates/pptx/src/read/diagram/shape.rs
+index 2ba3484..2d4a487 100644
+--- a/crates/pptx/src/read/diagram/shape.rs
++++ b/crates/pptx/src/read/diagram/shape.rs
+@@ -70,8 +70,11 @@ pub fn tree(data: &El, layout: &El, colours: Option<&El>, styles: Option<&El>, (
+         if let Some(ln) = data.child(Local("whole")).and_then(|w| w.child(Local("ln"))) {
+             pr.push(ln.clone());
+         }
+-        out.push(sp().with_child(pr));
+-        level.push(false);
++        let s = sp().with_child(pr);
++        if room.copy(&s) {
++            out.push(s);
++            level.push(false);
++        }
+     }
+     for d in shapes {
+         let s = shape(&d, colours, styles);
+diff --git a/crates/pptx/src/read/diagram/tests.rs b/crates/pptx/src/read/diagram/tests.rs
+index 770edf3..841e14d 100644
+--- a/crates/pptx/src/read/diagram/tests.rs
++++ b/crates/pptx/src/read/diagram/tests.rs
+@@ -255,3 +255,19 @@ fn copies_of_one_text_are_limited() {
+     assert_eq!(shown(), 1, "2 MB in all, a little of it for the elements");
+     assert_eq!(shown(), 0, "for all the diagrams together");
+ }
++
++#[test]
++fn copies_of_one_background_are_limited() {
++    let lo = layout(&format!(r#"<dgm:alg type="lin"/><dgm:shape/>{BOX}"#));
++    let mut d = data(&["A"], &ROW[..2]);
++    d.push(parse(&format!(r#"<dgm:bg {D}><a:pattFill prst="{}"/></dgm:bg>"#, "x".repeat(10 << 20))));
++    let room = Room::default();
++    let shapes = || {
++        let (out, level) = tree(&d, &lo, None, None, (100.0, 100.0), &room);
++        assert_eq!(out.elements().count(), level.len());
++        level.len()
++    };
++    assert_eq!((0..3).map(|_| shapes()).collect::<Vec<_>>(), [2, 2, 2]);
++    assert!(!room.cut());
++    assert_eq!((shapes(), room.cut()), (0, true));
++}
+diff --git a/crates/pptx/src/read/legacy.rs b/crates/pptx/src/read/legacy.rs
+new file mode 100644
+index 0000000..a98f965
+--- /dev/null
++++ b/crates/pptx/src/read/legacy.rs
+@@ -0,0 +1,635 @@
++//! Draws the diagrams of PowerPoint 2003 and before (organisation charts, cycles, radial, pyramid,
++//! Venn and target diagrams). Later versions keep one as a VML drawing (`com:legacyDrawing`) whose
++//! texts are records of the old binary format, one part each.
++
++use craft_drawingml::Xfrm;
++use craft_drawingml::color::{ColorTransform, Rgba, SchemeSlot};
++use craft_drawingml::custgeom::CustomPath;
++use craft_xml::{El, Local};
++
++use super::Imp;
++use crate::style::{ColorRef, Dash, Fill, Gradient, GradientShape, GradientStop, Line, LineEnd};
++use crate::text::{Align, Anchor, AutoFit, BodyProps, ParaProps, Paragraph, Run, RunKind, RunProps, TextBody};
++use crate::{Geom, Shape, ShapeKind};
++
++/// Most shapes drawn of one diagram.
++const MAX_SHAPES: usize = 5000;
++/// The side of the box VML draws its shape types in.
++const SIDE: f64 = 21600.0;
++
++/// The names of the fonts the texts give by number, from the part they are all kept in.
++fn fonts(bytes: &[u8]) -> Vec<String> {
++    let mut out: Vec<String> = vec![];
++    let mut open = vec![Bytes(bytes)];
++    while let Some(records) = open.last_mut() {
++        match records.record() {
++            Some((TEXT_INFO | ENVIRONMENT | FONT_COLLECTION, inside)) if open.len() < 5 => open.push(Bytes(inside)),
++            Some((FONT_ENTITY, data)) if out.len() < 1000 => {
++                let name = data.as_chunks::<2>().0.iter().take(32).map(|c| u16::from_le_bytes(*c)).take_while(|c| *c != 0);
++                out.push(char::decode_utf16(name).flatten().collect());
++            }
++            Some(_) => {}
++            None => drop(open.pop()),
++        }
++    }
++    out
++}
++
++/// The diagram `spid` of the VML drawing `vml`, as a group in the place of `frame`.
++pub fn drawing(imp: &mut Imp, vml: &str, spid: &str, frame: &Shape) -> Option<Shape> {
++    let place = frame.xfrm?;
++    if !imp.drawn.parse(imp.pkg.get(vml)?.len()) {
++        return None;
++    }
++    let doc = imp.pkg.xml(vml)?;
++    let group = doc.root.elements().find(|e| e.local() == "group" && (attr(e, "o:spid") == Some(spid) || attr(e, "id") == Some(spid)))?;
++    let (x, y) = pair(attr(group, "coordorigin").unwrap_or("0,0"))?;
++    let (w, h) = pair(attr(group, "coordsize").unwrap_or("1000,1000"))?;
++    if w <= 0.0 || h <= 0.0 {
++        return None;
++    }
++    let map = Map { x, y, sx: place.w / w, sy: place.h / h };
++    let size = group.child(Local("diagram")).and_then(|d| attr(d, "dgmfontsize")).and_then(|s| s.parse().ok()).filter(|s| (1.0..=4000.0).contains(s));
++    let rels = imp.pkg.rels(vml);
++    let names =
++        imp.old_text_info.as_ref().and_then(|r| imp.pkg.get(&r.target)).filter(|b| imp.drawn.show_bytes(b.len())).map(fonts).unwrap_or_default();
++    let mut children = vec![];
++    for e in group.elements().take(MAX_SHAPES) {
++        let Some(mut s) = shape(e, &map) else { continue };
++        let text = e
++            .child(Local("textdata"))
++            .and_then(|t| attr(t, "id"))
++            .and_then(|id| rels.by_id(id))
++            .filter(|r| !r.external)
++            .and_then(|r| imp.pkg.get(&r.target))
++            .filter(|b| imp.drawn.show_bytes(b.len()));
++        if let Some(bytes) = text {
++            s.text = text_body(e, bytes, size.unwrap_or(18.0), &names);
++        }
++        children.push(s);
++    }
++    if children.is_empty() {
++        return None;
++    }
++    let kind = ShapeKind::Group { children, child: Xfrm::new(0.0, 0.0, place.w, place.h) };
++    Some(Shape { name: frame.name.clone(), xfrm: frame.xfrm, kind, ..Default::default() })
++}
++
++/// An attribute's value, `None` when it is empty.
++fn attr<'a>(e: &'a El, name: &str) -> Option<&'a str> {
++    e.attr_local(name).map(str::trim).filter(|v| !v.is_empty())
++}
++
++fn pair(v: &str) -> Option<(f64, f64)> {
++    let (a, b) = v.split_once(',')?;
++    Some((number(a)?, number(b)?))
++}
++
++fn number(v: &str) -> Option<f64> {
++    v.trim().parse::<f64>().ok().filter(|n| n.is_finite())
++}
++
++/// A number that `f` or `fd` after it says is in 65536ths.
++fn fixed(v: &str) -> Option<f64> {
++    match v.trim().trim_end_matches('d').strip_suffix('f') {
++        Some(n) => number(n).map(|n| n / 65536.0),
++        None => match v.trim().strip_suffix('%') {
++            Some(n) => number(n).map(|n| n / 100.0),
++            None => number(v),
++        },
++    }
++}
++
++/// A length in points. One without a unit is in EMU.
++fn length(v: &str) -> Option<f64> {
++    let v = v.trim();
++    let at = v.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(v.len());
++    let (n, unit) = v.split_at(at);
++    let per = match unit {
++        "pt" => 1.0,
++        "px" => 0.75,
++        "in" => 72.0,
++        "cm" => 72.0 / 2.54,
++        "mm" => 72.0 / 25.4,
++        "" | "emu" => 1.0 / 12700.0,
++        _ => return None,
++    };
++    number(n).map(|n| n * per)
++}
++
++/// The declaration `name` of a shape's `style`.
++fn style<'a>(e: &'a El, name: &str) -> Option<&'a str> {
++    let all = attr(e, "style")?.split(';');
++    all.filter_map(|d| d.split_once(':')).find(|(k, _)| k.trim() == name).map(|(_, v)| v.trim())
++}
++
++/// From the units of the group to points in the frame.
++struct Map {
++    x: f64,
++    y: f64,
++    sx: f64,
++    sy: f64,
++}
++
++impl Map {
++    fn place(&self, x: f64, y: f64, w: f64, h: f64) -> Xfrm {
++        Xfrm::new((x - self.x) * self.sx, (y - self.y) * self.sy, w * self.sx, h * self.sy)
++    }
++}
++
++fn shape(e: &El, map: &Map) -> Option<Shape> {
++    let adj: Vec<Option<f64>> = attr(e, "adj").map(|a| a.split(',').map(number).collect()).unwrap_or_default();
++    let adj = |i: usize, usual: f64| adj.get(i).copied().flatten().unwrap_or(usual);
++    let mut xfrm = if e.local() == "line" {
++        let ((x1, y1), (x2, y2)) = (pair(attr(e, "from")?)?, pair(attr(e, "to")?)?);
++        let mut x = map.place(x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs());
++        let flip = style(e, "flip").unwrap_or("");
++        (x.flip_h, x.flip_v) = ((x2 < x1) != flip.contains('x'), (y2 < y1) != flip.contains('y'));
++        x
++    } else {
++        let side = |name| style(e, name).and_then(number);
++        let mut x = map.place(side("left")?, side("top")?, side("width")?.max(0.0), side("height")?.max(0.0));
++        let flip = style(e, "flip").unwrap_or("");
++        (x.flip_h, x.flip_v) = (flip.contains('x'), flip.contains('y'));
++        x.rot = style(e, "rotation").and_then(fixed).unwrap_or(0.0).rem_euclid(360.0);
++        if (45.0..135.0).contains(&(x.rot % 180.0)) {
++            // On its side, its width goes down the group and its height across.
++            let (cx, cy) = (x.x + x.w / 2.0, x.y + x.h / 2.0);
++            (x.w, x.h) = (x.w / map.sx * map.sy, x.h / map.sy * map.sx);
++            (x.x, x.y) = (cx - x.w / 2.0, cy - x.h / 2.0);
++        }
++        x
++    };
++    let preset = |name: &str, adj: Vec<f64>| Geom::Preset { name: name.into(), adj };
++    let share = |v: f64| v / SIDE * 100_000.0;
++    let mut open = false;
++    let geom = match e.local() {
++        "rect" => preset("rect", vec![]),
++        "roundrect" => preset("roundRect", vec![attr(e, "arcsize").and_then(fixed).unwrap_or(0.2).clamp(0.0, 0.5) * 100_000.0]),
++        "oval" => preset("ellipse", vec![]),
++        "line" => {
++            open = true;
++            preset("line", vec![])
++        }
++        "shape" => {
++            let kind: u32 = attr(e, "type")?.rsplit_once("_t")?.1.parse().ok()?;
++            open = matches!(kind, 20 | 32..=40);
++            match kind {
++                1 | 202 => preset("rect", vec![]),
++                2 => preset("roundRect", vec![]),
++                3 => preset("ellipse", vec![]),
++                4 => preset("diamond", vec![]),
++                5 => preset("triangle", vec![share(adj(0, 10800.0))]),
++                8 => {
++                    // The layers of a pyramid are upside down, but not their text.
++                    let up = std::mem::take(&mut xfrm.flip_v);
++                    trapezoid(adj(0, 5400.0).clamp(0.0, SIDE / 2.0), up)
++                }
++                13 => preset("rightArrow", vec![]),
++                20 | 32 => preset("line", vec![]),
++                23 => preset("donut", vec![share(adj(0, 5400.0).clamp(0.0, SIDE / 2.0))]),
++                33 => preset("bentConnector2", vec![]),
++                34 => preset("bentConnector3", vec![share(adj(0, 10800.0))]),
++                37 => preset("curvedConnector2", vec![]),
++                38 => preset("curvedConnector3", vec![share(adj(0, 10800.0))]),
++                84 => preset("bevel", vec![share(adj(0, 2700.0))]),
++                99 => round_arrow(adj(0, -11_796_480.0), adj(1, 0.0), adj(2, 5400.0)),
++                185 => preset("bracketPair", vec![share(adj(0, 3600.0))]),
++                // The first one, a picture frame, is the diagram's own place: it shows nothing.
++                75 => return None,
++                // What another shape says matters more than its outline.
++                _ if e.child(Local("textdata")).is_some() => preset("rect", vec![]),
++                _ => return None,
++            }
++        }
++        _ => return None,
++    };
++    if !xfrm.is_finite() {
++        xfrm = Xfrm::default();
++    }
++    Some(Shape {
++        xfrm: Some(xfrm),
++        geom,
++        fill: Some(if open || off(e, "filled") { Fill::None } else { fill(e) }),
++        line: Some(if off(e, "stroked") { Line::none() } else { line(e) }),
++        ..Default::default()
++    })
++}
++
++/// Wider at the top, as VML has it, unless it is turned `up`.
++fn trapezoid(adj: f64, up: bool) -> Geom {
++    let (wide, narrow) = if up { (SIDE, 0.0) } else { (0.0, SIDE) };
++    let d = format!("M 0 {wide} L {adj} {narrow} L {} {narrow} L {SIDE} {wide} Z", SIDE - adj);
++    Geom::Custom { paths: vec![CustomPath { w: SIDE, h: SIDE, d, ..Default::default() }] }
++}
++
++/// An arrow bent round a circle, from the angle `from` to `to` (65536ths of a degree, clockwise),
++/// whose inner edge has the radius `inner`.
++fn round_arrow(from: f64, to: f64, inner: f64) -> Geom {
++    let (from, to) = (from / 65536.0, to / 65536.0);
++    let turn = (to - from).rem_euclid(360.0);
++    let (outer, inner) = (SIDE / 2.0, inner.clamp(0.0, SIDE / 2.0));
++    let at = |angle: f64, r: f64| {
++        let (sin, cos) = angle.to_radians().sin_cos();
++        (SIDE / 2.0 + r * cos, SIDE / 2.0 + r * sin)
++    };
++    let steps = (turn / 5.0).ceil().max(1.0) as usize;
++    let along = |i: usize| from + turn * i as f64 / steps as f64;
++    let mut points: Vec<(f64, f64)> = (0..=steps).map(|i| at(along(i), outer)).collect();
++    // The head reaches past both edges; its point is as far ahead as half its width.
++    let (middle, half) = ((outer + inner) / 2.0, (outer - inner) / 2.0 + 2700.0);
++    let (x, y) = at(to, middle);
++    let (sin, cos) = to.to_radians().sin_cos();
++    points.extend([at(to, middle + half), (x - sin * half, y + cos * half), at(to, middle - half)]);
++    points.extend((0..=steps).rev().map(|i| at(along(i), inner)));
++    let mut d = String::new();
++    for (i, (x, y)) in points.iter().enumerate() {
++        d.push_str(&format!("{} {x:.1} {y:.1} ", if i == 0 { 'M' } else { 'L' }));
++    }
++    d.push('Z');
++    Geom::Custom { paths: vec![CustomPath { w: SIDE, h: SIDE, d, ..Default::default() }] }
++}
++
++fn off(e: &El, name: &str) -> bool {
++    attr(e, name).is_some_and(|v| v.starts_with('f'))
++}
++
++/// A VML colour: `#rrggbb`, `#rgb` or a name, then the place in the colour scheme it came from
++/// (`[4]`). One made from the shape's own fill is `fill darken(118)`.
++fn colour(v: &str, own: Rgba) -> Option<Rgba> {
++    let first = v.split_whitespace().next()?;
++    if let Some(hex) = first.strip_prefix('#') {
++        let n = u32::from_str_radix(hex, 16).ok()?;
++        return match hex.len() {
++            6 => Some(Rgba::rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)),
++            3 => Some(Rgba::rgb((n >> 8) as u8 * 17, (n >> 4 & 15) as u8 * 17, (n & 15) as u8 * 17)),
++            _ => None,
++        };
++    }
++    if first == "fill" {
++        let (how, by) = v.trim_start_matches("fill").trim().split_once('(')?;
++        let by = number(by.trim_end_matches(')'))?.clamp(0.0, 255.0) / 255.0;
++        let f = |c: u8| match how {
++            "lighten" => (255.0 - (255.0 - f64::from(c)) * by) as u8,
++            _ => (f64::from(c) * by) as u8,
++        };
++        return Some(Rgba::rgb(f(own.r), f(own.g), f(own.b)));
++    }
++    let (r, g, b) = match first {
++        "black" => (0, 0, 0),
++        "silver" => (192, 192, 192),
++        "gray" => (128, 128, 128),
++        "white" => (255, 255, 255),
++        "maroon" => (128, 0, 0),
++        "red" => (255, 0, 0),
++        "purple" => (128, 0, 128),
++        "fuchsia" => (255, 0, 255),
++        "green" => (0, 128, 0),
++        "lime" => (0, 255, 0),
++        "olive" => (128, 128, 0),
++        "yellow" => (255, 255, 0),
++        "navy" => (0, 0, 128),
++        "blue" => (0, 0, 255),
++        "teal" => (0, 128, 128),
++        "aqua" => (0, 255, 255),
++        _ => return None,
++    };
++    Some(Rgba::rgb(r, g, b))
++}
++
++fn fill(e: &El) -> Fill {
++    let white = Rgba::rgb(255, 255, 255);
++    let own = attr(e, "fillcolor").and_then(|c| colour(c, white)).unwrap_or(white);
++    let more = e.child(Local("fill"));
++    let get = |name| more.and_then(|f| attr(f, name));
++    let ink = |c: Rgba, opacity: Option<&str>| {
++        let c = ColorRef::rgb(c);
++        match opacity.and_then(fixed).filter(|o| (0.0..1.0).contains(o)) {
++            Some(o) => c.with(ColorTransform::Alpha((o * 100_000.0) as i32)),
++            None => c,
++        }
++    };
++    let first = ink(own, get("opacity"));
++    let kind = get("type").unwrap_or("solid");
++    if !kind.starts_with("gradient") {
++        return Fill::solid(first);
++    }
++    let second = ink(get("color2").and_then(|c| colour(c, own)).unwrap_or(white), get("o:opacity2"));
++    let stop = |pos: f64, c: &ColorRef| GradientStop { pos, color: c.clone() };
++    // Where the second colour is: at the start, the end, or between two of the first.
++    let focus = get("focus").and_then(fixed).unwrap_or(0.0).abs().min(1.0);
++    let stops = if focus == 0.0 {
++        vec![stop(0.0, &second), stop(1.0, &first)]
++    } else if focus == 1.0 {
++        vec![stop(0.0, &first), stop(1.0, &second)]
++    } else {
++        vec![stop(0.0, &first), stop(focus, &second), stop(1.0, &first)]
++    };
++    let shape = if kind == "gradientRadial" {
++        let (x, y) =
++            get("focusposition").and_then(|p| p.split_once(',')).map_or((0.5, 0.5), |(x, y)| (fixed(x).unwrap_or(0.0), fixed(y).unwrap_or(0.0)));
++        GradientShape::Path { path: "circle".into(), focus: [x, y, 1.0 - x, 1.0 - y] }
++    } else {
++        let angle = get("angle").and_then(fixed).unwrap_or(0.0);
++        GradientShape::Linear { angle: if angle == 0.0 { 90.0 } else { (270.0 - angle).rem_euclid(360.0) }, scaled: false }
++    };
++    Fill::Gradient(Gradient { stops, shape: Some(shape), flip: None, rotate_with_shape: Some(true), tile: [0.0; 4] })
++}
++
++fn line(e: &El) -> Line {
++    let black = Rgba::rgb(0, 0, 0);
++    let own = attr(e, "strokecolor").and_then(|c| colour(c, black)).unwrap_or(black);
++    let width = attr(e, "strokeweight").and_then(length).unwrap_or(0.75).clamp(0.0, 1584.0);
++    let mut l = Line::solid(ColorRef::rgb(own), width);
++    let more = e.child(Local("stroke"));
++    let get = |name| more.and_then(|s| attr(s, name));
++    l.dash = get("dashstyle").map(|d| {
++        let name = match d {
++            "1 1" | "shortdot" => "sysDot",
++            "shortdash" => "sysDash",
++            "shortdashdot" => "sysDashDot",
++            "shortdashdotdot" => "sysDashDotDot",
++            "dot" => "dot",
++            "dash" => "dash",
++            "longdash" => "lgDash",
++            "dashdot" => "dashDot",
++            "longdashdot" => "lgDashDot",
++            "longdashdotdot" => "lgDashDotDot",
++            _ => "solid",
++        };
++        Dash::Preset { name: name.into() }
++    });
++    let end = |name| {
++        let kind = match get(name)? {
++            "block" => "triangle",
++            "classic" => "stealth",
++            "diamond" => "diamond",
++            "oval" => "oval",
++            "open" => "arrow",
++            _ => return None,
++        };
++        Some(LineEnd { kind: kind.into(), w: "med".into(), len: "med".into() })
++    };
++    (l.head, l.tail) = (end("startarrow"), end("endarrow"));
++    l
++}
++
++/// The box of a shape's text and what its part of the old format says.
++fn text_body(e: &El, bytes: &[u8], size: f64, fonts: &[String]) -> Option<TextBody> {
++    let mut insets = [7.2, 3.6, 7.2, 3.6];
++    if let Some(all) = e.child(Local("textbox")).and_then(|t| attr(t, "inset")) {
++        for (to, v) in insets.iter_mut().zip(all.split(',')) {
++            *to = length(v).unwrap_or(*to).max(0.0);
++        }
++    }
++    let anchor = style(e, "v-text-anchor").unwrap_or("top");
++    let body = BodyProps {
++        inset_l: Some(insets[0]),
++        inset_t: Some(insets[1]),
++        inset_r: Some(insets[2]),
++        inset_b: Some(insets[3]),
++        anchor: Some(match anchor {
++            a if a.starts_with("middle") => Anchor::Middle,
++            a if a.starts_with("bottom") => Anchor::Bottom,
++            _ => Anchor::Top,
++        }),
++        anchor_ctr: Some(anchor.ends_with("-center")),
++        wrap: Some(style(e, "mso-wrap-style") != Some("none")),
++        autofit: Some(AutoFit::None),
++        ..Default::default()
++    };
++    let paragraphs = paragraphs(bytes, size, fonts)?;
++    Some(TextBody { body, paragraphs, ..Default::default() })
++}
++
++/// Bytes of the old format, read in order.
++struct Bytes<'a>(&'a [u8]);
++
++impl<'a> Bytes<'a> {
++    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
++        let (a, b) = self.0.split_at_checked(n)?;
++        self.0 = b;
++        Some(a)
++    }
++    fn u16(&mut self) -> Option<u16> {
++        self.take(2).and_then(|b| b.try_into().ok()).map(u16::from_le_bytes)
++    }
++    fn u32(&mut self) -> Option<u32> {
++        self.take(4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
++    }
++    /// The next record: its type and content.
++    fn record(&mut self) -> Option<(u16, &'a [u8])> {
++        self.u16()?;
++        let kind = self.u16()?;
++        let len = self.u32()? as usize;
++        self.take(len.min(self.0.len())).map(|b| (kind, b))
++    }
++}
++
++/// The record that holds the others.
++const CLIENT_TEXT: u16 = 0x1022;
++/// The part with the fonts, what it holds and the list in it.
++const TEXT_INFO: u16 = 0x1023;
++const ENVIRONMENT: u16 = 0x03F2;
++const FONT_COLLECTION: u16 = 0x07D5;
++const FONT_ENTITY: u16 = 0x0FB7;
++const TEXT_CHARS: u16 = 0x0FA0;
++const STYLE_TEXT_PROP: u16 = 0x0FA1;
++const TEXT_BYTES: u16 = 0x0FA8;
++
++fn paragraphs(bytes: &[u8], size: f64, fonts: &[String]) -> Option<Vec<Paragraph>> {
++    let mut records = match Bytes(bytes).record()? {
++        (CLIENT_TEXT, inside) => Bytes(inside),
++        _ => Bytes(bytes),
++    };
++    let (mut chars, mut styles) = (vec![], &[][..]);
++    while let Some((kind, data)) = records.record() {
++        match kind {
++            TEXT_CHARS => chars = data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect(),
++            TEXT_BYTES => chars = data.iter().map(|&c| u16::from(c)).collect(),
++            STYLE_TEXT_PROP => styles = data,
++            _ => {}
++        }
++    }
++    if chars.is_empty() {
++        return None;
++    }
++    let (aligns, looks) = style_runs(styles, chars.len() + 1, size, fonts);
++    let mut out = vec![];
++    let mut at = 0;
++    let (mut aligns, mut looks) = (Runs::new(aligns), Runs::new(looks));
++    let usual = RunProps { size: Some(size), ..Default::default() };
++    for text in chars.split(|&c| c == 0x0D) {
++        let mut para = Paragraph {
++            props: ParaProps { align: aligns.at(at).copied().flatten(), ..Default::default() },
++            end_props: looks.at(at).unwrap_or(&usual).clone(),
++            ..Default::default()
++        };
++        let mut rest = text;
++        while let Some(&c) = rest.first() {
++            let props = looks.at(at).unwrap_or(&usual).clone();
++            let mut n = 1;
++            if c == 0x0B {
++                para.runs.push(Run { text: String::new(), props, kind: RunKind::Break });
++            } else {
++                let room = looks.left(at).min(rest.len());
++                n = rest.iter().take(room).take_while(|&&c| c != 0x0B).count().max(1);
++                let shown: Vec<u16> = rest.iter().take(n).copied().filter(|&c| c >= 0x20 || c == 0x09).collect();
++                para.runs.push(Run::with(String::from_utf16_lossy(&shown), props));
++            }
++            at += n;
++            rest = rest.get(n..).unwrap_or(&[]);
++        }
++        at += 1;
++        out.push(para);
++    }
++    Some(out)
++}
++
++/// Stretches of text, each with something of its own, looked up from the first to the last.
++struct Runs<T> {
++    runs: Vec<(usize, T)>,
++    next: usize,
++    /// Where the run `next` starts.
++    start: usize,
++}
++
++impl<T> Runs<T> {
++    fn new(runs: Vec<(usize, T)>) -> Self {
++        Runs { runs, next: 0, start: 0 }
++    }
++    fn at(&mut self, at: usize) -> Option<&T> {
++        while let Some((n, _)) = self.runs.get(self.next)
++            && self.start.saturating_add(*n) <= at
++        {
++            self.start = self.start.saturating_add(*n);
++            self.next += 1;
++        }
++        self.runs.get(self.next).map(|r| &r.1)
++    }
++    /// The characters from `at` to the end of its run.
++    fn left(&mut self, at: usize) -> usize {
++        self.at(at);
++        self.runs.get(self.next).map_or(usize::MAX, |r| self.start.saturating_add(r.0).saturating_sub(at))
++    }
++}
++
++type StyleRuns<T> = Vec<(usize, T)>;
++
++/// A `StyleTextPropAtom`: the paragraphs' alignment, then the characters' look.
++fn style_runs(bytes: &[u8], total: usize, size: f64, fonts: &[String]) -> (StyleRuns<Option<Align>>, StyleRuns<RunProps>) {
++    let (mut aligns, mut looks) = (vec![], vec![]);
++    let mut b = Bytes(bytes);
++    let mut read = || -> Option<()> {
++        let mut covered = 0usize;
++        while covered < total {
++            let n = b.u32()? as usize;
++            b.u16()?;
++            aligns.push((n, paragraph_style(&mut b)?));
++            covered = covered.saturating_add(n.max(1));
++        }
++        covered = 0;
++        while covered < total {
++            let n = b.u32()? as usize;
++            looks.push((n, character_style(&mut b, size, fonts)?));
++            covered = covered.saturating_add(n.max(1));
++        }
++        Some(())
++    };
++    read();
++    (aligns, looks)
++}
++
++/// A `TextPFException`: which properties it has, then each one's value.
++fn paragraph_style(b: &mut Bytes) -> Option<Option<Align>> {
++    let mask = b.u32()?;
++    let has = |bit: u32| mask & 1 << bit != 0;
++    let mut align = None;
++    if mask & 0xF != 0 {
++        b.u16()?;
++    }
++    for bit in [7, 4, 6] {
++        if has(bit) {
++            b.u16()?;
++        }
++    }
++    if has(5) {
++        b.u32()?;
++    }
++    if has(11) {
++        align = Some(match b.u16()? {
++            1 => Align::Center,
++            2 => Align::Right,
++            3 => Align::Justify,
++            _ => Align::Left,
++        });
++    }
++    for bit in [12, 13, 14, 8, 10, 15] {
++        if has(bit) {
++            b.u16()?;
++        }
++    }
++    if has(20) {
++        let n = usize::from(b.u16()?);
++        b.take(n * 4)?;
++    }
++    if has(16) {
++        b.u16()?;
++    }
++    if mask & 0x7 << 17 != 0 {
++        b.u16()?;
++    }
++    if has(21) {
++        b.u16()?;
++    }
++    Some(align)
++}
++
++/// A `TextCFException`.
++fn character_style(b: &mut Bytes, size: f64, fonts: &[String]) -> Option<RunProps> {
++    let mask = b.u32()?;
++    let has = |bit: u32| mask & 1 << bit != 0;
++    let mut p = RunProps { size: Some(size), ..Default::default() };
++    if mask & 0x3EB7 != 0 {
++        let on = b.u16()?;
++        let flag = |bit: u32| has(bit).then_some(on & 1 << bit != 0);
++        (p.bold, p.italic) = (flag(0), flag(1));
++        p.underline = flag(2).map(|u| if u { "sng" } else { "none" }.into());
++    }
++    if has(16) {
++        p.font = fonts.get(usize::from(b.u16()?)).filter(|f| !f.is_empty()).cloned();
++    }
++    for bit in [21, 22, 23] {
++        if has(bit) {
++            b.u16()?;
++        }
++    }
++    if has(17) {
++        p.size = Some(f64::from(b.u16()?)).filter(|s| (1.0..=4000.0).contains(s)).or(p.size);
++    }
++    if has(18) {
++        let [red, green, blue, from] = b.u32()?.to_le_bytes();
++        let slot = match from {
++            0xFE => None,
++            0 => Some(SchemeSlot::Bg1),
++            2 => Some(SchemeSlot::Bg2),
++            3 => Some(SchemeSlot::Tx2),
++            4 => Some(SchemeSlot::Accent1),
++            5 => Some(SchemeSlot::Accent2),
++            6 => Some(SchemeSlot::Hlink),
++            7 => Some(SchemeSlot::FolHlink),
++            _ => Some(SchemeSlot::Tx1),
++        };
++        p.fill = Some(Fill::solid(slot.map_or_else(|| ColorRef::rgb(Rgba::rgb(red, green, blue)), ColorRef::scheme)));
++    }
++    if has(19) {
++        let raised = b.u16()? as i16;
++        p.baseline = Some(f64::from(raised) / 100.0).filter(|v| *v != 0.0);
++    }
++    for bit in [20, 24, 25, 26] {
++        if has(bit) {
++            b.take(if bit == 20 || bit == 26 { 4 } else { 2 })?;
++        }
++    }
++    Some(p)
++}
+diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
+index fc7ca46..292ead4 100644
+--- a/crates/pptx/src/read/shapes.rs
++++ b/crates/pptx/src/read/shapes.rs
+@@ -78,7 +78,7 @@ pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: us
+                 log::warn!("pptx: content part in {} not imported", part.name);
+                 None
+             }),
+-            "AlternateContent" => ink(imp, part, ctx, e).or_else(|| read_model_alternate(imp, part, ctx, e)),
++            "AlternateContent" => ink(imp, part, ctx, e).or_else(|| zoom(imp, part, ctx, e)).or_else(|| read_model_alternate(imp, part, ctx, e)),
+             _ => None,
+         };
+         if let Some(s) = s {
+@@ -130,12 +130,33 @@ fn remap_connectors(shapes: &mut [Shape], ctx: &IdCtx, depth: usize) {
+ /// attributes; it reads an object as locked only when the whole set for its kind is there, so a
+ /// lone `noMove` or `noResize` (other tools' partial locks) isn't Lock.
+ fn is_locked(l: &El) -> bool {
+-    let set: &[&str] = match l.local() {
++    lock_set(l).iter().all(|a| l.attr_local(a).and_then(value::to_bool) == Some(true))
++}
++
++fn lock_set(l: &El) -> &'static [&'static str] {
++    match l.local() {
+         "grpSpLocks" => &["noGrp", "noUngrp", "noRot", "noMove", "noResize"],
+         "graphicFrameLocks" => &["noGrp", "noDrilldown", "noMove", "noResize"],
+         _ => &["noGrp", "noRot", "noMove", "noResize", "noEditPoints", "noAdjustHandles", "noChangeArrowheads", "noChangeShapeType"],
++    }
++}
++
++/// The object's locks: whether it is locked, and those that Lock did not set and that every object
++/// of its kind does not have when saved.
++fn locks_of(s: &mut Shape, l: Option<&El>) {
++    let Some(l) = l else { return };
++    s.locked = is_locked(l);
++    let set = if s.locked { lock_set(l) } else { &[] };
++    let always = match l.local() {
++        "graphicFrameLocks" => "noGrp",
++        "picLocks" => "noChangeAspect",
++        _ => "",
+     };
+-    set.iter().all(|a| l.attr_local(a).and_then(value::to_bool) == Some(true))
++    for (i, k) in crate::LOCKS.iter().enumerate() {
++        if *k != always && !set.contains(k) && l.attr_local(k).and_then(value::to_bool) == Some(true) {
++            s.kept_locks |= 1 << i;
++        }
++    }
+ }
+ 
+ /// Common non-visual properties (`p:nvSpPr`, `p:nvPicPr`…).
+@@ -156,10 +177,10 @@ fn base(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, nv: Option<&El>) -> Shape {
+             match e.local() {
+                 "cNvSpPr" => {
+                     s.text_box = e.attr_local("txBox").and_then(value::to_bool).unwrap_or(false);
+-                    s.locked = e.child(Local("spLocks")).is_some_and(is_locked);
++                    locks_of(&mut s, e.child(Local("spLocks")));
+                 }
+                 "cNvPicPr" | "cNvGrpSpPr" | "cNvCxnSpPr" | "cNvGraphicFramePr" => {
+-                    s.locked = e.elements().find(|l| l.local().ends_with("Locks")).is_some_and(is_locked);
++                    locks_of(&mut s, e.elements().find(|l| l.local().ends_with("Locks")));
+                 }
+                 "nvPr" => {
+                     if let Some(ph) = e.child(Local("ph")) {
+@@ -177,6 +198,10 @@ fn base(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, nv: Option<&El>) -> Shape {
+             }
+         }
+     }
++    if s.ph.is_some() {
++        // Every placeholder has this one.
++        s.kept_locks &= !1;
++    }
+     s
+ }
+ 
+@@ -318,6 +343,22 @@ fn ink(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
+     Some(with_parts(imp, part, picture, e, "Ink"))
+ }
+ 
++/// Is this one of the forms of a slide or section zoom?
++pub(super) fn is_zoom(choice: &El) -> bool {
++    let data = choice.elements().find(|e| e.is(Local("graphicFrame"))).and_then(|f| f.path(&[Local("graphic"), Local("graphicData")]));
++    data.is_some_and(|d| d.elements().any(|e| matches!(e.local(), "sldZm" | "sectionZm")))
++}
++
++/// A slide or section zoom: the picture of it for programs that don't know them, which has the same
++/// link, with the zoom kept.
++fn zoom(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
++    if !e.children(Local("Choice")).any(is_zoom) {
++        return None;
++    }
++    let picture = pic(imp, part, ctx, e.child(Local("Fallback"))?.child(Local("pic"))?);
++    Some(with_parts(imp, part, picture, e, "Zoom"))
++}
++
+ /// The object `e`, shown as `picture`, with the parts it points to so a save writes it back whole.
+ /// When one of them can't be carried the object is only its picture.
+ fn with_parts(imp: &mut Imp, part: &Part, mut picture: Shape, e: &El, label: &str) -> Shape {
+@@ -472,6 +513,7 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
+     }
+     let gd = e.path(&[Local("graphic"), Local("graphicData")]);
+     let uri = gd.and_then(|g| g.attr_local("uri")).unwrap_or("");
++    let mut old_drawing = None;
+     if let Some(gd) = gd {
+         if let Some(tbl) = gd.child(Local("tbl")) {
+             s.kind = ShapeKind::Table(table(imp, part, tbl));
+@@ -489,6 +531,10 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
+         {
+             return g;
+         }
++        if let Some(old) = gd.child(Local("legacyDrawing")) {
++            s.drawing = legacy_diagram(imp, part, old, &s).map(Box::new);
++            old_drawing = old.attr_local("spid").and_then(|spid| legacy_part(imp, part, spid));
++        }
+         if uri.ends_with("/diagram") {
+             s.drawing = drawn_diagram(imp, part, gd, &s, depth).map(Box::new);
+         }
+@@ -529,6 +575,14 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
+     if !whole {
+         parts.clear();
+     }
++    // An old diagram names its drawing by the shape's id only, and is nothing without it. All of them
++    // share a list of fonts the presentation points to, which goes under an id no part has.
++    if let Some(rel) = old_drawing
++        && carry_part(imp, &rel, rel.id.clone(), 0, &mut parts)
++        && let Some(info) = imp.old_text_info.clone()
++    {
++        carry_part(imp, &info, format!("/{}", info.id), 0, &mut parts);
++    }
+     s.kind = ShapeKind::Opaque { xml: part.keep(e), preview, label, parts };
+     s
+ }
+@@ -540,6 +594,16 @@ const MAX_OPAQUE_PARTS: usize = 256;
+ /// at, each under its holder's id, a `/` and its own: `rId3/rId1` is `rId1` of the part the object
+ /// calls `rId3`. `false` when it can't be carried.
+ fn opaque_part(imp: &mut Imp, rel: &craft_opc::Rel, id: String, depth: usize, parts: &mut Vec<(String, String, crate::MediaId)>) -> bool {
++    // Slides, layouts and the like are written by the writer, never carried as an object's part.
++    let link = rel.external || rel.kind() == "slide" && imp.slide_by_part.contains_key(&craft_opc::normalize(&rel.target));
++    if !link && matches!(rel.kind(), "slide" | "slideLayout" | "slideMaster" | "notesSlide" | "theme" | "vmlDrawing") {
++        return false;
++    }
++    carry_part(imp, rel, id, depth, parts)
++}
++
++/// [`opaque_part`] for a part of any kind.
++fn carry_part(imp: &mut Imp, rel: &craft_opc::Rel, id: String, depth: usize, parts: &mut Vec<(String, String, crate::MediaId)>) -> bool {
+     if depth > 4 || parts.len() >= MAX_OPAQUE_PARTS {
+         return false;
+     }
+@@ -549,9 +613,13 @@ fn opaque_part(imp: &mut Imp, rel: &craft_opc::Rel, id: String, depth: usize, pa
+         parts.push((id, kind, m));
+         return true;
+     }
+-    // Slides, layouts and the like are written by the writer, never carried as an object's part.
+-    if matches!(rel.kind(), "slide" | "slideLayout" | "slideMaster" | "notesSlide" | "theme" | "vmlDrawing") {
+-        return false;
++    // A link to a slide of this presentation, which the writer finds again.
++    if rel.kind() == "slide"
++        && let Some(slide) = imp.slide_by_part.get(&craft_opc::normalize(&rel.target)).copied()
++    {
++        let m = imp.media_link(&crate::write::slide_link(slide));
++        parts.push((id, kind, m));
++        return true;
+     }
+     let target = rel.target.clone();
+     let media = if rel.kind() == "diagramData" { diagram_data(imp, &target) } else { imp.media_for(&target) };
+@@ -581,6 +649,23 @@ fn vml_preview(imp: &mut Imp, part: &Part, spid: &str) -> Option<crate::MediaId>
+     None
+ }
+ 
++/// A diagram of PowerPoint 2003 or before (`com:legacyDrawing`): it is in one of the slide's VML drawings.
++fn legacy_diagram(imp: &mut Imp, part: &Part, old: &El, frame: &Shape) -> Option<Shape> {
++    let spid = old.attr_local("spid")?;
++    part.rels.list.iter().filter(|r| r.kind() == "vmlDrawing" && !r.external).find_map(|r| super::legacy::drawing(imp, &r.target, spid, frame))
++}
++
++/// The slide's VML drawing with the diagram `spid`, or the only one it has.
++fn legacy_part(imp: &mut Imp, part: &Part, spid: &str) -> Option<craft_opc::Rel> {
++    let all: Vec<_> = part.rels.list.iter().filter(|r| r.kind() == "vmlDrawing" && !r.external).collect();
++    let named = format!("\"{spid}\"");
++    let has = |r: &craft_opc::Rel| imp.pkg.get(&r.target).is_some_and(|b| b.windows(named.len()).any(|w| w == named.as_bytes()));
++    match all.as_slice() {
++        [one] => Some((*one).clone()),
++        _ => all.into_iter().find(|r| has(r)).cloned(),
++    }
++}
++
+ /// Every shape id in a VML drawing with a picture, mapped to that picture's part: parsed once per
+ /// drawing however many objects look it up.
+ fn vml_index(pkg: &crate::package::Package, vml: &str) -> std::collections::HashMap<String, String> {
+@@ -708,7 +793,7 @@ fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: u
+     let name = imp.pkg.rels(&chart).all("chartUserShapes").find(|r| !r.external)?.target.clone();
+     let bytes = imp.overlay_bytes.saturating_add(imp.pkg.get(&name)?.len());
+     if bytes > MAX_OVERLAY_BYTES || imp.overlay_shapes >= MAX_SHAPES {
+-        log::warn!("pptx: {name} is past the limit of what is drawn over charts and is not shown");
++        imp.warn("too much is drawn over the charts to show all of it; a save keeps it".into());
+         return None;
+     }
+     imp.overlay_bytes = bytes;
+@@ -738,10 +823,9 @@ fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: u
+         }
+         let mut one = a.clone();
+         without_pictures(&mut one, 0);
+-        // Many charts can show one part: its text counts each time.
++        // Many charts can show one part: its text counts each time. What has none still fits.
+         if !one.find_all(Local("txBody")).all(|t| imp.drawn.show(t)) {
+-            log::warn!("pptx: {name} has more text than is drawn over charts");
+-            break;
++            continue;
+         }
+         for mut s in sp_tree(imp, &over, &mut sub, &one, depth + 1) {
+             let turned = s.xfrm.unwrap_or_default();
+diff --git a/crates/pptx/src/write.rs b/crates/pptx/src/write.rs
+index 3ed0049..48a4b4d 100644
+--- a/crates/pptx/src/write.rs
++++ b/crates/pptx/src/write.rs
+@@ -91,6 +91,8 @@ pub struct Exp<'a> {
+     placeholder: Option<String>,
+     /// Parts of unmodelled objects whose own relationships are written.
+     sub_rels_done: std::collections::HashSet<MediaId>,
++    /// The part with the fonts of old diagrams' texts, which the presentation points to.
++    old_text_info: Option<(String, MediaId)>,
+ }
+ 
+ /// A part being written: its name and relationships.
+@@ -136,6 +138,13 @@ impl Sink for Snk<'_, '_> {
+     }
+ }
+ 
++/// How a kept object's link to a slide of this presentation goes among its parts.
++const SLIDE_LINK: &str = "ppaction://hlinksldjump#";
++
++pub(crate) fn slide_link(slide: SlideId) -> String {
++    format!("{SLIDE_LINK}{}", slide.0)
++}
++
+ /// A 1×1 transparent PNG, written for pictures whose image is missing.
+ pub(crate) const TRANSPARENT_PNG: [u8; 73] = [
+     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+@@ -221,6 +230,10 @@ impl<'a> Exp<'a> {
+         let m = self.media(id)?;
+         if m.data.is_empty() {
+             let link = m.link.clone()?;
++            if link.starts_with(SLIDE_LINK) {
++                let part = self.linked_slide(&link)?.clone();
++                return Some(o.rels.add(kind, &craft_opc::relative(&o.name, &part), false));
++            }
+             return Some(o.rels.add(kind, &link, true));
+         }
+         let part = self.media_part(id)?;
+@@ -234,6 +247,10 @@ impl<'a> Exp<'a> {
+         let part = self.media_part(id)?;
+         Some(o.rels.add(kind, &craft_opc::relative(&o.name, &part), false))
+     }
++    /// The part of the slide a [`slide_link`] names, if it is still there.
++    fn linked_slide(&self, link: &str) -> Option<&String> {
++        self.slide_parts.get(&SlideId(link.strip_prefix(SLIDE_LINK)?.parse().ok()?))
++    }
+     /// Writes the relationships of the parts an unmodelled object brought along: the entries whose
+     /// id is a part's own, a `/` and the id that part uses (see the reader's `opaque_part`).
+     fn sub_rels(&mut self, parts: &[(String, String, MediaId)]) {
+@@ -249,6 +266,11 @@ impl<'a> Exp<'a> {
+             let Some(from) = self.media_part(holder) else { continue };
+             let Some(item) = self.media(*m) else { continue };
+             let (target, external) = match &item.link {
++                // The part still names a deleted slide's link: it goes to the first one.
++                Some(l) if l.starts_with(SLIDE_LINK) => match self.linked_slide(l).or_else(|| self.slide_parts.get(&self.p.slides.first()?.id)) {
++                    Some(p) => (craft_opc::relative(&from, p), false),
++                    None => continue,
++                },
+                 Some(l) if item.data.is_empty() => (l.clone(), true),
+                 _ => match self.media_part(*m) {
+                     Some(p) => (craft_opc::relative(&from, &p), false),
+@@ -272,6 +294,17 @@ impl<'a> Exp<'a> {
+             }
+         }
+     }
++    /// Links an old diagram's drawing, which its XML doesn't name, to the slide, and the fonts of its
++    /// texts to the presentation.
++    fn old_diagram_rels(&mut self, o: &mut Out, parts: &[(String, String, MediaId)]) {
++        for (id, kind, m) in parts {
++            match kind.rsplit('/').next() {
++                Some("vmlDrawing") if !id.contains('/') => drop(self.media_rel(o, *m, kind)),
++                Some("legacyDocTextInfo") => drop(self.old_text_info.get_or_insert_with(|| (kind.clone(), *m))),
++                _ => {}
++            }
++        }
++    }
+     /// A tiny transparent PNG for pictures whose image is missing.
+     pub fn placeholder_rel(&mut self, o: &mut Out) -> String {
+         let part = match &self.placeholder {
+@@ -433,6 +466,15 @@ fn clr_map_ovr(w: &mut Writer, map: Option<&[(String, String)]>) {
+ }
+ 
+ /// The twelve colour map attributes, each a theme slot (the default for anything else).
++/// Writes the colours `o` has instead of its theme's, in a part of their own.
++fn theme_override(x: &mut Exp, o: &mut Out, colors: Option<&craft_drawingml::color::ColorScheme>) {
++    let Some(colors) = colors else { return };
++    x.n_kept += 1;
++    let name = format!("ppt/theme/themeOverride{}.xml", x.n_kept);
++    x.pkg.xml_part(&name, "application/vnd.openxmlformats-officedocument.themeOverride+xml", craft_drawingml::theme::override_xml(colors));
++    o.rels.add("themeOverride", &craft_opc::relative(&o.name, &name), false);
++}
++
+ fn clr_map_attrs(map: &[(String, String)]) -> A {
+     let mut a = A::new();
+     for (k, d) in CLR_KEYS {
+@@ -645,6 +687,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
+         table_style_set: Default::default(),
+         placeholder: None,
+         sub_rels_done: Default::default(),
++        old_text_info: None,
+     };
+     for (i, s) in p.slides.iter().enumerate() {
+         x.slide_parts.insert(s.id, format!("ppt/slides/slide{}.xml", i + 1));
+@@ -837,6 +880,9 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
+     for k in kept.iter().filter(|k| !k.rel_type.is_empty() && !k.from_root) {
+         pres.rels.add_new(&k.rel_type, &craft_opc::relative("ppt/presentation.xml", &k.name), false);
+     }
++    if let Some((kind, id)) = x.old_text_info.take() {
++        x.media_rel(&mut pres, id, &kind);
++    }
+     x.pkg.rels("ppt/presentation.xml", &pres.rels);
+     for k in &kept {
+         if k.content_type.is_empty() {
+@@ -867,8 +913,16 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
+         "p:sldLayout",
+         A::new().o("showMasterSp", (!l.show_master_shapes).then_some("0")).a("type", l.kind.xml()).t("preserve", l.preserve),
+     );
+-    csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[]);
++    let ids = csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[]);
+     clr_map_ovr(&mut w, l.color_map.as_deref());
++    theme_override(x, o, l.theme_colors.as_ref());
++    if let Some(t) = &l.transition {
++        timing::transition(&mut w, x, o, t);
++    }
++    timing::timing(&mut w, x, o, timing::Played { animations: &l.animations, shapes: &l.shapes, timing: l.timing.as_ref() }, &ids);
++    if let Some(hf) = &l.header_footer {
++        w.raw(hf);
++    }
+     ext_list(&mut w, ext_children(l.raw_ext.as_deref()).as_deref());
+     w.close();
+     w.into_bytes()
+@@ -877,13 +931,20 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
+ fn master_xml(x: &mut Exp, o: &mut Out, m: &Master, layouts: &[(u64, String)]) -> Vec<u8> {
+     let mut w = Writer::document();
+     root_open(&mut w, "p:sldMaster", A::new().t("preserve", m.preserve));
+-    csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[]);
++    let ids = csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[]);
+     clr_map(&mut w, &m.color_map);
+     w.open("p:sldLayoutIdLst", &[]);
+     for (id, rid) in layouts {
+         w.tag("p:sldLayoutId").attr("id", id).attr("r:id", rid).empty();
+     }
+     w.close();
++    if let Some(t) = &m.transition {
++        timing::transition(&mut w, x, o, t);
++    }
++    timing::timing(&mut w, x, o, timing::Played { animations: &m.animations, shapes: &m.shapes, timing: m.timing.as_ref() }, &ids);
++    if let Some(hf) = &m.header_footer {
++        w.raw(hf);
++    }
+     w.open("p:txStyles", &[]);
+     let (dt, db, dother) = x.defaults.master_styles();
+     let pick = |s: &crate::text::ListStyle, d: crate::text::ListStyle| if s.is_empty() { d } else { s.clone() };
+@@ -901,10 +962,11 @@ fn slide_xml(x: &mut Exp, o: &mut Out, s: &Slide, comment_rel: Option<&str>) ->
+     root_open(&mut w, "p:sld", A::new().o("showMasterSp", (!s.show_master_shapes).then_some("0")).o("show", s.hidden.then_some("0")));
+     let ids = csld(&mut w, x, o, &s.name, s.background.as_ref(), &s.shapes, &s.tags);
+     clr_map_ovr(&mut w, s.color_map.as_deref());
++    theme_override(x, o, s.theme_colors.as_ref());
+     if let Some(t) = &s.transition {
+         timing::transition(&mut w, x, o, t);
+     }
+-    timing::timing(&mut w, x, o, s, &ids);
++    timing::timing(&mut w, x, o, timing::Played { animations: &s.animations, shapes: &s.shapes, timing: s.timing.as_ref() }, &ids);
+     slide_ext_list(&mut w, s.raw_ext.as_deref(), comment_rel);
+     w.close();
+     w.into_bytes()
+@@ -1238,11 +1300,11 @@ fn presentation_xml(x: &mut Exp, o: &mut Out, masters: &[(u64, String)], notes:
+     let ids = slide_ids(p);
+     let mut w = Writer::document();
+     let first = (p.first_slide_number != 1).then_some(p.first_slide_number.min(9999));
+-    root_open(
+-        &mut w,
+-        "p:presentation",
+-        A::new().t("saveSubsetFonts", p.save_subset_fonts).t("embedTrueTypeFonts", !fonts.is_empty()).o("firstSlideNum", first),
+-    );
++    let mut a = A::new().t("saveSubsetFonts", p.save_subset_fonts).t("embedTrueTypeFonts", !fonts.is_empty()).o("firstSlideNum", first);
++    for name in crate::read::SETTINGS {
++        a = a.o(name, p.settings.iter().find(|(k, _)| k == name).map(|(_, v)| v));
++    }
++    root_open(&mut w, "p:presentation", a);
+     w.open("p:sldMasterIdLst", &[]);
+     for (id, rid) in masters {
+         w.tag("p:sldMasterId").attr("id", id).attr("r:id", rid).empty();
+diff --git a/crates/pptx/src/write/shapes.rs b/crates/pptx/src/write/shapes.rs
+index 16dbae8..64822f2 100644
+--- a/crates/pptx/src/write/shapes.rs
++++ b/crates/pptx/src/write/shapes.rs
+@@ -2,6 +2,7 @@
+ 
+ use std::collections::{HashMap, HashSet};
+ 
++use crate::chart::ChartType;
+ use crate::style::Fill;
+ use crate::table::Table;
+ use crate::{Geom, PhType, Shape, ShapeId, ShapeKind, ShapeStyle, walk};
+@@ -189,29 +190,40 @@ fn nv_pr(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Shape) {
+     w.close();
+ }
+ 
++/// Has the object any lock to write?
++fn has_locks(s: &Shape) -> bool {
++    s.ph.is_some() || s.locked || s.kept_locks != 0
++}
++
+ /// Locking attributes. Lock writes the full set PowerPoint writes for the element's kind (and
+-/// reads back as locked): see `read::shapes::is_locked`.
++/// reads back as locked): see `read::shapes::is_locked`. The file's other locks go with them.
+ /// `aspect`: also `noChangeAspect` (pictures).
+ fn locks(w: &mut Writer, tag: &str, s: &Shape, aspect: bool) {
+-    if !aspect && s.ph.is_none() && !s.locked {
+-        return;
++    let set: &[&str] = match tag {
++        "a:grpSpLocks" => &["noUngrp", "noRot", "noMove", "noResize"],
++        "a:graphicFrameLocks" => &["noDrilldown", "noMove", "noResize"],
++        "a:picLocks" => &["noRot", "noMove", "noResize", "noEditPoints", "noAdjustHandles", "noChangeArrowheads", "noChangeShapeType", "noCrop"],
++        _ => &["noRot", "noMove", "noResize", "noEditPoints", "noAdjustHandles", "noChangeArrowheads", "noChangeShapeType"],
++    };
++    let mut all = vec![];
++    if aspect {
++        all.push("noChangeAspect");
+     }
+-    let a = A::new().t("noChangeAspect", aspect).t("noGrp", s.ph.is_some() || s.locked);
+-    let a = match tag {
+-        "a:grpSpLocks" => a.t("noUngrp", s.locked).t("noRot", s.locked).t("noMove", s.locked).t("noResize", s.locked),
+-        _ => {
+-            let a = a
+-                .t("noRot", s.locked)
+-                .t("noMove", s.locked)
+-                .t("noResize", s.locked)
+-                .t("noEditPoints", s.locked)
+-                .t("noAdjustHandles", s.locked)
+-                .t("noChangeArrowheads", s.locked)
+-                .t("noChangeShapeType", s.locked);
+-            if tag == "a:picLocks" { a.t("noCrop", s.locked) } else { a }
++    if s.ph.is_some() || s.locked || tag == "a:graphicFrameLocks" {
++        all.push("noGrp");
++    }
++    if s.locked {
++        all.extend(set);
++    }
++    for (i, k) in crate::LOCKS.into_iter().enumerate() {
++        let may = matches!(k, "noGrp" | "noSelect" | "noChangeAspect") || set.contains(&k) || (k == "noTextEdit" && tag == "a:spLocks");
++        if s.kept_locks & (1 << i) != 0 && may && !all.contains(&k) {
++            all.push(k);
+         }
+-    };
+-    w.tag(tag).list(a).empty();
++    }
++    if !all.is_empty() {
++        w.tag(tag).list(all.into_iter().fold(A::new(), |a, k| a.a(k, 1))).empty();
++    }
+ }
+ 
+ fn style(w: &mut Writer, st: &ShapeStyle) {
+@@ -387,7 +399,7 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape,
+             cnvpr(w, x, o, id, s);
+             let st = start.and_then(|(sid, site)| cx.ids.get(sid).map(|i| (i, site)));
+             let en = end.and_then(|(sid, site)| cx.ids.get(sid).map(|i| (i, site)));
+-            if st.is_none() && en.is_none() && !s.locked {
++            if st.is_none() && en.is_none() && !has_locks(s) {
+                 w.empty("p:cNvCxnSpPr", &[]);
+             } else {
+                 w.open("p:cNvCxnSpPr", &[]);
+@@ -426,11 +438,12 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape,
+         ShapeKind::Chart(c) => {
+             let id = cx.id_for(s);
+             // An unchanged Office 2016 chart goes back as itself, with a plain chart of the same
+-            // data for readers without `cx1`, as PowerPoint writes it.
++            // data for readers without them, as PowerPoint writes it.
+             let ex = x.chartex_rel(o, c);
+             if let Some(exid) = &ex {
+                 w.tag("mc:AlternateContent").attr("xmlns:mc", "http://schemas.openxmlformats.org/markup-compatibility/2006").open();
+-                w.tag("mc:Choice").attr("xmlns:cx1", "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex").attr("Requires", "cx1").open();
++                let (prefix, ns) = chartex_choice(c.kind);
++                w.tag("mc:Choice").attr(&format!("xmlns:{prefix}"), ns).attr("Requires", prefix).open();
+                 frame_open(w, x, o, id, s);
+                 w.tag("a:graphicData").attr("uri", craft_drawingml::chart::write::NS_CX).open();
+                 w.tag("cx:chart").attr("xmlns:cx", craft_drawingml::chart::write::NS_CX).attr("r:id", exid).empty();
+@@ -688,8 +701,7 @@ fn sp(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, math: bool)
+     if s.text_box {
+         cnv = cnv.a("txBox", "1");
+     }
+-    let lock = s.ph.is_some() || s.locked;
+-    if lock {
++    if has_locks(s) {
+         w.tag("p:cNvSpPr").list(cnv).open();
+         locks(w, "a:spLocks", s, false);
+         w.close();
+@@ -722,12 +734,7 @@ fn frame_open(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
+     w.open("p:nvGraphicFramePr", &[]);
+     cnvpr(w, x, o, id, s);
+     w.open("p:cNvGraphicFramePr", &[]);
+-    w.tag("a:graphicFrameLocks")
+-        .attr("noGrp", "1")
+-        .attr_opt("noDrilldown", (s.locked).then_some(1))
+-        .attr_opt("noMove", (s.locked).then_some(1))
+-        .attr_opt("noResize", (s.locked).then_some(1))
+-        .empty();
++    locks(w, "a:graphicFrameLocks", s, false);
+     w.close();
+     nv_pr(w, x, o, s);
+     w.close();
+@@ -745,6 +752,14 @@ fn frame_close(w: &mut Writer) {
+     w.close();
+ }
+ 
++/// The prefix and namespace a program must know to show an Office 2016 chart of this kind.
++fn chartex_choice(kind: ChartType) -> (&'static str, &'static str) {
++    match kind {
++        ChartType::Funnel => ("cx2", "http://schemas.microsoft.com/office/drawing/2015/10/21/chartex"),
++        _ => ("cx1", "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex"),
++    }
++}
++
+ fn table(w: &mut Writer, x: &mut Exp, o: &mut Out, t: &Table) {
+     let mut t = t.clone();
+     t.normalize();
+@@ -830,7 +845,7 @@ fn media(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &crate
+     w.open("p:nvPicPr", &[]);
+     cnvpr(w, x, o, id, s);
+     w.open("p:cNvPicPr", &[]);
+-    w.tag("a:picLocks").attr("noChangeAspect", "1").empty();
++    locks(w, "a:picLocks", s, true);
+     w.close();
+     w.open("p:nvPr", &[]);
+     ph_tag(w, s);
+@@ -908,6 +923,7 @@ fn kept_xml(
+         })
+         .collect::<Option<std::collections::HashMap<_, _>>>()?;
+     x.sub_rels(parts);
++    x.old_diagram_rels(o, parts);
+     set_rel_ids(&mut root, &ids, 0);
+     let id = cx.id_for(s);
+     if root.is(Local("AlternateContent")) {
+@@ -986,10 +1002,16 @@ fn place_ink(root: &mut craft_xml::El, s: &Shape) {
+     let Some(picture) = find(root, &["Fallback", "pic"]) else { return };
+     let was = find(picture, &["spPr", "xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0);
+     place(picture, s);
++    // A zoom.
++    for frame in root.elements_mut().filter(|c| c.is(Local("Choice"))).filter_map(|c| find(c, &["graphicFrame"])) {
++        place(frame, s);
++    }
+     let was = was.filter(|x| x.w > 0.0 && x.h > 0.0);
++    // Only what `place` writes: the kept XML in `s` can be long.
++    let mut moved = Shape { name: s.name.clone(), descr: s.descr.clone(), title: s.title.clone(), hidden: s.hidden, ..Default::default() };
+     // The file may have the ink in more than one form.
+     for ink in root.elements_mut().filter(|c| c.is(Local("Choice"))).filter_map(|c| find(c, &["contentPart"])) {
+-        let mut moved = Shape { xfrm: None, ..s.clone() };
++        moved.xfrm = None;
+         if let (Some(was), Some(now)) = (was, s.xfrm)
+             && was != now
+             && let Some(at) = find(ink, &["xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0)
+@@ -1013,7 +1035,11 @@ fn follow(at: &Xfrm, was: &Xfrm, now: &Xfrm) -> Xfrm {
+     let (from, to, ink) = (middle(was), middle(now), middle(at));
+     let (x, y) = flip(turn((ink.0 - from.0, ink.1 - from.1), -was.rot), was);
+     let (x, y) = turn(flip((x * sx, y * sy), now), now.rot);
+-    let (w, h) = (at.w * sx, at.h * sy);
++    // Each side grows as a line in its direction does: at a right angle to the picture, the width of
++    // one is along the height of the other. In between, the slant the ink would also get is left out,
++    // as a shape can't have one.
++    let (sin, cos) = (at.rot - was.rot).to_radians().sin_cos();
++    let (w, h) = (at.w * (sx * cos).hypot(sy * sin), at.h * (sx * sin).hypot(sy * cos));
+     // Its own turn counts the other way round once it is seen in a mirror.
+     let mirrored = [was.flip_h, was.flip_v, now.flip_h, now.flip_v].iter().filter(|f| **f).count() % 2 == 1;
+     let own = if mirrored { was.rot - at.rot } else { at.rot - was.rot };
+@@ -1081,7 +1107,8 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
+                 }
+             } else {
+                 let after = e.children.iter().position(|c| matches!(c, craft_xml::Node::El(c) if c.is(Local("off")))).map_or(0, |i| i + 1);
+-                e.children.insert(after, craft_xml::Node::El(from.clone()));
++                // Its prefix is that of `new`, which may stand for something else here.
++                e.children.insert(after, craft_xml::Node::El(from.clone().with_attr("xmlns:a", super::NS_A)));
+             }
+         }
+     };
+@@ -1091,7 +1118,8 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
+         && !props.is_empty()
+         && let Some(props) = find(root, props)
+     {
+-        props.children.insert(0, craft_xml::Node::El(craft_xml::El { name: "a:xfrm".into(), attrs: vec![], children: vec![] }));
++        let bare = craft_xml::El { name: "a:xfrm".into(), attrs: vec![], children: vec![] };
++        props.children.insert(0, craft_xml::Node::El(bare.with_attr("xmlns:a", super::NS_A)));
+     }
+     let Some(frame) = find(root, at) else { return };
+     set(frame);
+diff --git a/crates/pptx/src/write/sheet.rs b/crates/pptx/src/write/sheet.rs
+index aee0eea..fd17475 100644
+--- a/crates/pptx/src/write/sheet.rs
++++ b/crates/pptx/src/write/sheet.rs
+@@ -72,9 +72,8 @@ pub fn workbook(c: &Chart) -> Option<(Vec<u8>, Vec<SeriesRefs>)> {
+                 })
+                 .collect()
+         });
+-        let cells = nums.unwrap_or_else(|| {
+-            (0..c.categories.len()).map(|i| Some(c.category_label(i)).filter(|t| !t.is_empty()).map(Val::Text)).collect()
+-        });
++        let cells =
++            nums.unwrap_or_else(|| (0..c.categories.len()).map(|i| Some(c.category_label(i)).filter(|t| !t.is_empty()).map(Val::Text)).collect());
+         cols.push(Column { head: None, cells });
+     }
+     let mut refs = Vec::with_capacity(c.series.len());
+@@ -83,7 +82,8 @@ pub fn workbook(c: &Chart) -> Option<(Vec<u8>, Vec<SeriesRefs>)> {
+         let mut r = SeriesRefs::default();
+         if xy {
+             // What the chart writes for a series without its own x values or sizes.
+-            let xs: Vec<Option<f64>> = if s.x_values.is_empty() { (1..=s.values.len()).map(|v| Some(v as f64)).collect() } else { s.x_values.clone() };
++            let xs: Vec<Option<f64>> =
++                if s.x_values.is_empty() { (1..=s.values.len()).map(|v| Some(v as f64)).collect() } else { s.x_values.clone() };
+             r.categories = Some(range(cols.len(), xs.len()));
+             cols.push(Column { head: None, cells: num(&xs, cat) });
+         } else {
+diff --git a/crates/pptx/src/write/timing.rs b/crates/pptx/src/write/timing.rs
+index f286881..2a8b120 100644
+--- a/crates/pptx/src/write/timing.rs
++++ b/crates/pptx/src/write/timing.rs
+@@ -3,7 +3,7 @@
+ mod kept;
+ 
+ use crate::anim::{AnimClass, AnimStart, Animation, BuildRole, TextBuild, Transition, build_filled, paragraph_build_roles};
+-use crate::{Shape, ShapeId, ShapeKind, Slide};
++use crate::{KeptTiming, Shape, ShapeId, ShapeKind};
+ 
+ use super::shapes::IdMap;
+ use super::{Exp, Out};
+@@ -642,7 +642,15 @@ fn shape_index<'a>(shapes: &'a [Shape], depth: usize, out: &mut std::collections
+ }
+ 
+ /// Write `p:timing` for a slide's animations.
+-pub fn timing(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Slide, idmap: &IdMap) {
++/// What plays on a slide, a layout or a master.
++#[derive(Clone, Copy)]
++pub struct Played<'a> {
++    pub animations: &'a [Animation],
++    pub shapes: &'a [Shape],
++    pub timing: Option<&'a KeptTiming>,
++}
++
++pub fn timing(w: &mut Writer, x: &mut Exp, o: &mut Out, s: Played, idmap: &IdMap) {
+     let Some(mut tree) = tree(x, o, s, idmap) else { return };
+     let mut newer = vec![];
+     kept::newer(&tree, 0, &mut newer);
+@@ -672,9 +680,9 @@ pub fn timing(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Slide, idmap: &IdMap
+ 
+ /// The timing tree of a slide: the one it was read with where the animations still match it, and a
+ /// new one for the rest.
+-fn tree(x: &mut Exp, o: &mut Out, s: &Slide, idmap: &IdMap) -> Option<El> {
+-    let (anims, shapes) = (&s.animations, &s.shapes);
+-    let mut kept = s.timing.as_ref().and_then(|k| kept::Kept::open(k, x, o, idmap));
++fn tree(x: &mut Exp, o: &mut Out, s: Played, idmap: &IdMap) -> Option<El> {
++    let (anims, shapes) = (s.animations, s.shapes);
++    let mut kept = s.timing.and_then(|k| kept::Kept::open(k, x, o, idmap));
+     let mut grp_count: std::collections::HashMap<u32, u32> = Default::default();
+     let mut all: Vec<Eff> = vec![];
+     let mut bld: Vec<(u32, u32, bool)> = vec![];
+diff --git a/crates/pptx/tests/it/chart_shapes.rs b/crates/pptx/tests/it/chart_shapes.rs
+index d53b28c..29541d9 100644
+--- a/crates/pptx/tests/it/chart_shapes.rs
++++ b/crates/pptx/tests/it/chart_shapes.rs
+@@ -150,4 +150,6 @@ fn the_text_drawn_over_all_the_charts_has_one_limit() {
+     let texts = charts.iter().filter_map(|c| c.drawing.as_ref()).flat_map(|d| d.children()).filter_map(|c| c.text.as_ref());
+     let shown: usize = texts.flat_map(|t| &t.paragraphs).map(|p| p.text().len()).sum();
+     assert!((long.len()..=2 << 20).contains(&shown), "{shown}");
++    let last = charts[9].drawing.as_ref().unwrap();
++    assert_eq!(last.children().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Arrow"], "what has no text is still drawn");
+ }
+diff --git a/crates/pptx/tests/it/diagram.rs b/crates/pptx/tests/it/diagram.rs
+index 726c570..a2e0e90 100644
+--- a/crates/pptx/tests/it/diagram.rs
++++ b/crates/pptx/tests/it/diagram.rs
+@@ -3,7 +3,7 @@
+ use super::common;
+ 
+ use common::{deck, export, import, rewrite};
+-use craft_pptx::{ShapeKind, Xfrm};
++use craft_pptx::{Plain, ShapeKind, Xfrm};
+ 
+ const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+ const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+@@ -142,6 +142,10 @@ fn frames_that_repeat_a_large_diagram_have_one_limit() {
+         },
+         &[],
+     );
++    let warnings = |bytes: &[u8]| craft_pptx::import_report(bytes, &Plain).unwrap().2;
++    assert_eq!(warnings(&pptx()), [""; 0]);
++    let told = warnings(&bytes);
++    assert!(told.len() == 1 && told[0].contains("SmartArt"), "{told:?}");
+     let p = import(&bytes);
+     let frames: Vec<_> = p.slides[0].shapes.iter().filter(|s| s.name == "Steps").collect();
+     assert_eq!(frames.len(), 10);
+@@ -149,3 +153,25 @@ fn frames_that_repeat_a_large_diagram_have_one_limit() {
+     let shown: usize = texts.flat_map(|t| &t.paragraphs).map(|p| p.text().len()).sum();
+     assert!((long.len()..=2 << 20).contains(&shown), "{shown}");
+ }
++
++/// Each piece of a run has its language, so an absurdly long one is cut.
++#[test]
++fn a_run_keeps_no_more_than_a_language_tag() {
++    let bytes = rewrite(
++        &pptx(),
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            Some(if name == "ppt/diagrams/data1.xml" {
++                s.replace(r#"lang="en""#, &format!(r#"lang="{}""#, "e".repeat(2_000))).into_bytes()
++            } else {
++                data.to_vec()
++            })
++        },
++        &[],
++    );
++    let p = import(&bytes);
++    let drawing = p.slides[0].shapes.iter().find(|s| s.name == "Steps").unwrap().drawing.clone().unwrap();
++    let runs = drawing.children().iter().filter_map(|c| c.text.as_ref()).flat_map(|t| &t.paragraphs).flat_map(|p| &p.runs);
++    let langs: Vec<_> = runs.filter_map(|r| r.props.lang.as_ref()).map(|l| l.len()).collect();
++    assert_eq!(langs, [256, 256]);
++}
+diff --git a/crates/pptx/tests/it/legacy.rs b/crates/pptx/tests/it/legacy.rs
+new file mode 100644
+index 0000000..12fc761
+--- /dev/null
++++ b/crates/pptx/tests/it/legacy.rs
+@@ -0,0 +1,128 @@
++//! Diagrams of PowerPoint 2003 and before, which newer versions keep as a VML drawing.
++
++use super::common;
++
++use common::{deck, export, import, part, rewrite};
++use craft_pptx::{Geom, Shape, ShapeKind};
++
++const OFF: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
++const TEXT: &str = "ppt/drawings/legacyDiagramText1.bin";
++const INFO: &str = "ppt/legacyDocTextInfo.bin";
++const MS: &str = "http://schemas.microsoft.com/office";
++
++fn record(kind: u16, data: &[u8]) -> Vec<u8> {
++    [&[0, 0][..], &kind.to_le_bytes(), &(data.len() as u32).to_le_bytes(), data].concat()
++}
++
++/// A box's words: a centred paragraph, the first four letters bold and 20 points high.
++fn words() -> Vec<u8> {
++    let text = record(0x0FA8, b"Boss\rand co");
++    let u32s = |v: &[u32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
++    let u16s = |v: &[u16]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
++    let style = [
++        [u32s(&[12]), u16s(&[0]), u32s(&[1 << 11]), u16s(&[1])].concat(),
++        [u32s(&[4, 1 | 1 << 16 | 1 << 17]), u16s(&[1, 0, 20])].concat(),
++        [u32s(&[8, 1 << 18, 0x0500_0000])].concat(),
++    ]
++    .concat();
++    record(0x1022, &[text, record(0x0FA1, &style)].concat())
++}
++
++/// The fonts the words name by number.
++fn fonts() -> Vec<u8> {
++    let mut name: Vec<u8> = "Georgia".encode_utf16().flat_map(u16::to_le_bytes).collect();
++    name.resize(68, 0);
++    record(0x1023, &record(0x03F2, &[record(0x0FC8, &[0; 12]), record(0x07D5, &record(0x0FB7, &name))].concat()))
++}
++
++fn pptx() -> Vec<u8> {
++    let frame = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="1270000" y="0"/><a:ext cx="2540000" cy="1270000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/compatibility"><com:legacyDrawing xmlns:com="http://schemas.openxmlformats.org/drawingml/2006/compatibility" spid="_x0000_s2050"/></a:graphicData></a:graphic></p:graphicFrame>"#;
++    // Units twice as high as they are wide in the frame.
++    let vml = r##"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:p="urn:schemas-microsoft-com:office:powerpoint"><v:group id="Chart" o:spid="_x0000_s2050" style='left:100pt;top:0;width:200pt;height:100pt' coordorigin="1000,500" coordsize="400,100">
++<v:shape type="#_x0000_t75" style='left:1000;top:500;width:400;height:100'/>
++<v:roundrect style='left:1100;top:500;width:200;height:40;v-text-anchor:middle' arcsize="10923f" fillcolor="#0c9 [4]" strokecolor="red" strokeweight="2pt"><v:textbox inset="1mm,0,0,0"/><p:textdata id="rId1"/></v:roundrect>
++<v:shape type="#_x0000_t34" style='left:1100;top:520;width:20;height:100;rotation:270' adj="5400" strokecolor="black [1]"/>
++<v:shape type="#_x0000_t8" style='left:1000;top:560;width:100;height:40;flip:y' filled="f"/>
++<v:line from="1200,540" to="1100,560"/></v:group></xml>"##;
++    let slide_rel = format!(r#"<Relationship Id="rId90" Type="{OFF}/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>"#);
++    let vml_rels = format!(
++        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{MS}/2006/relationships/legacyDiagramText" Target="legacyDiagramText1.bin"/></Relationships>"#
++    );
++    let types = r#"<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/><Default Extension="bin" ContentType="application/vnd.ms-office.legacyDiagramText"/></Types>"#;
++    let pptx = rewrite(
++        &export(&deck()),
++        |name, data| {
++            let s = String::from_utf8_lossy(data);
++            Some(match name {
++                "ppt/slides/slide1.xml" => s.replace("</p:spTree>", &format!("{frame}</p:spTree>")).into_bytes(),
++                "ppt/slides/_rels/slide1.xml.rels" => s.replace("</Relationships>", &format!("{slide_rel}</Relationships>")).into_bytes(),
++                "ppt/_rels/presentation.xml.rels" => {
++                    let rel =
++                        format!(r#"<Relationship Id="rId90" Type="{MS}/2006/relationships/legacyDocTextInfo" Target="legacyDocTextInfo.bin"/>"#);
++                    s.replace("</Relationships>", &format!("{rel}</Relationships>")).into_bytes()
++                }
++                "[Content_Types].xml" => s.replace("</Types>", types).into_bytes(),
++                _ => data.to_vec(),
++            })
++        },
++        &[("ppt/drawings/vmlDrawing1.vml", vml), ("ppt/drawings/_rels/vmlDrawing1.vml.rels", &vml_rels), (TEXT, ""), (INFO, "")],
++    );
++    rewrite(
++        &pptx,
++        |name, data| {
++            Some(match name {
++                TEXT => words(),
++                INFO => fonts(),
++                _ => data.to_vec(),
++            })
++        },
++        &[],
++    )
++}
++
++fn chart(pptx: &[u8]) -> Shape {
++    import(pptx).slides[0].shapes.iter().find(|s| s.name == "Chart").unwrap().clone()
++}
++
++#[test]
++fn an_old_diagram_is_drawn_from_its_vml() {
++    let s = chart(&pptx());
++    assert!(matches!(s.kind, ShapeKind::Opaque { .. }), "kept as it came");
++    let drawing = s.drawing.as_ref().expect("a drawing");
++    assert_eq!(drawing.xfrm, s.xfrm);
++    let [boss, elbow, layer, line] = drawing.children() else { panic!("{:?}", drawing.children()) };
++    let place = |s: &Shape| s.xfrm.map(|x| (x.x, x.y, x.w, x.h)).unwrap();
++
++    assert_eq!(place(boss), (50.0, 0.0, 100.0, 40.0));
++    let text = boss.text.as_ref().unwrap();
++    let lines: Vec<_> = text.paragraphs.iter().map(|p| p.text()).collect();
++    assert_eq!(lines, ["Boss", "and co"]);
++    let [first, second] = [0, 1].map(|i| &text.paragraphs[i].runs[0].props);
++    assert_eq!((first.bold, first.size, first.font.as_deref()), (Some(true), Some(20.0), Some("Georgia")));
++    assert!(second.bold.is_none() && second.size != first.size && second.fill.is_some());
++
++    // On its side, it is as long as it was across the group, not down it.
++    let x = elbow.xfrm.unwrap();
++    assert_eq!((x.rot, x.w, x.h), (270.0, 20.0, 50.0));
++    assert_eq!((x.x + x.w / 2.0, x.y + x.h / 2.0), (55.0, 70.0));
++
++    // The layers of a pyramid are upside down, narrow at the top, but their words are not.
++    assert!(!layer.xfrm.unwrap().flip_v);
++    assert!(matches!(layer.geom, Geom::Custom { .. }));
++    let x = line.xfrm.unwrap();
++    assert_eq!((x.flip_h, x.flip_v), (true, false));
++}
++
++/// A save writes the parts the diagram had, which its XML does not name, and nothing of its drawing.
++/// Copies of the slide share them.
++#[test]
++fn a_save_keeps_an_old_diagram_as_it_was() {
++    let mut p = import(&pptx());
++    let mut copy = (*p.slides[0]).clone();
++    copy.id = craft_pptx::SlideId(9_999);
++    p.slides.push(copy.into());
++    let saved = export(&import(&export(&p)));
++    assert_eq!(import(&saved).slides.iter().flat_map(|s| &s.shapes).filter(|s| s.name == "Chart" && s.drawing.is_some()).count(), 2);
++    assert_eq!(chart(&saved).drawing, chart(&pptx()).drawing);
++    assert!(!part(&saved, "ppt/slides/slide1.xml").contains("Boss"));
++}
+diff --git a/crates/pptx/tests/it/main.rs b/crates/pptx/tests/it/main.rs
+index a0ed0d9..63ee51b 100644
+--- a/crates/pptx/tests/it/main.rs
++++ b/crates/pptx/tests/it/main.rs
+@@ -9,8 +9,10 @@ mod diagram;
+ mod equation;
+ mod kept;
+ mod kept_timing;
++mod legacy;
+ mod notes;
+ mod objects;
+ mod read;
+ mod timing;
++mod untouched;
+ mod write;
+diff --git a/crates/pptx/tests/it/notes.rs b/crates/pptx/tests/it/notes.rs
+index ae7f3fb..cd6ad7b 100644
+--- a/crates/pptx/tests/it/notes.rs
++++ b/crates/pptx/tests/it/notes.rs
+@@ -18,11 +18,15 @@ const NOTES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"
+ 
+ /// A deck with one notes slide, its notes replaced by [`NOTES_XML`].
+ fn deck() -> Vec<u8> {
++    deck_with_notes(NOTES_XML)
++}
++
++fn deck_with_notes(xml: &str) -> Vec<u8> {
+     let mut p = common::deck();
+     Arc::make_mut(&mut p.slides[0]).notes = TextBody::from_text("placeholder");
+     let bytes = export(&p);
+     assert!(part(&bytes, NOTES).contains("placeholder"), "the export has no {NOTES}");
+-    rewrite(&bytes, |name, data| Some(if name == NOTES { NOTES_XML.as_bytes().to_vec() } else { data.to_vec() }), &[])
++    rewrite(&bytes, |name, data| Some(if name == NOTES { xml.as_bytes().to_vec() } else { data.to_vec() }), &[])
+ }
+ 
+ fn assert_formatted(notes: &TextBody) {
+@@ -154,3 +158,21 @@ fn a_notes_box_takes_the_outline_of_the_notes_master() {
+     let saved = part(&export(&import(&src)), NOTES);
+     assert!(saved.contains(r#"prst="ellipse""#), "{saved}");
+ }
++
++/// A shape whose id can't be kept gets one that no other shape of the page has, so what is joined to
++/// it stays joined.
++#[test]
++fn a_connector_on_the_notes_page_stays_on_its_shape() {
++    let sp = |id: u32, name: &str| format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#);
++    // As many as it takes to have the id a new shape would get.
++    let last = import(&deck()).next_id + 20;
++    let boxes: String = (5..last).map(|id| sp(id, "Box")).collect();
++    let line = r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="4" name="Line"/><p:cNvCxnSpPr><a:stCxn id="1073741824" idx="1"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp>"#;
++    let page = NOTES_XML.replace("</p:spTree>", &format!("{boxes}{}{line}</p:spTree>", sp(1_073_741_824, "Joined")));
++    let p = import(&deck_with_notes(&page));
++    let shapes = &p.slides[0].notes_page.as_ref().unwrap().shapes;
++    let joined = shapes.iter().find(|s| s.name == "Joined").unwrap().id;
++    assert_eq!(shapes.iter().filter(|s| s.id == joined).count(), 1);
++    let craft_pptx::ShapeKind::Connector { start, .. } = shapes.last().unwrap().kind else { panic!("the line") };
++    assert_eq!(start.unwrap().0, joined);
++}
+diff --git a/crates/pptx/tests/it/untouched.rs b/crates/pptx/tests/it/untouched.rs
+new file mode 100644
+index 0000000..c249f62
+--- /dev/null
++++ b/crates/pptx/tests/it/untouched.rs
+@@ -0,0 +1,194 @@
++//! What the model does not use of a file, and a save has to write back all the same.
++
++use super::common;
++
++use common::{deck, export, import, part, rewrite};
++use craft_pptx::ShapeKind;
++
++const NS: &str = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
++const XFRM: &str = r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm>"#;
++const SLIDE: &str = "ppt/slides/slide1.xml";
++const LAYOUT: &str = "ppt/slideLayouts/slideLayout1.xml";
++const MASTER: &str = "ppt/slideMasters/slideMaster1.xml";
++
++/// A two-slide deck with each `(part, from, to)` replaced once.
++fn changed(edits: &[(&str, &str, &str)]) -> Vec<u8> {
++    let mut p = deck();
++    common::add_slide(&mut p);
++    rewrite(
++        &export(&p),
++        |name, data| {
++            let mut s = String::from_utf8_lossy(data).into_owned();
++            for (_, from, to) in edits.iter().filter(|(part, ..)| *part == name) {
++                assert!(s.contains(from), "no {from} in {name}: {s}");
++                s = s.replacen(from, to, 1);
++            }
++            Some(s.into_bytes())
++        },
++        &[],
++    )
++}
++
++fn shape(id: u32, locks: &str, props: &str) -> String {
++    format!(
++        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Shape {id}">{props}</p:cNvPr><p:cNvSpPr>{locks}</p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr>{XFRM}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:sp></p:spTree>"#
++    )
++}
++
++/// A fade of shape `id`, as PowerPoint writes it.
++fn fade(id: u32) -> String {
++    format!(
++        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="5" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="7" dur="500"/><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#
++    )
++}
++
++#[test]
++fn a_layout_and_a_master_keep_their_animations_transition_and_header_settings() {
++    let hf = r#"<p:hf sldNum="0" hdr="0"/>"#;
++    let end = format!(r#"<p:transition spd="slow"><p:push dir="u"/></p:transition>{}{hf}"#, fade(77));
++    let shown = shape(77, "", "");
++    let pptx = changed(&[
++        (LAYOUT, "</p:spTree>", &shown),
++        (LAYOUT, "</p:sldLayout>", &format!("{end}</p:sldLayout>")),
++        (MASTER, "</p:spTree>", &shown),
++        (MASTER, "<p:txStyles>", &format!("{end}<p:txStyles>")),
++    ]);
++    let mut out = pptx;
++    for _ in 0..2 {
++        out = export(&import(&out));
++        for name in [LAYOUT, MASTER] {
++            let xml = part(&out, name);
++            assert!(xml.contains("p:push") && xml.contains("<p:hf"), "{name}: {xml}");
++            let id = xml.split(r#"name="Shape 77""#).next().unwrap().rsplit(r#"id=""#).next().unwrap().trim_end_matches(['"', ' ']);
++            assert!(xml.contains(r#"filter="fade""#) && xml.contains(&format!(r#"spid="{id}""#)), "{name}: the effect lost shape {id}: {xml}");
++        }
++    }
++}
++
++#[test]
++fn locks_that_are_not_lock_stay() {
++    let p = import(&changed(&[(SLIDE, "</p:spTree>", &shape(9, r#"<a:spLocks noChangeAspect="1" noTextEdit="1"/>"#, ""))]));
++    assert!(!p.slides[0].shapes[0].locked);
++    let xml = part(&export(&p), SLIDE);
++    assert!(xml.contains("noChangeAspect") && xml.contains("noTextEdit") && !xml.contains("noMove"), "{xml}");
++}
++
++#[test]
++fn the_settings_of_the_presentation_stay() {
++    let name = "ppt/presentation.xml";
++    let out = export(&import(&changed(&[(name, "<p:presentation ", r#"<p:presentation autoCompressPictures="0" removePersonalInfoOnSave="1" "#)])));
++    let xml = part(&out, name);
++    assert!(xml.contains(r#"autoCompressPictures="0""#) && xml.contains(r#"removePersonalInfoOnSave="1""#), "{xml}");
++}
++
++#[test]
++fn a_theme_that_names_no_font_gains_none() {
++    let name = "ppt/theme/theme1.xml";
++    let xml = part(&export(&deck()), name);
++    let latin = &xml[xml.find("<a:latin").unwrap()..];
++    let latin = &latin[..=latin.find('>').unwrap()];
++    let out = export(&import(&changed(&[(name, latin, r#"<a:latin typeface=""/>"#)])));
++    assert!(part(&out, name).contains(r#"<a:majorFont><a:latin typeface=""/>"#));
++}
++
++/// Links that start a macro or another presentation, which nothing here runs.
++#[test]
++fn links_we_do_not_follow_stay() {
++    let rels = "ppt/slides/_rels/slide1.xml.rels";
++    let link = |a: &str, id: &str| format!(r#"<a:hlinkClick {NS} r:id="{id}" action="ppaction://{a}"/>"#);
++    let out = export(&import(&changed(&[
++        (SLIDE, "</p:spTree>", &shape(9, "", &link("macro?name=Next", ""))),
++        (SLIDE, "</p:spTree>", &shape(10, "", &link("hlinkpres?slideindex=2", "rIdOther"))),
++        (
++            rels,
++            "</Relationships>",
++            r#"<Relationship Id="rIdOther" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="other.pptx" TargetMode="External"/></Relationships>"#,
++        ),
++    ])));
++    let xml = part(&out, SLIDE);
++    assert!(xml.contains("ppaction://macro?name=Next") && xml.contains("ppaction://hlinkpres?slideindex=2"), "{xml}");
++    assert!(part(&out, rels).contains("other.pptx"));
++}
++
++/// A slide zoom: kept with its picture, and its link follows the slide it shows.
++#[test]
++fn a_slide_zoom_stays_with_its_slide() {
++    let rels = "ppt/slides/_rels/slide1.xml.rels";
++    let zoom = format!(
++        r#"<mc:AlternateContent {NS} xmlns:pslz="http://schemas.microsoft.com/office/powerpoint/2016/slidezoom"><mc:Choice Requires="pslz"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Slide Zoom 3"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/powerpoint/2016/slidezoom"><pslz:sldZm><pslz:sldZmObj sldId="257" cId="1"><pslz:zmPr transitionDur="1000"/></pslz:sldZmObj></pslz:sldZm></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id="4" name="Slide Zoom 3"><a:hlinkClick r:id="rIdSlide" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdPic"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{XFRM}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></mc:Fallback></mc:AlternateContent></p:spTree>"#
++    );
++    let base = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
++    let p = import(&changed(&[
++        (SLIDE, "</p:spTree>", &zoom),
++        (
++            rels,
++            "</Relationships>",
++            &format!(
++                r#"<Relationship Id="rIdSlide" Type="{base}/slide" Target="slide2.xml"/><Relationship Id="rIdPic" Type="{base}/image" Target="../theme/theme1.xml"/></Relationships>"#
++            ),
++        ),
++    ]));
++    assert!(matches!(&p.slides[0].shapes[0].kind, ShapeKind::Opaque { .. }), "{:?}", p.slides[0].shapes[0].kind);
++    let out = export(&p);
++    assert!(part(&out, SLIDE).contains("sldZmObj"));
++    assert!(part(&out, rels).contains("slide2.xml"));
++}
++
++/// A picture PowerPoint sharpened or cut out of its background keeps the original and what was done,
++/// until another picture takes its place.
++#[test]
++fn a_corrected_picture_keeps_its_original() {
++    let effects = r#"<a14:imgEffect><a14:backgroundRemoval t="10" b="90" l="0" r="100"><a14:foregroundMark x1="1" y1="2" x2="3" y2="4"/></a14:backgroundRemoval></a14:imgEffect><a14:imgEffect><a14:artisticBlur radius="7"/></a14:imgEffect>"#;
++    let pic = format!(
++        r#"<p:pic><p:nvPicPr><p:cNvPr id="70" name="Cut out"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId71"><a:extLst><a:ext uri="{{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}}"><a14:imgProps xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><a14:imgLayer r:embed="rId72">{effects}</a14:imgLayer></a14:imgProps></a:ext></a:extLst></a:blip><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{XFRM}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree>"#
++    );
++    let photo = "http://schemas.microsoft.com/office/2007/relationships/hdphoto";
++    let rels = format!(
++        r#"<Relationship Id="rId71" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/made.png"/><Relationship Id="rId72" Type="{photo}" Target="../media/hdphoto1.wdp"/></Relationships>"#
++    );
++    let types = r#"<Default Extension="wdp" ContentType="image/vnd.ms-photo"/><Default Extension="png" ContentType="image/png"/></Types>"#;
++    let rels_part = "ppt/slides/_rels/slide1.xml.rels";
++    let pptx = changed(&[(SLIDE, "</p:spTree>", &pic), (rels_part, "</Relationships>", &rels), ("[Content_Types].xml", "</Types>", types)]);
++    let pptx = rewrite(&pptx, |_, data| Some(data.to_vec()), &[("ppt/media/made.png", "made"), ("ppt/media/hdphoto1.wdp", "original")]);
++    let mut p = import(&pptx);
++    let saved = export(&import(&export(&p)));
++    assert!(part(&saved, SLIDE).contains(effects), "{}", part(&saved, SLIDE));
++    assert!(part(&saved, rels_part).contains(photo));
++
++    let other = p.media.iter().find(|m| m.name.ends_with(".wdp")).unwrap().id;
++    let slide = std::sync::Arc::make_mut(&mut p.slides[0]);
++    let Some(ShapeKind::Picture { fill }) = slide.shapes.iter_mut().find(|s| s.name == "Cut out").map(|s| &mut s.kind) else { panic!("a picture") };
++    (fill.media, fill.artistic) = (other, None);
++    assert!(!part(&export(&p), SLIDE).contains("imgEffect"));
++}
++
++/// Colours a slide or a layout has instead of its theme's.
++#[test]
++fn a_slide_keeps_its_own_theme_colours() {
++    let map = r#"<p:clrMapOvr><a:overrideClrMapping bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/></p:clrMapOvr>"#;
++    let from = "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>";
++    let rel = |n: u32| {
++        format!(
++            r#"<Relationship Id="rId80" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/themeOverride" Target="../theme/themeOverride{n}.xml"/></Relationships>"#
++        )
++    };
++    let colours = |accent: &str| {
++        format!(
++            r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:clrScheme name="Own"><a:accent1><a:srgbClr val="{accent}"/></a:accent1></a:clrScheme></a:themeOverride>"#
++        )
++    };
++    let pptx = changed(&[
++        (SLIDE, from, map),
++        (LAYOUT, from, map),
++        ("ppt/slides/_rels/slide1.xml.rels", "</Relationships>", &rel(1)),
++        ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", "</Relationships>", &rel(2)),
++    ]);
++    let (one, two) = (colours("123456"), colours("654321"));
++    let pptx = rewrite(&pptx, |_, data| Some(data.to_vec()), &[("ppt/theme/themeOverride1.xml", &one), ("ppt/theme/themeOverride2.xml", &two)]);
++    for p in [import(&pptx), import(&export(&import(&pptx)))] {
++        let accent = |c: &Option<craft_drawingml::color::ColorScheme>| c.as_ref().map(|c| c.get(craft_drawingml::color::SchemeSlot::Accent1).hex());
++        assert_eq!(accent(&p.slides[0].theme_colors).as_deref(), Some("123456"));
++        assert_eq!(accent(&p.masters[0].layouts[0].theme_colors).as_deref(), Some("654321"));
++        assert_eq!(p.slides[1].theme_colors, None);
++    }
++}
+diff --git a/crates/pptx/tests/it/write.rs b/crates/pptx/tests/it/write.rs
+index ceddf7d..ec0a0c1 100644
+--- a/crates/pptx/tests/it/write.rs
++++ b/crates/pptx/tests/it/write.rs
+@@ -433,3 +433,30 @@ fn a_transition_without_an_effect_keeps_its_duration() {
+     std::sync::Arc::make_mut(&mut p.slides[0]).transition = t.clone();
+     assert_eq!(common::import(&common::export(&p)).slides[0].transition, t);
+ }
++
++/// A place the file left out is written in the DrawingML namespace, even where the file uses the
++/// usual prefix for something else.
++#[test]
++fn a_place_the_file_left_out_is_drawingml() {
++    const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
++    let frame = format!(
++        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm xmlns:a="urn:other" xmlns:q="{A}"><q:ext cx="1270000" cy="1270000"/></p:xfrm><a:graphic><a:graphicData uri="urn:unknown"/></a:graphic></p:graphicFrame>"#
++    );
++    let src = common::rewrite(
++        &common::export(&deck()),
++        |name, data| {
++            Some(if name == "ppt/slides/slide1.xml" {
++                String::from_utf8_lossy(data).replace("</p:spTree>", &format!("{frame}</p:spTree>")).into_bytes()
++            } else {
++                data.to_vec()
++            })
++        },
++        &[],
++    );
++    let mut p = common::import(&src);
++    let s = Arc::make_mut(&mut p.slides[0]).shapes.last_mut().unwrap();
++    assert!(matches!(s.kind, ShapeKind::Opaque { .. }));
++    s.xfrm = Some(Xfrm::new(10.0, 20.0, 200.0, 50.0));
++    let xml = part(&common::export(&p), "ppt/slides/slide1.xml");
++    assert!(xml.contains(&format!(r#"<a:off x="127000" y="254000" xmlns:a="{A}"/><q:ext cx="2540000" cy="635000"/>"#)), "{xml}");
++}
