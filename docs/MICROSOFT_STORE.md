@@ -6,18 +6,32 @@ La tienda firma gratis los paquetes MSIX, así que Windows no avisa al instalarl
 
 - `packaging/microsoft-store/package.ps1` envuelve, sin recompilar, el ZIP de una ejecución de `windows-mac.yml` que ha pasado. `test.ps1` lo instala con un certificado de prueba, pasa `--check-package` dentro, abre una presentación desde Windows, la cambia, guarda una copia, hace las capturas de la ficha y lo desinstala. `microsoft-store.yml` hace las dos cosas y pasa las pruebas de Microsoft. No envía nada.
 - Las capturas usan «Un jardín para las abejas» (`examples/`), la presentación de la [web de Posy](https://frandavid100.github.io/posy/petal-es.html), en el naranja de Petal.
-- `identity.json` tiene valores de prueba. Los buenos son los tres de **Product identity** en Partner Center y el nombre reservado, copiados tal cual.
+- `identity.json` tiene los valores de **Product identity** de Partner Center, que son públicos y tienen que coincidir. En la tienda se llama «Petal Presentations», nombre que David reservó el 31/12/2026; la reserva caduca a los tres meses si no se envía nada. Su página será https://apps.microsoft.com/detail/9NGGPZPW4TZ8.
 - Las versiones de la tienda son cuatro números que siempre suben: alpha.3-windows.1 es 1.0.31.0 y beta.1-windows.1, 1.0.10011.0. Falta la regla de la versión final.
 - Preferencias y copias de recuperación van a la carpeta del paquete (`%LOCALAPPDATA%\Packages\…\LocalCache`), y Windows las borra al desinstalar. Las presentaciones no se tocan.
 
-## Al enviarla
+## El envío, paso a paso
 
-- **Motivo de `runFullTrust`**: "Petal is a desktop presentation editor built with GTK. It is a Win32 program and needs full trust to run and to open and save the presentations the user chooses."
-- **Privacidad**: https://github.com/frandavid100/petal/blob/main/docs/PRIVACY.md (obligatoria aunque no recoja nada).
-- **Licencia**: GPL-3.0-or-later. En los términos de licencia adicionales, https://github.com/frandavid100/petal/blob/main/LICENSE, para que valga en lugar de la de Microsoft.
-- **Web**: https://frandavid100.github.io/posy/petal.html. **Contacto**: https://github.com/frandavid100/petal/issues
-- **Categoría**: Productividad. **Precio**: gratis.
-- Las normas piden un programa que funcione por completo (10.1.2) y una ficha que cuente sus límites (10.1.1). La tienda no tiene etiqueta de versión de prueba: mientras lo sea, lo dice la descripción.
+Lo hace David en [Partner Center](https://aka.ms/submitwindowsapp): «Petal Presentations» y empezar un envío. Las pantallas van en este orden; lo que no sale aquí se deja como está.
+
+1. **Pricing and availability**: todos los mercados y precio gratis.
+2. **Properties**
+   - **Category**: Productividad.
+   - **Privacy policy URL**: https://github.com/frandavid100/petal/blob/main/docs/PRIVACY.md (obligatoria aunque no recoja nada).
+   - **Website**: https://frandavid100.github.io/posy/petal.html
+   - **Support contact info**: https://github.com/frandavid100/petal/issues
+3. **Age ratings**: es una aplicación de productividad. No tiene violencia, sexo, drogas, apuestas ni compras, los usuarios no hablan entre sí y no comparte la ubicación ni datos personales.
+4. **Packages**: el archivo `.msix`. La tienda lo firma. Solo para escritorio de Windows 10 y 11.
+5. **Store listings**: en español y en inglés, con los textos de abajo y las cuatro capturas de cada idioma, en orden. Como **Store logo** de 300 × 300, `icono-300.png`.
+   - **Additional license terms**: https://github.com/frandavid100/petal/blob/main/LICENSE, para que valga la GPL-3.0-or-later en lugar de la licencia de Microsoft.
+   - **Copyright and trademark info**: David Prieto. GPL-3.0-or-later.
+6. **Submission options**
+   - **Restricted capabilities**, motivo de `runFullTrust`: "Petal is a desktop presentation editor built with GTK. It is a Win32 program and needs full trust to run and to open and save the presentations the user chooses."
+   - **Notes for certification**: "Petal needs no account and no Internet connection. To try it, start it, write on the first slide, save with Ctrl+S and present with F5. It is a beta, as the description says."
+
+Normas que afectan a la ficha:
+
+- El programa tiene que funcionar por completo (10.1.2) y la ficha, contar sus límites (10.1.1). La tienda no tiene etiqueta de versión de prueba: mientras sea beta, lo dice la descripción.
 - El nombre tiene que ser único y no puede llevar texto publicitario ni palabras clave de más (10.1.1). Los términos de búsqueda son siete como mucho y sin nombres de productos ajenos (10.1.3): «PowerPoint» solo va en la descripción.
 
 ## Ficha en español
@@ -26,11 +40,11 @@ La tienda firma gratis los paquetes MSIX, así que Windows no avisa al instalarl
 
 **Descripción**:
 
-Petal es un programa sencillo para hacer presentaciones. Abre y guarda archivos de PowerPoint (.pptx), también los que tienen contraseña.
+Petal Presentations es un programa sencillo para hacer presentaciones. Abre y guarda archivos de PowerPoint (.pptx), también los que tienen contraseña.
 
 Escribe directamente en la diapositiva y añade imágenes, formas, tablas y gráficos desde una sola barra. Empieza con los diseños de la presentación o con tus propias plantillas. Cuando presentes, tendrás tus notas y la diapositiva siguiente en tu pantalla, y el público verá solo la diapositiva.
 
-Petal es una versión de prueba. No conserva todo lo que puede guardar PowerPoint, como las macros. Antes de guardar sobre un archivo, te dice si perdería algo y te ofrece guardar una copia. En Windows solo ha pasado pruebas automáticas: trabaja con copias de tus presentaciones y cuéntanos los fallos.
+Petal está en fase beta. No conserva todo lo que puede guardar PowerPoint, como las macros. Antes de guardar sobre un archivo, te dice si perdería algo y te ofrece guardar una copia. En Windows solo ha pasado pruebas automáticas: trabaja con copias de tus presentaciones y cuéntanos los fallos.
 
 Es gratis, sin anuncios ni cuentas, y no recoge datos. Es software libre: su código está en github.com/frandavid100/petal. Utiliza el motor DeckCraft, y su interfaz, sus pruebas y su empaquetado se escriben con asistencia de IA.
 
@@ -64,11 +78,11 @@ Petal es un proyecto independiente, sin relación con Microsoft. PowerPoint es u
 
 **Descripción**:
 
-Petal is a simple program for making presentations. It opens and saves PowerPoint files (.pptx), including those with a password.
+Petal Presentations is a simple program for making presentations. It opens and saves PowerPoint files (.pptx), including those with a password.
 
 Write directly on the slide, and add pictures, shapes, tables and charts from a single bar. Start from the presentation's layouts or from your own templates. When you present, you have your notes and the next slide on your screen, and the audience sees only the slide.
 
-Petal is a test version. It does not keep everything PowerPoint can store, such as macros. Before saving over a file, it tells you if anything would be lost and offers to save a copy. On Windows it has only passed automatic checks: work on copies of your presentations and tell us about any problem.
+Petal is in beta. It does not keep everything PowerPoint can store, such as macros. Before saving over a file, it tells you if anything would be lost and offers to save a copy. On Windows it has only passed automatic checks: work on copies of your presentations and tell us about any problem.
 
 It is free, with no ads or accounts, and it collects no data. It is free software: its code is at github.com/frandavid100/petal. It uses the DeckCraft engine, and its interface, tests and packaging are written with AI assistance.
 
