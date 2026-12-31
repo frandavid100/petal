@@ -237,9 +237,13 @@ pub fn has_rel_refs(el: &El) -> bool {
 }
 
 /// Namespace prefixes whose `mc:Choice` content the readers understand.
-pub const SUPPORTED_MC: [&str; 10] = ["p14", "p15", "p159", "a14", "a16", "p1510", "a15", "c14", "p188", "cx1"];
+pub const SUPPORTED_MC: [&str; 11] = ["p14", "p15", "p159", "a14", "a16", "p1510", "a15", "c14", "p188", "cx1", "cx2"];
 
-/// An Office 2016 chart sits in a `cx1` choice; it is taken only when the choice holds a
+/// The prefixes of the Office 2016 charts we draw: `cx1` for most and `cx2` for funnels. A map
+/// (`cx4`) keeps its fallback picture.
+const CHARTEX_MC: [&str; 2] = ["cx1", "cx2"];
+
+/// An Office 2016 chart sits in a [`CHARTEX_MC`] choice; it is taken only when the choice holds a
 /// `chartex` graphic (the fallback is a picture or "this chart isn't available" text).
 fn chartex_readable(ch: &El) -> bool {
     ch.find_all(Local("graphicData")).any(|g| g.attr_local("uri").is_some_and(|u| u.ends_with("/chartex")))
@@ -289,7 +293,8 @@ fn append_mc(mut ac_el: El, out: &mut Vec<Node>, depth: usize, keep: &dyn Fn(&El
         }
         let requires = ch.attr_local("Requires").unwrap_or("");
         let req_ok = requires.split_whitespace().all(|r| SUPPORTED_MC.contains(&r));
-        let modelled = !ch.elements().any(|e| e.is(Local("contentPart"))) && (!requires.contains("cx1") || chartex_readable(ch));
+        let modelled = !ch.elements().any(|e| e.is(Local("contentPart")))
+            && (!requires.split_whitespace().any(|r| CHARTEX_MC.contains(&r)) || chartex_readable(ch));
         req_ok && modelled
     });
     let index = choice.or_else(|| ac_el.children.iter().position(|node| matches!(node, Node::El(e) if e.is(Local("Fallback")))));

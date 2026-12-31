@@ -91,6 +91,8 @@ pub struct Exp<'a> {
     placeholder: Option<String>,
     /// Parts of unmodelled objects whose own relationships are written.
     sub_rels_done: std::collections::HashSet<MediaId>,
+    /// The part with the fonts of old diagrams' texts, which the presentation points to.
+    old_text_info: Option<(String, MediaId)>,
 }
 
 /// A part being written: its name and relationships.
@@ -134,6 +136,13 @@ impl Sink for Snk<'_, '_> {
     fn custom_show_index(&self, name: &str) -> Option<usize> {
         self.0.p.custom_shows.iter().position(|c| c.name == name)
     }
+}
+
+/// How a kept object's link to a slide of this presentation goes among its parts.
+const SLIDE_LINK: &str = "ppaction://hlinksldjump#";
+
+pub(crate) fn slide_link(slide: SlideId) -> String {
+    format!("{SLIDE_LINK}{}", slide.0)
 }
 
 /// A 1×1 transparent PNG, written for pictures whose image is missing.
@@ -221,6 +230,10 @@ impl<'a> Exp<'a> {
         let m = self.media(id)?;
         if m.data.is_empty() {
             let link = m.link.clone()?;
+            if link.starts_with(SLIDE_LINK) {
+                let part = self.linked_slide(&link)?.clone();
+                return Some(o.rels.add(kind, &craft_opc::relative(&o.name, &part), false));
+            }
             return Some(o.rels.add(kind, &link, true));
         }
         let part = self.media_part(id)?;
@@ -233,6 +246,10 @@ impl<'a> Exp<'a> {
         }
         let part = self.media_part(id)?;
         Some(o.rels.add(kind, &craft_opc::relative(&o.name, &part), false))
+    }
+    /// The part of the slide a [`slide_link`] names, if it is still there.
+    fn linked_slide(&self, link: &str) -> Option<&String> {
+        self.slide_parts.get(&SlideId(link.strip_prefix(SLIDE_LINK)?.parse().ok()?))
     }
     /// Writes the relationships of the parts an unmodelled object brought along: the entries whose
     /// id is a part's own, a `/` and the id that part uses (see the reader's `opaque_part`).
@@ -249,6 +266,11 @@ impl<'a> Exp<'a> {
             let Some(from) = self.media_part(holder) else { continue };
             let Some(item) = self.media(*m) else { continue };
             let (target, external) = match &item.link {
+                // The part still names a deleted slide's link: it goes to the first one.
+                Some(l) if l.starts_with(SLIDE_LINK) => match self.linked_slide(l).or_else(|| self.slide_parts.get(&self.p.slides.first()?.id)) {
+                    Some(p) => (craft_opc::relative(&from, p), false),
+                    None => continue,
+                },
                 Some(l) if item.data.is_empty() => (l.clone(), true),
                 _ => match self.media_part(*m) {
                     Some(p) => (craft_opc::relative(&from, &p), false),
@@ -269,6 +291,17 @@ impl<'a> Exp<'a> {
             if let Some(name) = self.media_part(holder) {
                 self.pkg.rels(&name, &rels);
                 self.sub_rels_done.insert(holder);
+            }
+        }
+    }
+    /// Links an old diagram's drawing, which its XML doesn't name, to the slide, and the fonts of its
+    /// texts to the presentation.
+    fn old_diagram_rels(&mut self, o: &mut Out, parts: &[(String, String, MediaId)]) {
+        for (id, kind, m) in parts {
+            match kind.rsplit('/').next() {
+                Some("vmlDrawing") if !id.contains('/') => drop(self.media_rel(o, *m, kind)),
+                Some("legacyDocTextInfo") => drop(self.old_text_info.get_or_insert_with(|| (kind.clone(), *m))),
+                _ => {}
             }
         }
     }
@@ -433,6 +466,15 @@ fn clr_map_ovr(w: &mut Writer, map: Option<&[(String, String)]>) {
 }
 
 /// The twelve colour map attributes, each a theme slot (the default for anything else).
+/// Writes the colours `o` has instead of its theme's, in a part of their own.
+fn theme_override(x: &mut Exp, o: &mut Out, colors: Option<&craft_drawingml::color::ColorScheme>) {
+    let Some(colors) = colors else { return };
+    x.n_kept += 1;
+    let name = format!("ppt/theme/themeOverride{}.xml", x.n_kept);
+    x.pkg.xml_part(&name, "application/vnd.openxmlformats-officedocument.themeOverride+xml", craft_drawingml::theme::override_xml(colors));
+    o.rels.add("themeOverride", &craft_opc::relative(&o.name, &name), false);
+}
+
 fn clr_map_attrs(map: &[(String, String)]) -> A {
     let mut a = A::new();
     for (k, d) in CLR_KEYS {
@@ -645,6 +687,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
         table_style_set: Default::default(),
         placeholder: None,
         sub_rels_done: Default::default(),
+        old_text_info: None,
     };
     for (i, s) in p.slides.iter().enumerate() {
         x.slide_parts.insert(s.id, format!("ppt/slides/slide{}.xml", i + 1));
@@ -837,6 +880,9 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
     for k in kept.iter().filter(|k| !k.rel_type.is_empty() && !k.from_root) {
         pres.rels.add_new(&k.rel_type, &craft_opc::relative("ppt/presentation.xml", &k.name), false);
     }
+    if let Some((kind, id)) = x.old_text_info.take() {
+        x.media_rel(&mut pres, id, &kind);
+    }
     x.pkg.rels("ppt/presentation.xml", &pres.rels);
     for k in &kept {
         if k.content_type.is_empty() {
@@ -867,8 +913,16 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
         "p:sldLayout",
         A::new().o("showMasterSp", (!l.show_master_shapes).then_some("0")).a("type", l.kind.xml()).t("preserve", l.preserve),
     );
-    csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[]);
+    let ids = csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[]);
     clr_map_ovr(&mut w, l.color_map.as_deref());
+    theme_override(x, o, l.theme_colors.as_ref());
+    if let Some(t) = &l.transition {
+        timing::transition(&mut w, x, o, t);
+    }
+    timing::timing(&mut w, x, o, timing::Played { animations: &l.animations, shapes: &l.shapes, timing: l.timing.as_ref() }, &ids);
+    if let Some(hf) = &l.header_footer {
+        w.raw(hf);
+    }
     ext_list(&mut w, ext_children(l.raw_ext.as_deref()).as_deref());
     w.close();
     w.into_bytes()
@@ -877,13 +931,20 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
 fn master_xml(x: &mut Exp, o: &mut Out, m: &Master, layouts: &[(u64, String)]) -> Vec<u8> {
     let mut w = Writer::document();
     root_open(&mut w, "p:sldMaster", A::new().t("preserve", m.preserve));
-    csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[]);
+    let ids = csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[]);
     clr_map(&mut w, &m.color_map);
     w.open("p:sldLayoutIdLst", &[]);
     for (id, rid) in layouts {
         w.tag("p:sldLayoutId").attr("id", id).attr("r:id", rid).empty();
     }
     w.close();
+    if let Some(t) = &m.transition {
+        timing::transition(&mut w, x, o, t);
+    }
+    timing::timing(&mut w, x, o, timing::Played { animations: &m.animations, shapes: &m.shapes, timing: m.timing.as_ref() }, &ids);
+    if let Some(hf) = &m.header_footer {
+        w.raw(hf);
+    }
     w.open("p:txStyles", &[]);
     let (dt, db, dother) = x.defaults.master_styles();
     let pick = |s: &crate::text::ListStyle, d: crate::text::ListStyle| if s.is_empty() { d } else { s.clone() };
@@ -901,10 +962,11 @@ fn slide_xml(x: &mut Exp, o: &mut Out, s: &Slide, comment_rel: Option<&str>) -> 
     root_open(&mut w, "p:sld", A::new().o("showMasterSp", (!s.show_master_shapes).then_some("0")).o("show", s.hidden.then_some("0")));
     let ids = csld(&mut w, x, o, &s.name, s.background.as_ref(), &s.shapes, &s.tags);
     clr_map_ovr(&mut w, s.color_map.as_deref());
+    theme_override(x, o, s.theme_colors.as_ref());
     if let Some(t) = &s.transition {
         timing::transition(&mut w, x, o, t);
     }
-    timing::timing(&mut w, x, o, s, &ids);
+    timing::timing(&mut w, x, o, timing::Played { animations: &s.animations, shapes: &s.shapes, timing: s.timing.as_ref() }, &ids);
     slide_ext_list(&mut w, s.raw_ext.as_deref(), comment_rel);
     w.close();
     w.into_bytes()
@@ -1238,11 +1300,11 @@ fn presentation_xml(x: &mut Exp, o: &mut Out, masters: &[(u64, String)], notes: 
     let ids = slide_ids(p);
     let mut w = Writer::document();
     let first = (p.first_slide_number != 1).then_some(p.first_slide_number.min(9999));
-    root_open(
-        &mut w,
-        "p:presentation",
-        A::new().t("saveSubsetFonts", p.save_subset_fonts).t("embedTrueTypeFonts", !fonts.is_empty()).o("firstSlideNum", first),
-    );
+    let mut a = A::new().t("saveSubsetFonts", p.save_subset_fonts).t("embedTrueTypeFonts", !fonts.is_empty()).o("firstSlideNum", first);
+    for name in crate::read::SETTINGS {
+        a = a.o(name, p.settings.iter().find(|(k, _)| k == name).map(|(_, v)| v));
+    }
+    root_open(&mut w, "p:presentation", a);
     w.open("p:sldMasterIdLst", &[]);
     for (id, rid) in masters {
         w.tag("p:sldMasterId").attr("id", id).attr("r:id", rid).empty();

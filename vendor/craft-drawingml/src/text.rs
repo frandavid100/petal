@@ -437,6 +437,14 @@ pub enum Action {
     PlayMedia,
     /// Nothing happens: the click neither follows a link nor moves the show on. Its sound still plays.
     NoAction,
+    /// An action we don't run (another presentation, a macro, an object's verb), kept as the file
+    /// has it.
+    Other {
+        action: String,
+        /// The file it opens, if any.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        target: String,
+    },
 }
 
 /// Can a link from a (possibly untrusted) deck be opened outside it, by the slide show or by

@@ -1,0 +1,3159 @@
+commit bcb3f95341c943afeab0319c22b00ee9f314cef3
+Author: Claude <noreply@anthropic.com>
+Date:   Thu Dec 31 08:34:09 2026 +0000
+
+    Lo que fallaba al probar 7.462 presentaciones
+    
+    Las .ppt de PowerPoint 97 a 2003 (formas, bocadillos, WordArt, enlaces,
+    colores, texto e imágenes), los colores propios de una diapositiva, las
+    imágenes retocadas y las dañadas, los marcadores sueltos, y las correcciones
+    que pidieron los revisores en comparar, símbolos, áreas y tablas.
+    
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+    Claude-Session: https://claude.ai/code/session_01QHpqAwnxdZ1M22fNcXNYET
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 6af8643..51d3eb6 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -65,6 +65,7 @@ skrifa = "0.47"
+ harfrust = "0.13"
+ vello_cpu = "0.2"
+ vello_common = { version = "0.2", default-features = false }
++png = "0.18"
+ image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }
+ # Base64 for command payloads (engine); base64_compat keeps the legacy lenient decoder. Same rev as craft-deckcraft-format.
+ craft-mime = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "=0.1.0" }
+diff --git a/crates/anim/src/show.rs b/crates/anim/src/show.rs
+index 01a6f6a..33e5e4a 100644
+--- a/crates/anim/src/show.rs
++++ b/crates/anim/src/show.rs
+@@ -422,8 +422,8 @@ impl ShowState {
+                 self.custom = Some(name.clone());
+                 return LinkJump::Show(self.goto(pres, i));
+             }
+-            // Programs and media actions aren't followed.
+-            Action::Program { .. } | Action::PlayMedia | Action::NoAction => None,
++            // Programs, media and other actions aren't followed.
++            Action::Program { .. } | Action::PlayMedia | Action::NoAction | Action::Other { .. } => None,
+         };
+         match target {
+             Some(i) => LinkJump::Show(self.goto(pres, i)),
+diff --git a/crates/engine/src/cmd/design/master_view.rs b/crates/engine/src/cmd/design/master_view.rs
+index 613d40a..9f74e96 100644
+--- a/crates/engine/src/cmd/design/master_view.rs
++++ b/crates/engine/src/cmd/design/master_view.rs
+@@ -265,7 +265,7 @@ pub(super) fn insert_layout(s: &mut Session, p: &Value) -> Result<Value> {
+                 show_master_shapes: true,
+                 preserve: true,
+                 color_map: None,
+-                raw_ext: None,
++                ..Default::default()
+             },
+         );
+         sel.target = Target::Layout { master: mi, layout: at.min(m.layouts.len().saturating_sub(1)) };
+diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
+index 08a1526..774d984 100644
+--- a/crates/engine/src/cmd/edit.rs
++++ b/crates/engine/src/cmd/edit.rs
+@@ -135,7 +135,7 @@ fn copy_inner(s: &mut Session, p: &Value) -> Result<String> {
+     let plain = shapes.iter().filter_map(|x| x.text.as_ref().map(|t| t.text())).collect::<Vec<_>>().join("\n");
+     // The theme of what is being edited: a slide's or layout's colour map, else the master's.
+     let source_theme = super::text::ctx_for(&st.doc, &st.selection).map(|ctx| crate::SourceTheme {
+-        colors: ctx.master.theme.colors.clone(),
++        colors: ctx.colors.clone(),
+         color_map: ctx.color_map.clone(),
+         fonts: ctx.master.theme.fonts.clone(),
+     });
+diff --git a/crates/engine/src/cmd/shape.rs b/crates/engine/src/cmd/shape.rs
+index 523c009..927405e 100644
+--- a/crates/engine/src/cmd/shape.rs
++++ b/crates/engine/src/cmd/shape.rs
+@@ -25,7 +25,7 @@ use appearance::{adjust, change, effects, fill, line, picture_props, quick_style
+ pub use freeform::freeform_path;
+ use freeform::{connect, freeform, ink_to_shape, sites};
+ use picture::{crop, media_options, picture_adjust, picture_change, picture_reset};
+-pub(crate) use size::{NO_TURN, holds_table_or_chart};
++pub(crate) use size::{NO_TURN, holds_frame, in_frame};
+ use size::{clamp_pos, clamp_side, flip, rotate, size_position};
+ 
+ pub fn specs() -> Vec<CommandSpec> {
+diff --git a/crates/engine/src/cmd/shape/size.rs b/crates/engine/src/cmd/shape/size.rs
+index 9b43fa7..a98a932 100644
+--- a/crates/engine/src/cmd/shape/size.rs
++++ b/crates/engine/src/cmd/shape/size.rs
+@@ -161,7 +161,7 @@ pub(super) fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
+         return Ok(Value::Null);
+     }
+     edit_geometry(s, p, SIZE_POS, |sh| {
+-        let framed = holds_table_or_chart(sh);
++        let framed = holds_frame(sh);
+         if let Some(x) = sh.xfrm.as_mut() {
+             let mut next = *x;
+             apply_size(&mut next, spec);
+@@ -175,18 +175,28 @@ pub(super) fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
+     })
+ }
+ 
+-pub(crate) const NO_TURN: &str = "a table or chart cannot be rotated or flipped";
++pub(crate) const NO_TURN: &str = "a table, chart, diagram or embedded object cannot be rotated or flipped";
+ 
+-/// A .pptx file keeps no rotation or flip for a table or chart. A group counts too: ungrouping
+-/// would hand its rotation or flip to them.
+-pub(crate) fn holds_table_or_chart(sh: &deckcraft_model::Shape) -> bool {
++/// A .pptx file keeps no rotation or flip for what it has in a graphic frame: a table, a chart, a
++/// diagram or an embedded object. A group counts too: ungrouping would hand its rotation or flip
++/// to them.
++pub(crate) fn holds_frame(sh: &deckcraft_model::Shape) -> bool {
+     let mut found = false;
+-    deckcraft_model::walk(std::slice::from_ref(sh), &mut |x, _| {
+-        found |= matches!(x.kind, deckcraft_model::ShapeKind::Table(_) | deckcraft_model::ShapeKind::Chart(_));
+-    });
++    deckcraft_model::walk(std::slice::from_ref(sh), &mut |x, _| found |= in_frame(x));
+     found
+ }
+ 
++/// Is it one of those itself?
++pub(crate) fn in_frame(sh: &deckcraft_model::Shape) -> bool {
++    use deckcraft_model::ShapeKind::{Chart, Opaque, Table};
++    match &sh.kind {
++        Table(_) | Chart(_) => true,
++        // Ink and zooms are kept in the same way, but turn as the picture they show.
++        Opaque { xml, .. } => xml.trim_start().starts_with("<p:graphicFrame"),
++        _ => sh.diagram.is_some(),
++    }
++}
++
+ pub(super) fn rotate(s: &mut Session, p: &Value) -> Result<Value> {
+     // A trackpad twist sends many small steps. `gesture: move` keeps them as one undo;
+     // `gesture: end` commits that step and does not rotate again.
+@@ -202,7 +212,7 @@ pub(super) fn rotate(s: &mut Session, p: &Value) -> Result<Value> {
+     }
+     let (abs, by) = (f64_param(p, "deg"), f64_param(p, "by"));
+     let out = edit_geometry(s, p, "shape.rotate", |sh| {
+-        let framed = holds_table_or_chart(sh);
++        let framed = holds_frame(sh);
+         if let Some(x) = sh.xfrm.as_mut() {
+             let r = abs.unwrap_or(x.rot) + by.unwrap_or(0.0);
+             let r = norm_turn(r);
+@@ -238,7 +248,7 @@ pub(super) fn flip(s: &mut Session, p: &Value) -> Result<Value> {
+         if graphic {
+             return Err(bad("shape.flip", "Flip is not available for a Diagram graphic; use `smartArt.layout` to change how it is laid out"));
+         }
+-        if holds_table_or_chart(sh) {
++        if holds_frame(sh) {
+             return Err(bad("shape.flip", NO_TURN));
+         }
+         if let Some(x) = sh.xfrm.as_mut() {
+diff --git a/crates/engine/src/cmd/slide.rs b/crates/engine/src/cmd/slide.rs
+index 1106c12..efaed64 100644
+--- a/crates/engine/src/cmd/slide.rs
++++ b/crates/engine/src/cmd/slide.rs
+@@ -606,9 +606,34 @@ pub fn apply_layout(doc: &mut Presentation, index: usize, layout: LayoutId) -> R
+     }
+     slide.shapes = out;
+     slide.layout = layout;
++    frame_objects(doc, index);
+     Ok(())
+ }
+ 
++/// Give the slide's tables, charts and other objects in a frame the box they are drawn in, when it
++/// comes from the layout: a .pptx file needs it written with them.
++fn frame_objects(doc: &mut Presentation, index: usize) {
++    let boxes: Vec<_> = doc
++        .slides
++        .get(index)
++        .and_then(|sl| {
++            let ctx = deckcraft_model::resolve::Ctx::for_slide(doc, sl)?;
++            let loose = sl.shapes.iter().filter(|o| o.xfrm.is_none() && super::shape::in_frame(o));
++            Some(loose.map(|o| (o.id, deckcraft_model::resolve::xfrm(&ctx, o))).collect())
++        })
++        .unwrap_or_default();
++    if boxes.is_empty() {
++        return;
++    }
++    if let Some(sl) = doc.slides.get_mut(index) {
++        for sh in &mut Arc::make_mut(sl).shapes {
++            if let Some((_, x)) = boxes.iter().find(|(id, _)| *id == sh.id) {
++                sh.xfrm = Some(*x);
++            }
++        }
++    }
++}
++
+ fn set_layout(s: &mut Session, p: &Value) -> Result<Value> {
+     let key = p.get("layout").cloned().ok_or_else(|| bad("slide.layout", "missing `layout`"))?;
+     let targets: Vec<usize> = match opt_usize_param(p, "index", "slide.layout")? {
+@@ -660,6 +685,7 @@ fn reset(s: &mut Session, p: &Value) -> Result<Value> {
+                 }
+             }
+         }
++        frame_objects(doc, i);
+         sel.shapes.clear();
+         Ok(())
+     })?;
+@@ -1486,6 +1512,31 @@ mod tests {
+         assert_eq!(round(&s), 0, "a theme whose layout is plain");
+     }
+ 
++    /// A table in a placeholder takes the box of the layout it goes to, and has it written: a file
++    /// without it shows the table with no size.
++    #[test]
++    fn a_table_in_a_placeholder_always_has_its_own_box() {
++        let mut s = Session::with_new();
++        s.execute("slide.new", &json!({"layout": "titleAndContent"})).expect("new slide");
++        s.execute("insert.table", &json!({"rows": 2, "cols": 2})).expect("table");
++        let i = s.doc().expect("doc").selection.slide;
++        let body = deckcraft_model::Placeholder { kind: deckcraft_model::PhType::Obj, idx: 1, ..Default::default() };
++        let st = s.doc_mut().expect("doc");
++        let slide = std::sync::Arc::make_mut(&mut std::sync::Arc::make_mut(&mut st.doc).slides[i]);
++        slide.shapes.retain(|x| matches!(x.kind, deckcraft_model::ShapeKind::Table(_)));
++        slide.shapes[0].ph = Some(body);
++        let boxed = |s: &Session| {
++            let sl = &s.doc().expect("doc").doc.slides[i];
++            sl.shapes.iter().find(|x| matches!(x.kind, deckcraft_model::ShapeKind::Table(_))).expect("table").xfrm.expect("a box")
++        };
++        s.execute("slide.layout", &json!({"layout": "twoContent"})).expect("layout");
++        let half = boxed(&s);
++        s.execute("slide.layout", &json!({"layout": "titleAndContent"})).expect("layout");
++        assert!(half.w > 0.0 && boxed(&s).w > half.w);
++        s.execute("slide.reset", &json!({})).expect("reset");
++        assert!(boxed(&s).w > half.w);
++    }
++
+     #[test]
+     fn leftover_text_keeps_its_position_when_the_new_layout_has_only_a_picture() {
+         // A layout with a picture placeholder at idx 1 and no text placeholder after it.
+diff --git a/crates/engine/src/cmd/text.rs b/crates/engine/src/cmd/text.rs
+index f32a228..7ad4cb6 100644
+--- a/crates/engine/src/cmd/text.rs
++++ b/crates/engine/src/cmd/text.rs
+@@ -279,6 +279,10 @@ fn body_mut<'a>(doc: &'a mut Presentation, sel: &Selection, t: &TextSel) -> Opti
+         }
+         return None;
+     }
++    // A line has no text in a .pptx file: what was typed on it would be lost.
++    if matches!(sh.kind, ShapeKind::Connector { .. }) && sh.text.is_none() {
++        return None;
++    }
+     Some(sh.text.get_or_insert_with(TextBody::default))
+ }
+ 
+diff --git a/crates/engine/src/cmd/text/editing.rs b/crates/engine/src/cmd/text/editing.rs
+index af7db63..8893594 100644
+--- a/crates/engine/src/cmd/text/editing.rs
++++ b/crates/engine/src/cmd/text/editing.rs
+@@ -24,7 +24,7 @@ pub(super) fn edit(s: &mut Session, p: &Value) -> Result<Value> {
+     let body = match (&sh.kind, cell) {
+         (ShapeKind::Table(t), Some((r, c))) => t.cell(r, c).map(|x| x.text.clone()).ok_or_else(|| bad("text.edit", "no such cell"))?,
+         (ShapeKind::Table(_), None) => return Err(bad("text.edit", "say which `cell` of the table")),
+-        (ShapeKind::Shape | ShapeKind::Connector { .. }, _) => sh.text.clone().unwrap_or_default(),
++        (ShapeKind::Shape, _) => sh.text.clone().unwrap_or_default(),
+         _ => return Err(bad("text.edit", "this object doesn't hold text")),
+     };
+     let at = pos_param(p, "at").unwrap_or_else(|| ed::end(&body));
+@@ -228,3 +228,18 @@ mod rtl_promote_tests {
+         assert_eq!((p.props.rtl, p.props.align), (None, None));
+     }
+ }
++
++#[cfg(test)]
++mod line_tests {
++    use serde_json::json;
++
++    /// A file keeps no text on a line, so there is nowhere to type.
++    #[test]
++    fn a_line_takes_no_text() {
++        let mut s = crate::Session::with_new();
++        s.execute("shape.insert", &json!({"preset": "straightConnector1", "rect": [10, 10, 200, 100]})).unwrap();
++        assert!(s.execute("text.edit", &json!({})).is_err());
++        let st = s.doc().unwrap();
++        assert!(st.selection.text.is_none() && st.doc.slides[st.selection.slide].shapes.last().unwrap().text.is_none());
++    }
++}
+diff --git a/crates/engine/src/compare.rs b/crates/engine/src/compare.rs
+index 6c559f6..9c7423d 100644
+--- a/crates/engine/src/compare.rs
++++ b/crates/engine/src/compare.rs
+@@ -709,7 +709,7 @@ mod tests {
+ 
+         use deckcraft_model::style::PictureFill;
+         use deckcraft_model::text::{Action, Hyperlink, TextBody};
+-        use deckcraft_model::{MediaId, MediaItem, Shape, ShapeId, ShapeKind, SlideId, defaults};
++        use deckcraft_model::{Background, Fill, MediaId, MediaItem, Shape, ShapeId, ShapeKind, SlideId, Transition, defaults};
+ 
+         let mut cur = defaults::new_presentation(None);
+         let first = cur.add_media("a.png", "image/png", vec![7; 64]).unwrap();
+@@ -723,7 +723,10 @@ mod tests {
+             sl.id = SlideId(cur.alloc_id().unwrap());
+             sl.shapes = vec![Shape { id: ShapeId(cur.alloc_id().unwrap()), name: "Box".into(), ..Default::default() }];
+             if i == 1 {
+-                sl.shapes[0].kind = ShapeKind::Picture { fill: PictureFill { media: copy, ..Default::default() } };
++                let fill = PictureFill { media: copy, ..Default::default() };
++                sl.shapes[0].kind = ShapeKind::Picture { fill: fill.clone() };
++                sl.background = Some(Background::Fill { fill: Fill::Picture(fill) });
++                sl.transition = Some(Transition { kind: "fade".into(), sound: Some(copy), ..Default::default() });
+             }
+             cur.slides.push(Arc::new(sl));
+         }
+diff --git a/crates/engine/src/compare/align.rs b/crates/engine/src/compare/align.rs
+index d876a91..a5a4a02 100644
+--- a/crates/engine/src/compare/align.rs
++++ b/crates/engine/src/compare/align.rs
+@@ -72,6 +72,15 @@ pub fn align(cur: &Presentation, rev: &mut Presentation) -> Option<bool> {
+         }
+         if let Some(open) = pairs.get(&j).and_then(|i| cur.slides.get(*i)) {
+             super::noise::settle(&open.shapes, &mut slide.shapes, &media, 0);
++            // The same picture behind the slide, or sound of its transition, by another of its copies.
++            let mut first = Slide { background: open.background.clone(), transition: open.transition.clone(), ..Default::default() };
++            visit_mut::slide(&mut first, &mut |id: &mut MediaId| follow(id, &media));
++            if first.background == slide.background {
++                slide.background.clone_from(&open.background);
++            }
++            if first.transition == slide.transition {
++                slide.transition.clone_from(&open.transition);
++            }
+         }
+     }
+     rev.next_id = ids.0;
+diff --git a/crates/engine/src/compare/noise.rs b/crates/engine/src/compare/noise.rs
+index 5b131e3..ed41273 100644
+--- a/crates/engine/src/compare/noise.rs
++++ b/crates/engine/src/compare/noise.rs
+@@ -1,6 +1,7 @@
+ //! What saving a file may rewrite in an object without changing it: numbers are rounded, outlines
+ //! rescaled, angles turned a full circle, and the parts it keeps renumbered.
+ 
++use std::borrow::Cow;
+ use std::collections::HashMap;
+ 
+ use deckcraft_model::{MediaId, Shape};
+@@ -41,11 +42,6 @@ fn same(a: &Value, b: &Value, key: &str) -> bool {
+             let rounding = if x.abs().max(y.abs()) < 1.0 { 1e-4 } else { 1e-3 };
+             (x - y).abs() < rounding || (key == "rot" && turn.min(360.0 - turn) < 1e-3)
+         }
+-        (Value::String(x), Value::String(y)) if matches!(key, "raw" | "xml") => {
+-            // Reading XML makes every line end one line feed.
+-            let lines = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
+-            markup(&lines(x)).eq(markup(&lines(y)))
+-        }
+         // The plain grid by its name in a presentation and by its id in a .pptx.
+         (Value::String(x), Value::String(y)) if key == "style" => {
+             [x, y].iter().all(|s| matches!(s.as_str(), "grid" | "{5940675A-B579-460E-94D1-54222C63F5DA}"))
+@@ -74,8 +70,14 @@ fn same(a: &Value, b: &Value, key: &str) -> bool {
+         (Value::Object(x), Value::Object(y)) => {
+             let path = outline(x).zip(outline(y));
+             let drawn = path.as_ref().is_some_and(|(p, q)| p.len() == q.len() && p.iter().zip(q).all(|(p, q)| p.near(q)));
+-            x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))).all(|k| {
+-                (drawn && matches!(k.as_str(), "w" | "h" | "d")) || same(x.get(k).unwrap_or(&Value::Null), y.get(k).unwrap_or(&Value::Null), k)
++            x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))).all(|k| match (k.as_str(), x.get(k), y.get(k)) {
++                ("w" | "h" | "d", ..) if drawn => true,
++                ("raw" | "xml", Some(Value::String(a)), Some(Value::String(b))) => {
++                    // Reading XML makes every line end one line feed.
++                    let lines = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
++                    a == b && links(x) == links(y) || markup(&lines(a), &links(x)).eq(markup(&lines(b), &links(y)))
++                }
++                (k, a, b) => same(a.unwrap_or(&Value::Null), b.unwrap_or(&Value::Null), k),
+             })
+         }
+         _ => false,
+@@ -108,9 +110,26 @@ fn kept(a: Option<&Value>, b: Option<&Value>) -> bool {
+     a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| same(a, b, ""))
+ }
+ 
++/// What each relationship id in the XML of a chart or object stands for: where a link out of the file
++/// goes, the media item of a part, or the place of a chart's relationship among them, which
++/// [`kept`] compares in order. Not the picture it is shown with, which only one of the two may have.
++fn links(o: &Map<String, Value>) -> HashMap<&str, Cow<'_, str>> {
++    fn list(v: Option<&Value>) -> &[Value] {
++        v.and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()
++    }
++    let rels = list(o.get("kept").and_then(|k| k.get("rels"))).iter().enumerate().filter_map(|(i, r)| {
++        let out = r.get("external").and_then(Value::as_bool) == Some(true);
++        let to = r.get("target").and_then(Value::as_str).filter(|_| out).map_or_else(|| i.to_string().into(), Cow::Borrowed);
++        Some((r.get("id")?.as_str()?, to))
++    });
++    let parts = list(o.get("parts")).iter().filter(|p| !preview(p)).filter_map(|p| Some((p.get(0)?.as_str()?, p.get(2)?.to_string().into())));
++    rels.chain(parts).collect()
++}
++
+ /// The tags, attributes and texts of an XML part, without its declaration, the picture it is shown
+-/// with, the ids that only hold within a file and the white space that only sets it out.
+-fn markup(xml: &str) -> impl Iterator<Item = &str> {
++/// with, the ids that only hold within a file and the white space that only sets it out. A
++/// relationship id is what it stands for in `links`.
++fn markup<'a>(xml: &'a str, links: &HashMap<&str, Cow<'a, str>>) -> impl Iterator<Item = Cow<'a, str>> {
+     let mut rest = xml.trim_start_matches('\u{feff}');
+     let mut out = vec![];
+     let mut picture = false;
+@@ -122,7 +141,7 @@ fn markup(xml: &str) -> impl Iterator<Item = &str> {
+         rest = after;
+         // White space alone is a text only when it is all an element holds.
+         if !picture && (!text.trim_ascii().is_empty() || (!text.is_empty() && opened && tag.starts_with("</"))) {
+-            out.push(text);
++            out.push(text.into());
+         }
+         opened = false;
+         if tag.starts_with("<?") {
+@@ -130,7 +149,7 @@ fn markup(xml: &str) -> impl Iterator<Item = &str> {
+         }
+         if tag.starts_with("<!") {
+             if !picture {
+-                out.push(tag);
++                out.push(tag.into());
+             }
+             continue;
+         }
+@@ -144,13 +163,22 @@ fn markup(xml: &str) -> impl Iterator<Item = &str> {
+             "p:pic" => {}
+             _ if picture => {}
+             _ => {
+-                out.push(name);
+-                out.extend(parts.filter(|t| !t.starts_with("r:") && !t.starts_with("spid=")));
++                out.push(name.into());
++                for t in parts.filter(|t| !t.starts_with("spid=")) {
++                    match t.split_once('=').filter(|_| t.starts_with("r:")) {
++                        Some((name, id)) => {
++                            if let Some(to) = links.get(id.trim_matches(['"', '\''])) {
++                                out.extend([name.into(), to.clone()]);
++                            }
++                        }
++                        None => out.push(t.into()),
++                    }
++                }
+                 if closed {
+-                    out.push("/");
++                    out.push("/".into());
+                 } else if name.starts_with('/') {
+                     out.pop();
+-                    out.push("/");
++                    out.push("/".into());
+                 } else {
+                     opened = true;
+                 }
+@@ -236,7 +264,12 @@ mod tests {
+         let picture = "<p:pic><p:nvPicPr/><a:blip r:embed=\"rId4\"/></p:pic>";
+         let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+         let (object, image) = (format!("{rel}/oleObject"), format!("{rel}/image"));
++        let linked = |a: &str, b: &str| {
++            let rel = |id: &str, to: &str| json!({"id": id, "target": format!("https://example.com/{to}"), "external": true});
++            json!({"raw": format!("<a:hlinkClick r:id=\"{a}\"/><a:hlinkClick r:id=\"{b}\"/>"), "kept": {"rels": [rel(a, "a"), rel(b, "b")]}})
++        };
+         for (a, b) in [
++            (linked("rId1", "rId2"), linked("rId7", "rId3")),
+             (json!({"rot": -10.0, "insetL": 5.400002502677223}), json!({"rot": 350.0, "insetL": 5.4})),
+             (json!({"w": 320.0, "h": 240.0, "d": "M 0 240 L 160 0 Z"}), json!({"w": 100000.0, "h": 75000.0, "d": "M 0 75000 L 50000 0 Z"})),
+             (ole(" spid=\"_x0000_s92162\"", "rId4", ""), ole("", "rId3", picture)),
+@@ -265,7 +298,17 @@ mod tests {
+     fn an_edit_is_a_change() {
+         let ole = |space: &str| json!({"xml": format!("<p:oleObj name=\"A {space}B\"/>")});
+         let after_picture = |pic: &str, name: &str| json!({"xml": format!("<p:oleObj>{pic}<p:blipFill/></p:pic ><p:x name=\"{name}\"/></p:oleObj>")});
++        // Which of its links or parts each reference names.
++        let chart = |a: &str, b: &str, external: bool| {
++            let rel = |id: &str| json!({"id": id, "target": format!("to {id}"), "external": external});
++            json!({"raw": format!("<a:hlinkClick r:id=\"{a}\"/><a:hlinkClick r:id=\"{b}\"/>"), "kept": {"rels": [rel("rId1"), rel("rId2")]}})
++        };
++        let object =
++            |a: &str, b: &str| json!({"xml": format!("<x r:a=\"{a}\" r:b=\"{b}\"/>"), "parts": [["rId1", "x/data", 7], ["rId2", "x/data", 8]]});
+         for (a, b) in [
++            (chart("rId1", "rId2", true), chart("rId2", "rId1", true)),
++            (chart("rId1", "rId2", false), chart("rId2", "rId1", false)),
++            (object("rId1", "rId2"), object("rId2", "rId1")),
+             (json!({"rot": 10.0}), json!({"rot": 350.0})),
+             (json!({"insetL": 5.4}), json!({"insetL": 365.4})),
+             (json!({"w": 320.0, "h": 240.0, "d": "M 0 240 L 160 0 Z"}), json!({"w": 320.0, "h": 240.0, "d": "M 0 240 L 170 0 Z"})),
+diff --git a/crates/engine/src/media_refs.rs b/crates/engine/src/media_refs.rs
+index 7a90c41..e0a229d 100644
+--- a/crates/engine/src/media_refs.rs
++++ b/crates/engine/src/media_refs.rs
+@@ -34,6 +34,10 @@ macro_rules! walkers {
+             if let Some(a) = &$($m)? p.artistic {
+                 f(&$($m)? a.original);
+             }
++            if let Some(l) = &$($m)? p.layer {
++                f(&$($m)? l.original);
++                f(&$($m)? l.made);
++            }
+         }
+ 
+         pub fn fill(x: &$($m)? Fill, f: &mut F) {
+@@ -215,25 +219,35 @@ macro_rules! walkers {
+             }
+         }
+ 
+-        /// A slide: shapes, background, transition and animation sounds, notes and their page.
+-        pub fn slide(s: &$($m)? Slide, f: &mut F) {
+-            shapes(&$($m)? s.shapes, f);
+-            background(&$($m)? s.background, f);
+-            if let Some(t) = &$($m)? s.transition
++        /// The sounds of a transition and of animations.
++        fn played(
++            transition: &$($m)? Option<deckcraft_model::Transition>,
++            animations: &$($m)? Vec<deckcraft_model::Animation>,
++            timing: &$($m)? Option<deckcraft_model::KeptTiming>,
++            f: &mut F,
++        ) {
++            if let Some(t) = transition
+                 && let Some(id) = &$($m)? t.sound
+             {
+                 f(id);
+             }
+-            for a in &$($m)? s.animations {
++            for a in animations {
+                 if let Some(id) = &$($m)? a.sound {
+                     f(id);
+                 }
+             }
+-            if let Some(t) = &$($m)? s.timing {
++            if let Some(t) = timing {
+                 for (_, _, id) in &$($m)? t.media {
+                     f(id);
+                 }
+             }
++        }
++
++        /// A slide: shapes, background, transition and animation sounds, notes and their page.
++        pub fn slide(s: &$($m)? Slide, f: &mut F) {
++            shapes(&$($m)? s.shapes, f);
++            background(&$($m)? s.background, f);
++            played(&$($m)? s.transition, &$($m)? s.animations, &$($m)? s.timing, f);
+             text(&$($m)? s.notes, f);
+             if let Some(n) = &$($m)? s.notes_page {
+                 shapes(&$($m)? n.shapes, f);
+@@ -244,6 +258,7 @@ macro_rules! walkers {
+         pub fn layout(l: &$($m)? Layout, f: &mut F) {
+             shapes(&$($m)? l.shapes, f);
+             background(&$($m)? l.background, f);
++            played(&$($m)? l.transition, &$($m)? l.animations, &$($m)? l.timing, f);
+         }
+ 
+         pub fn theme(t: &$($m)? Theme, f: &mut F) {
+@@ -263,6 +278,7 @@ macro_rules! walkers {
+             theme(&$($m)? m.theme, f);
+             shapes(&$($m)? m.shapes, f);
+             background(&$($m)? m.background, f);
++            played(&$($m)? m.transition, &$($m)? m.animations, &$($m)? m.timing, f);
+             list(&$($m)? m.title_style, f);
+             list(&$($m)? m.body_style, f);
+             list(&$($m)? m.other_style, f);
+diff --git a/crates/engine/src/tools/geometry.rs b/crates/engine/src/tools/geometry.rs
+index 04b2abe..891364d 100644
+--- a/crates/engine/src/tools/geometry.rs
++++ b/crates/engine/src/tools/geometry.rs
+@@ -51,12 +51,9 @@ impl Session {
+         self.edit(|doc, sel| {
+             let list = crate::shapes_mut(doc, sel).ok_or_else(|| cmd::bad("tool", "no slide"))?;
+             if let Some(sh) = deckcraft_model::find_shape_mut(list, id) {
+-                // A resize past the opposite edge does not flip a table or chart: a .pptx file keeps no flip for them.
+-                let (flip_h, flip_v) = if cmd::shape::holds_table_or_chart(sh) {
+-                    sh.xfrm.map_or((false, false), |old| (old.flip_h, old.flip_v))
+-                } else {
+-                    (x.flip_h, x.flip_v)
+-                };
++                // A resize past the opposite edge does not flip a table, a chart and the like: a .pptx file keeps no flip for them.
++                let (flip_h, flip_v) =
++                    if cmd::shape::holds_frame(sh) { sh.xfrm.map_or((false, false), |old| (old.flip_h, old.flip_v)) } else { (x.flip_h, x.flip_v) };
+                 sh.xfrm = Some(Xfrm { flip_h, flip_v, ..x });
+                 if let ShapeKind::Table(t) = &mut sh.kind {
+                     // Tables resize their columns and rows proportionally.
+diff --git a/crates/engine/src/tools/pointer.rs b/crates/engine/src/tools/pointer.rs
+index 0fb1590..5139f38 100644
+--- a/crates/engine/src/tools/pointer.rs
++++ b/crates/engine/src/tools/pointer.rs
+@@ -378,7 +378,7 @@ impl Session {
+             }
+             Some(Hit::Rotate { id }) => {
+                 let ids: Vec<ShapeId> = if st.selection.shapes.contains(&id) { st.selection.shapes.clone() } else { vec![id] };
+-                if ids.iter().filter_map(|i| st.shape(*i)).any(cmd::shape::holds_table_or_chart) {
++                if ids.iter().filter_map(|i| st.shape(*i)).any(cmd::shape::holds_frame) {
+                     return Err(cmd::bad("shape.rotate", cmd::shape::NO_TURN));
+                 }
+                 let origs: Vec<(ShapeId, Xfrm)> = ids.iter().filter_map(|i| st.shape(*i).map(|s| (*i, xfrm_of(&st.doc, &st.selection, s)))).collect();
+diff --git a/crates/model/src/defaults.rs b/crates/model/src/defaults.rs
+index 8a2d937..7b45426 100644
+--- a/crates/model/src/defaults.rs
++++ b/crates/model/src/defaults.rs
+@@ -244,7 +244,7 @@ pub fn build_master(size: Size, theme: Theme, first_id: u32) -> (Master, u32) {
+             show_master_shapes: true,
+             preserve: true,
+             color_map: None,
+-            raw_ext: None,
++            ..Default::default()
+         });
+     };
+ 
+@@ -475,7 +475,7 @@ pub fn build_master(size: Size, theme: Theme, first_id: u32) -> (Master, u32) {
+         layouts,
+         color_map: vec![],
+         preserve: false,
+-        raw_ext: None,
++        ..Default::default()
+     };
+     (master, b.next + 1)
+ }
+@@ -516,6 +516,7 @@ pub fn blank_presentation(size: Size, theme: Theme, title_slide: bool) -> Presen
+         tags: vec![],
+         kept_parts: vec![],
+         guides: vec![],
++        settings: vec![],
+         raw_ext: None,
+     };
+     if title_slide {
+diff --git a/crates/model/src/lib.rs b/crates/model/src/lib.rs
+index 160f606..6b24134 100644
+--- a/crates/model/src/lib.rs
++++ b/crates/model/src/lib.rs
+@@ -337,6 +337,10 @@ pub enum ShapeKind {
+     },
+ }
+ 
++fn no_locks(bits: &u16) -> bool {
++    *bits == 0
++}
++
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ #[serde(default, rename_all = "camelCase")]
+ pub struct Shape {
+@@ -355,6 +359,10 @@ pub struct Shape {
+     pub text: Option<TextBody>,
+     pub hidden: bool,
+     pub locked: bool,
++    /// Locks of the file that are not all of Lock (`noChangeAspect` alone…): bit _n_ is the _n_th
++    /// of `craft_pptx::LOCKS`.
++    #[serde(default, skip_serializing_if = "no_locks")]
++    pub kept_locks: u16,
+     /// Text box (`txBox="1"`): no fill, wrap off by default.
+     pub text_box: bool,
+     /// Alt text.
+@@ -445,6 +453,7 @@ impl Default for Shape {
+             text: None,
+             hidden: false,
+             locked: false,
++            kept_locks: 0,
+             text_box: false,
+             descr: String::new(),
+             title: String::new(),
+@@ -667,6 +676,9 @@ pub struct Slide {
+     /// the layout.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub color_map: Option<Vec<(String, String)>>,
++    /// The colours of a `themeOverride`, used instead of the theme's.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub theme_colors: Option<ColorScheme>,
+     /// Add-in tags (`p:custDataLst` → `ppt/tags/tagN.xml`): name/value pairs kept for round trip.
+     #[serde(skip_serializing_if = "Vec::is_empty")]
+     pub tags: Vec<(String, String)>,
+@@ -726,6 +738,7 @@ impl Default for Slide {
+             notes_page: None,
+             comments: vec![],
+             color_map: None,
++            theme_colors: None,
+             tags: vec![],
+             raw_ext: None,
+         }
+@@ -820,6 +833,20 @@ pub struct Layout {
+     /// (dark "section" layouts map `bg1` to `dk1`); None follows the master.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub color_map: Option<Vec<(String, String)>>,
++    /// The colours of a `themeOverride`, used instead of the theme's.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub theme_colors: Option<ColorScheme>,
++    /// The transition a new slide starts with.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub transition: Option<Transition>,
++    /// Its shapes' effects, which play on every slide before the slide's own.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub animations: Vec<Animation>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub timing: Option<KeptTiming>,
++    /// `p:hf`: which of the date, footer and number a new slide gets.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub header_footer: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub raw_ext: Option<String>,
+ }
+@@ -855,6 +882,17 @@ pub struct Master {
+     /// `bg1`→`lt1` etc. Default mapping when empty.
+     pub color_map: Vec<(String, String)>,
+     pub preserve: bool,
++    /// The transition a new slide starts with.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub transition: Option<Transition>,
++    /// Its shapes' effects, which play on every slide before the slide's own.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub animations: Vec<Animation>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub timing: Option<KeptTiming>,
++    /// `p:hf`: which of the date, footer and number a new slide gets.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub header_footer: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub raw_ext: Option<String>,
+ }
+@@ -874,11 +912,15 @@ impl Master {
+     /// The theme's colour scheme with `map` (a layout's or slide's override, or the master's own)
+     /// applied.
+     pub fn scheme_with(&self, map: &[(String, String)]) -> ColorScheme {
+-        let mut s = self.theme.colors.clone();
++        self.scheme_of(&self.theme.colors, map)
++    }
++    /// [`Master::scheme_with`] for a layout or slide with `colors` of its own.
++    pub fn scheme_of(&self, colors: &ColorScheme, map: &[(String, String)]) -> ColorScheme {
++        let mut s = colors.clone();
+         if map.is_empty() {
+             return s;
+         }
+-        let base = self.theme.colors.clone();
++        let base = colors.clone();
+         for (alias, slot) in [
+             (SchemeSlot::Bg1, SchemeSlot::Lt1),
+             (SchemeSlot::Tx1, SchemeSlot::Dk1),
+@@ -1081,6 +1123,9 @@ pub struct Presentation {
+     /// Drawing guides (View › Guides), shared by every slide (`p:guideLst` in viewProps).
+     #[serde(skip_serializing_if = "Vec::is_empty")]
+     pub guides: Vec<DrawGuide>,
++    /// Settings of the presentation nothing here uses (`autoCompressPictures`, `rtl`…), as the file has them.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub settings: Vec<(String, String)>,
+     /// Unmodelled presentation-level XML kept for round-trip.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub raw_ext: Option<String>,
+diff --git a/crates/model/src/resolve.rs b/crates/model/src/resolve.rs
+index 9dae28a..f29369c 100644
+--- a/crates/model/src/resolve.rs
++++ b/crates/model/src/resolve.rs
+@@ -24,6 +24,8 @@ pub struct Ctx<'a> {
+     pub layout: Option<&'a Layout>,
+     pub owner: Owner,
+     pub scheme: ColorScheme,
++    /// The theme's colours, or the ones the slide or its layout has instead.
++    pub colors: ColorScheme,
+     /// The colour map in force: the slide's override, else its layout's, else the master's.
+     pub color_map: Vec<(String, String)>,
+     /// How many more letters are set as text, see [`Ctx::to_show`].
+@@ -44,16 +46,30 @@ impl<'a> Ctx<'a> {
+     pub fn for_slide(pres: &'a Presentation, slide: &Slide) -> Option<Ctx<'a>> {
+         let (master, layout) = pres.master_for(slide)?;
+         let map = slide.color_map.as_ref().or(layout.and_then(|l| l.color_map.as_ref())).unwrap_or(&master.color_map).clone();
+-        Some(Ctx { pres, master, layout, owner: Owner::Slide, scheme: master.scheme_with(&map), color_map: map, text_room: Cell::new(usize::MAX) })
++        // A slide with a colour map of its own does not follow its layout's colours either.
++        let layouts = layout.filter(|_| slide.color_map.is_none()).and_then(|l| l.theme_colors.as_ref());
++        let colors = slide.theme_colors.as_ref().or(layouts).unwrap_or(&master.theme.colors).clone();
++        Some(Ctx {
++            pres,
++            master,
++            layout,
++            owner: Owner::Slide,
++            scheme: master.scheme_of(&colors, &map),
++            colors,
++            color_map: map,
++            text_room: Cell::new(usize::MAX),
++        })
+     }
+     pub fn for_layout(pres: &'a Presentation, master: &'a Master, layout: &'a Layout) -> Ctx<'a> {
+         let map = layout.color_map.as_ref().unwrap_or(&master.color_map).clone();
++        let colors = layout.theme_colors.as_ref().unwrap_or(&master.theme.colors).clone();
+         Ctx {
+             pres,
+             master,
+             layout: Some(layout),
+             owner: Owner::Layout,
+-            scheme: master.scheme_with(&map),
++            scheme: master.scheme_of(&colors, &map),
++            colors,
+             color_map: map,
+             text_room: Cell::new(usize::MAX),
+         }
+@@ -65,6 +81,7 @@ impl<'a> Ctx<'a> {
+             layout: None,
+             owner: Owner::Master,
+             scheme: master.scheme(),
++            colors: master.theme.colors.clone(),
+             color_map: master.color_map.clone(),
+             text_room: Cell::new(usize::MAX),
+         }
+@@ -76,7 +93,7 @@ impl<'a> Ctx<'a> {
+             }
+             _ => c.clone(),
+         };
+-        c.resolve(&self.master.theme.colors, ph)
++        c.resolve(&self.colors, ph)
+     }
+ }
+ 
+@@ -107,6 +124,10 @@ fn find_ph<'s>(shapes: &'s [Shape], shape: &Shape, by_idx: bool) -> Option<&'s S
+         .or_else(|| shapes.iter().find(|s| s.ph.as_ref().is_some_and(|p| compatible(ph.kind, p.kind))))
+ }
+ 
++/// The `idx` of a placeholder that has none in its layout: PowerPoint gives it when the layout of a
++/// slide changes, or in slides that come from an old .ppt file.
++const LOOSE: u32 = u32::MAX;
++
+ fn master_ph(master: &Master, kind: PhType) -> Option<&Shape> {
+     let want = match kind {
+         PhType::Title | PhType::CtrTitle => PhType::Title,
+@@ -121,7 +142,8 @@ pub fn parents<'a>(ctx: &Ctx<'a>, shape: &Shape) -> (Option<&'a Shape>, Option<&
+     let Some(ph) = shape.ph.as_ref() else { return (None, None) };
+     match ctx.owner {
+         Owner::Slide => {
+-            let lp = ctx.layout.and_then(|l| find_ph(&l.shapes, shape, true));
++            // One that belongs to no placeholder of its layout takes everything from the master.
++            let lp = ctx.layout.filter(|_| ph.idx != LOOSE).and_then(|l| find_ph(&l.shapes, shape, true));
+             let kind = lp.and_then(Shape::ph_type).unwrap_or(ph.kind);
+             (lp, master_ph(ctx.master, kind))
+         }
+@@ -433,7 +455,7 @@ pub fn run(ctx: &Ctx, shape: &Shape, para: &crate::text::Paragraph, run: &RunPro
+                 && {
+                     // A transparent hyperlink colour is never readable ink, whoever chose it.
+                     let color = ctx.color(&link_color, None);
+-                    color.a != 255 || (crate::theme::has_builtin_accents(&ctx.master.theme.colors) && color.contrast(bg) < 4.5)
++                    color.a != 255 || (crate::theme::has_builtin_accents(&ctx.colors) && color.contrast(bg) < 4.5)
+                 }
+             {
+                 let candidates = [SchemeSlot::Tx1, SchemeSlot::Bg1];
+diff --git a/crates/model/src/style.rs b/crates/model/src/style.rs
+index cf252b9..2a9b43e 100644
+--- a/crates/model/src/style.rs
++++ b/crates/model/src/style.rs
+@@ -184,6 +184,9 @@ pub struct PictureFill {
+     /// picture; the original is kept to change or remove the effect.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub artistic: Option<Artistic>,
++    /// What else the file says `media` was made from.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub layer: Option<Box<PictureLayer>>,
+ }
+ 
+ /// An applied artistic effect: its `a14` name (e.g. `artisticBlur`) and the original picture.
+@@ -194,6 +197,18 @@ pub struct Artistic {
+     pub original: MediaId,
+ }
+ 
++/// The picture a file's `media` was made from and what was done to it (`a14:imgLayer`): sharpening,
++/// colour, a removed background. We don't do it: it is kept for a save.
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub struct PictureLayer {
++    pub original: MediaId,
++    /// The picture made from it. With another one in its place, this is no longer true.
++    pub made: MediaId,
++    /// The `a14:imgEffect` elements.
++    pub effects: String,
++}
++
+ /// Picture corrections and colour (Picture Format ▸ Corrections / Color / Transparency).
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ #[serde(default, rename_all = "camelCase")]
+diff --git a/crates/model/src/tests.rs b/crates/model/src/tests.rs
+index df19502..8ea6def 100644
+--- a/crates/model/src/tests.rs
++++ b/crates/model/src/tests.rs
+@@ -37,6 +37,28 @@ fn placeholder_inherits_position_and_styles() {
+     assert_eq!(body.anchor, Some(text::Anchor::Bottom));
+ }
+ 
++/// A placeholder that belongs to none of its layout's (the largest `idx`) takes its place from the
++/// master, even when the layout has one of its kind.
++#[test]
++fn a_placeholder_of_no_layout_takes_its_place_from_the_master() {
++    let mut p = Presentation::default();
++    let of_layout = |s: &Shape| s.ph_type() == Some(PhType::Title);
++    let master = std::sync::Arc::make_mut(&mut p.masters[0]);
++    let layout = master.layouts.iter_mut().find(|l| l.shapes.iter().any(of_layout)).unwrap();
++    let id = layout.id;
++    let moved = Xfrm::new(1.0, 2.0, 30.0, 40.0);
++    layout.shapes.iter_mut().find(|s| of_layout(s)).unwrap().xfrm = Some(moved);
++    let of_master = master.shapes.iter().find(|s| of_layout(s)).unwrap().xfrm;
++    std::sync::Arc::make_mut(&mut p.slides[0]).layout = id;
++    let ctx = Ctx::for_slide(&p, &p.slides[0]).unwrap();
++    let place = |idx| {
++        let s = Shape { ph: Some(Placeholder { kind: PhType::Title, idx, ..Default::default() }), ..Default::default() };
++        resolve::xfrm(&ctx, &s)
++    };
++    assert_eq!(Some(place(0)), Some(moved));
++    assert_eq!(Some(place(u32::MAX)), of_master);
++}
++
+ #[test]
+ fn body_levels_from_master() {
+     let mut p = Presentation::default();
+@@ -462,6 +484,28 @@ fn a_layout_colour_map_override_applies_to_its_slides() {
+     assert_eq!(Ctx::for_master(&p, m).color(&ColorRef::scheme(SchemeSlot::Bg1), None), colors.get(SchemeSlot::Lt1));
+ }
+ 
++/// A layout with colours of its own gives them to its slides, but not to one with its own colour map.
++#[test]
++fn a_layouts_own_theme_colours_apply_to_its_slides() {
++    let mut p = Presentation::default();
++    let layout = p.slides[0].layout;
++    let m = std::sync::Arc::make_mut(&mut p.masters[0]);
++    let theme = m.theme.colors.clone();
++    let with = |rgb: crate::Rgba| {
++        let mut colors = theme.clone();
++        colors.set(SchemeSlot::Accent1, rgb);
++        Some(colors)
++    };
++    let (red, blue) = (crate::Rgba::rgb(255, 0, 0), crate::Rgba::rgb(0, 0, 255));
++    m.layouts.iter_mut().find(|l| l.id == layout).unwrap().theme_colors = with(red);
++    let accent = |s: &Slide| Ctx::for_slide(&p, s).unwrap().color(&ColorRef::scheme(SchemeSlot::Accent1), None);
++    let plain: Slide = (*p.slides[0]).clone();
++    assert_eq!(accent(&plain), red);
++    let mapped = Slide { color_map: Some(vec![("bg1".into(), "lt1".into())]), ..plain.clone() };
++    assert_eq!(accent(&mapped), theme.get(SchemeSlot::Accent1));
++    assert_eq!(accent(&Slide { theme_colors: with(blue), ..mapped }), blue);
++}
++
+ #[test]
+ fn sibling_lists_and_parents_reach_into_groups() {
+     let leaf = |id: u32| Shape { id: ShapeId(id), ..Default::default() };
+diff --git a/crates/model/src/text.rs b/crates/model/src/text.rs
+index acf1e7a..1ed721f 100644
+--- a/crates/model/src/text.rs
++++ b/crates/model/src/text.rs
+@@ -437,6 +437,14 @@ pub enum Action {
+     PlayMedia,
+     /// Nothing happens: the click neither follows a link nor moves the show on. Its sound still plays.
+     NoAction,
++    /// An action we don't run (another presentation, a macro, an object's verb), kept as the file
++    /// has it.
++    Other {
++        action: String,
++        /// The file it opens, if any.
++        #[serde(default, skip_serializing_if = "String::is_empty")]
++        target: String,
++    },
+ }
+ 
+ /// Can a link from a (possibly untrusted) deck be opened outside it, by the slide show or by
+diff --git a/crates/ppt/src/adjust.rs b/crates/ppt/src/adjust.rs
+new file mode 100644
+index 0000000..2d98aa2
+--- /dev/null
++++ b/crates/ppt/src/adjust.rs
+@@ -0,0 +1,178 @@
++//! Shape adjustments: what an OfficeArt shape type's adjust values ([MS-ODRAW] §2.3.6, places in a
++//! box of 21600 by 21600 stretched over the shape) are in its DrawingML preset, whose lengths are
++//! 100000ths of the shape's shorter side.
++
++use deckcraft_geom::preset::FillMode;
++use deckcraft_model::CustomPath;
++
++/// The side of the box adjust values are in.
++const SIDE: f64 = 21600.0;
++const HALF: f64 = SIDE / 2.0;
++const WHOLE: f64 = 100_000.0;
++
++/// The adjust values of the preset for a shape of type `shape_type` that is `w` by `h`. `get` gives
++/// the shape's own value `i`, `None` where it has the type's usual one. Empty for the preset's own.
++pub fn preset_adj(shape_type: u16, w: f64, h: f64, get: impl Fn(usize) -> Option<i32>) -> Vec<f64> {
++    let short = w.min(h);
++    // How many times the shorter side the width and the height are.
++    let (wide, tall) = if short > 0.0 { (w / short, h / short) } else { (1.0, 1.0) };
++    let a = |i: usize, usual: i32| f64::from(get(i).unwrap_or(usual));
++    let part = |v: f64| v / SIDE * WHOLE;
++    let clear = |v: f64| part(SIDE - v);
++    // The thickness of something centred that starts at `v`.
++    let centred = |v: f64| part(SIDE - 2.0 * v);
++    let angle = |v: f64| (v / 65536.0).rem_euclid(360.0) * 60_000.0;
++    let own = || (0..8).any(|i| get(i).is_some());
++    match shape_type {
++        // Measured on the shorter side, as in the preset.
++        2 | 10 | 11 | 16 | 21 | 23 | 84 | 97 | 98 | 183 | 184 | 185 | 186 if get(0).is_some() => vec![part(a(0, 0)).clamp(0.0, WHOLE)],
++        5 | 34 | 38 if get(0).is_some() => vec![part(a(0, 0))],
++        35 | 39 if own() => vec![part(a(0, 10800)), part(a(1, 10800))],
++        36 | 40 if own() => vec![part(a(0, 10800)), part(a(1, 10800)), part(a(2, 10800))],
++        7 | 9 => vec![part(a(0, 5400)) * wide],
++        15 | 55 => vec![clear(a(0, 16200)) * wide],
++        22 => vec![part(a(0, 5400)) * tall],
++        // Arrows: where the head starts, then where the shaft does across.
++        13 | 93 | 94 => vec![centred(a(1, 5400)), clear(a(0, 16200)) * wide],
++        66 => vec![centred(a(1, 5400)), part(a(0, 5400)) * wide],
++        67 => vec![centred(a(1, 5400)), clear(a(0, 16200)) * tall],
++        68 => vec![centred(a(1, 5400)), part(a(0, 5400)) * tall],
++        69 => vec![centred(a(1, 5400)), part(a(0, 4320)) * wide],
++        70 => vec![centred(a(0, 5400)), part(a(1, 4320)) * tall],
++        76 => vec![centred(a(1, 8640)), centred(a(0, 6480)) / 2.0, part(a(2, 4320))],
++        // Boxes with an arrow: the box's edge, the head's side, where the head starts, the shaft's side.
++        77 => vec![centred(a(3, 8100)) * tall, centred(a(1, 5400)) / 2.0 * tall, part(a(2, 3600)) * wide, clear(a(0, 7200))],
++        78 => vec![centred(a(3, 8100)) * tall, centred(a(1, 5400)) / 2.0 * tall, clear(a(2, 18000)) * wide, part(a(0, 14400))],
++        79 => vec![centred(a(3, 8100)) * wide, centred(a(1, 5400)) / 2.0 * wide, part(a(2, 3600)) * tall, clear(a(0, 7200))],
++        80 => vec![centred(a(3, 8100)) * wide, centred(a(1, 5400)) / 2.0 * wide, clear(a(2, 18000)) * tall, part(a(0, 14400))],
++        81 => vec![centred(a(3, 8100)) * tall, centred(a(1, 5400)) / 2.0 * tall, part(a(2, 2700)) * wide, centred(a(0, 5400))],
++        82 => vec![centred(a(3, 8100)) * wide, centred(a(1, 5400)) / 2.0 * wide, part(a(2, 2700)) * tall, centred(a(0, 5400))],
++        // Curved arrows: the head's near side, the shaft's far side, where the head starts.
++        102..=105 => {
++            let (near, far) = (a(0, 12960), a(1, 19440));
++            let (across, along) = if shape_type < 104 { (tall, wide) } else { (wide, tall) };
++            let head = match shape_type {
++                102 | 105 => clear(a(2, 14400)),
++                _ => part(a(2, 7200)),
++            };
++            vec![part(2.0 * far - near - SIDE) * across, clear(near) * across, head * along]
++        }
++        // Callouts: the point, from the middle.
++        61..=63 | 106 => vec![part(a(0, 1350) - HALF), part(a(1, 25920) - HALF)],
++        // Line callouts have the line's points from its far end, across before down.
++        41 | 44 | 47 | 50 | 178..=181 if own() => vec![part(a(3, 4050)), part(a(2, -1800)), part(a(1, 24300)), part(a(0, -8280))],
++        42 | 45 | 48 | 51 if own() => {
++            [(5, 4050), (4, -1800), (3, 4050), (2, -3600), (1, 24300), (0, -10080)].map(|(i, usual)| part(a(i, usual))).to_vec()
++        }
++        43 | 46 | 49 | 52 if own() => {
++            let points = [(7, 4050), (6, 23400), (5, 4050), (4, 25200), (3, 21600), (2, 25200), (1, 24400), (0, 23400)];
++            points.map(|(i, usual)| part(a(i, usual))).to_vec()
++        }
++        53 => vec![clear(a(1, 18900)), centred(a(0, 5400))],
++        54 => vec![part(a(1, 2700)), centred(a(0, 5400))],
++        107 => vec![part(a(1, 5400)), centred(a(0, 5400)), clear(a(2, 18900))],
++        108 => vec![clear(a(1, 16200)), centred(a(0, 5400)), part(a(2, 2700))],
++        57 => vec![part(a(0, 2700))],
++        // Stars: how far in the inner corners are.
++        58 => vec![part(HALF - a(0, 2538))],
++        59 | 60 | 92 => vec![part(HALF - a(0, 2700))],
++        187 => vec![part(HALF - a(0, 8100))],
++        64 => vec![part(a(0, 2809)), part(a(1, 10800) - HALF)],
++        188 => vec![part(a(0, 1404)), part(a(1, 10800) - HALF)],
++        65 => vec![clear(a(0, 18900))],
++        85 | 86 => vec![part(a(0, 1800)) * tall],
++        87 | 88 => vec![part(a(0, 1800)) * tall, part(a(1, 10800))],
++        95 => {
++            let from = a(0, 180 << 16);
++            vec![angle(from), angle(f64::from(180 << 16) - from), part(HALF - a(1, 5400))]
++        }
++        96 if own() => vec![part(a(0, 17520) - 16515.0)],
++        _ => vec![],
++    }
++}
++
++/// The outline of a type the presets have no equal of, in the size of the box it is in: a trapezoid,
++/// which is wider at the top, an arc, which fills its box, or an arrow that turns round.
++pub fn outline(shape_type: u16, get: impl Fn(usize) -> Option<i32>, right: Option<u32>, bottom: Option<u32>) -> Option<Vec<CustomPath>> {
++    let a = |i: usize, usual: i32| f64::from(get(i).unwrap_or(usual));
++    let path = |d: String| CustomPath { w: SIDE, h: SIDE, d, ..Default::default() };
++    match shape_type {
++        8 => {
++            let x = a(0, 5400).clamp(0.0, HALF);
++            Some(vec![path(format!("M 0 0 L {x} {SIDE} L {} {SIDE} L {SIDE} 0 Z", SIDE - x))])
++        }
++        19 => {
++            // Part of a circle as big as the box, whose middle is where the last two values say.
++            let (from, to) = (a(0, -90 << 16) / 65536.0, a(1, 0) / 65536.0);
++            let (x, y) = (a(2, 0), a(3, 21600));
++            let line = curve(&around((x, y), SIDE, from, to), 'M');
++            let side = |v: Option<u32>| v.map_or(SIDE, |v| f64::from(v as i32)).max(1.0);
++            let (w, h) = (side(right), side(bottom));
++            // What it holds goes to the middle; only the arc has a line.
++            let slice = CustomPath { w, h, d: format!("{line}L {x} {y} Z"), stroke: false, ..Default::default() };
++            Some(vec![slice, CustomPath { w, h, d: line, fill: FillMode::None, ..Default::default() }])
++        }
++        99 => {
++            let (from, to) = (a(0, -180 << 16) / 65536.0, a(1, 0) / 65536.0);
++            let inner = a(2, 5400).clamp(0.0, HALF);
++            let (centre, middle) = ((HALF, HALF), (HALF + inner) / 2.0);
++            // The head reaches a quarter of the radius past the edge, and as far ahead as to its sides.
++            let half = HALF * 1.25 - middle;
++            let on = |r: f64| around(centre, r, to, to).first().copied().unwrap_or(centre);
++            let (sin, cos) = to.to_radians().sin_cos();
++            let point = (on(middle).0 - sin * half, on(middle).1 + cos * half);
++            let mut back = around(centre, inner, from, to);
++            back.reverse();
++            let head = curve(&[on(middle + half), point, on(middle - half)], 'L');
++            Some(vec![path(format!("{}{head}{}Z", curve(&around(centre, HALF, from, to), 'M'), curve(&back, 'L')))])
++        }
++        _ => None,
++    }
++}
++
++/// Points round `centre` from one angle clockwise to another, in degrees.
++pub fn around(centre: (f64, f64), r: f64, from: f64, to: f64) -> Vec<(f64, f64)> {
++    let turn = (to - from).rem_euclid(360.0);
++    let steps = (turn / 3.0).ceil().max(1.0);
++    let at = |i: f64| (from + turn * i / steps).to_radians().sin_cos();
++    (0..=steps as usize).map(|i| at(i as f64)).map(|(sin, cos)| (centre.0 + r * cos, centre.1 + r * sin)).collect()
++}
++
++/// A path through `points`, moving (`M`) or going on (`L`) to the first.
++fn curve(points: &[(f64, f64)], first: char) -> String {
++    points.iter().enumerate().map(|(i, (x, y))| format!("{} {x:.1} {y:.1} ", if i == 0 { first } else { 'L' })).collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A long arrow's head is a part of its length in the file, and a part of its height in the preset.
++    #[test]
++    fn an_arrows_head_keeps_its_length() {
++        let head = |shape_type: u16, w: f64, h: f64, at: i32| preset_adj(shape_type, w, h, |i| (i == 0).then_some(at))[1] / WHOLE * w.min(h);
++        assert_eq!(head(13, 400.0, 100.0, 16200), 100.0);
++        assert_eq!(head(66, 400.0, 100.0, 5400), 100.0);
++        assert_eq!(head(67, 100.0, 400.0, 16200), 100.0);
++        assert_eq!(head(68, 100.0, 400.0, 2700), 50.0);
++    }
++
++    #[test]
++    fn a_callout_points_where_it_did() {
++        // The point's place, from the middle of the shape, in parts of its size.
++        let at = |x: i32, y: i32| preset_adj(62, 200.0, 100.0, |i| [x, y].get(i).copied());
++        assert_eq!(at(0, 0), [-50_000.0, -50_000.0]);
++        assert_eq!(at(21600, 10800), [50_000.0, 0.0]);
++        let usual = preset_adj(62, 200.0, 100.0, |_| None);
++        assert!(usual[0] < 0.0 && usual[1] > 50_000.0, "below, to the left: {usual:?}");
++    }
++
++    #[test]
++    fn an_arc_fills_its_box() {
++        let paths = outline(19, |_| None, None, None).unwrap_or_default();
++        let points: Vec<f64> = paths.iter().flat_map(|p| p.d.split_whitespace()).filter_map(|v| v.parse().ok()).collect();
++        assert!(points.iter().all(|v| (0.0..=SIDE).contains(v)), "{points:?}");
++        assert_eq!((points.first(), points.get(1)), (Some(&0.0), Some(&0.0)), "from the top left");
++        assert!(paths.iter().any(|p| !p.stroke) && paths.iter().any(|p| p.fill == FillMode::None));
++    }
++}
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index 58e319f..ff51a12 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -9,11 +9,13 @@ use std::collections::HashMap;
+ use std::sync::Arc;
+ 
+ use deckcraft_color::{ColorTransform, Rgba, SchemeSlot};
+-use deckcraft_model::style::{Dash, LineCap, LineEnd, LineJoin, PictureFill, PictureMode, Shadow};
+-use deckcraft_model::text::{Align, Anchor as TextAnchor, AutoFit, BodyProps, Bullet, LevelStyle, ListStyle, ParaProps, RunKind, Spacing, TabStop};
++use deckcraft_model::style::{Dash, LineCap, LineEnd, LineJoin, PictureAdjust, PictureFill, PictureMode, Shadow};
++use deckcraft_model::text::{
++    Action, Align, Anchor as TextAnchor, AutoFit, BodyProps, Bullet, Hyperlink, LevelStyle, ListStyle, ParaProps, RunKind, Spacing, TabStop, TextDir,
++};
+ use deckcraft_model::{
+-    Background, ColorRef, Effects, Fill, Layout, LayoutId, LayoutType, Line, MediaId, Paragraph, PhType, Placeholder, Presentation, Run, RunProps,
+-    Shape, ShapeId, ShapeKind, Size, Slide, SlideId, TextBody, Theme, Xfrm, defaults,
++    Background, ColorRef, Effects, Fill, Geom, Layout, LayoutId, LayoutType, Line, MediaId, Paragraph, PhType, Placeholder, Presentation, Run,
++    RunProps, Shape, ShapeId, ShapeKind, Size, Slide, SlideId, TextBody, Theme, Xfrm, defaults,
+ };
+ 
+ use crate::doc::{self, Doc, Listed, rt};
+@@ -78,7 +80,10 @@ struct Ctx<'a> {
+     inline_media: HashMap<usize, Option<MediaId>>,
+     /// The slides' outline numbering, by slide id and text type ([`doc::outline_numbering`]).
+     numbering: HashMap<(u32, u32), Vec<Vec<text::Pf9>>>,
+-    defaults: Props<'a>,
++    /// What links and actions point at, by `exHyperlinkId`.
++    links: HashMap<u32, doc::ExLink>,
++    /// Slides by the slide id a link names them with.
++    slide_ids: HashMap<u32, SlideId>,
+     /// Master shapes by master slide id and shape id, for slide shapes that inherit from one
+     /// (`hspMaster`). Keyed by master too, so a shape id repeated in another master can't replace
+     /// this master's shape.
+@@ -102,7 +107,8 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+         media: HashMap::new(),
+         inline_media: HashMap::new(),
+         numbering: doc::outline_numbering(&d.document),
+-        defaults: draw::default_props(dgg),
++        links: doc::ex_links(&d.document),
++        slide_ids: HashMap::new(),
+         master_props: HashMap::new(),
+     };
+     let environment = d.document.child(rt::ENVIRONMENT);
+@@ -119,7 +125,7 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+     }
+ 
+     // Main masters first, then title masters as layouts of theirs.
+-    let mut masters: HashMap<u32, MasterInfo> = HashMap::new();
++    let mut masters: HashMap<u32, MasterInfo<'a>> = HashMap::new();
+     for m in d.masters.iter().filter(|m| m.rec.kind == rt::MAIN_MASTER) {
+         if let Some(info) = cx.main_master(m, environment, size) {
+             masters.insert(m.slide_id, info);
+@@ -144,11 +150,14 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+             notes_of.entry(id).or_insert(i);
+         }
+     }
+-    for s in &d.slides {
+-        if s.rec.kind != rt::SLIDE {
+-            continue;
+-        }
+-        if let Some(slide) = cx.slide(d, s, &masters, &notes_of) {
++    // Every slide's id before any slide, as links point forwards too.
++    let slides: Vec<(&Listed, SlideId)> =
++        d.slides.iter().filter(|s| s.rec.kind == rt::SLIDE).filter_map(|s| cx.alloc().map(|id| (s, SlideId(id)))).collect();
++    for (s, id) in &slides {
++        cx.slide_ids.entry(s.slide_id).or_insert(*id);
++    }
++    for (s, id) in slides {
++        if let Some(slide) = cx.slide(d, s, id, &masters, &notes_of) {
+             cx.p.slides.push(Arc::new(slide));
+         }
+     }
+@@ -157,7 +166,7 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+ 
+ /// A converted master: where it went and what its slides inherit.
+ #[derive(Clone)]
+-struct MasterInfo {
++struct MasterInfo<'a> {
+     index: usize,
+     scheme: Scheme,
+     styles: Arc<StyleSheet>,
+@@ -165,6 +174,10 @@ struct MasterInfo {
+     layout: Option<LayoutId>,
+     /// This master's slide id, then its main master's for a title master.
+     ids: Chain,
++    /// The text of the master's footer, where an asterisk stands for the footer a slide gives.
++    footer: String,
++    /// The master's background, for the slides that follow it with a colour scheme of their own.
++    background: Option<RawShape<'a>>,
+ }
+ 
+ impl<'a> Ctx<'a> {
+@@ -172,7 +185,7 @@ impl<'a> Ctx<'a> {
+         self.p.alloc_id()
+     }
+ 
+-    fn main_master(&mut self, m: &Listed<'a>, environment: Option<Rec<'a>>, size: Size) -> Option<MasterInfo> {
++    fn main_master(&mut self, m: &Listed<'a>, environment: Option<Rec<'a>>, size: Size) -> Option<MasterInfo<'a>> {
+         let scheme = scheme_of(&m.rec).unwrap_or(DEFAULT_SCHEME);
+         let styles = Arc::new(StyleSheet::new(environment, Some(&m.rec)));
+         let theme = self.theme(&scheme, &styles);
+@@ -183,8 +196,14 @@ impl<'a> Ctx<'a> {
+         let ids = [Some(m.slide_id), None];
+         let scope = Scope { scheme, styles: &styles, outline: &m.outline, numbering: &[], master: true, masters: ids };
+         master.background = drawing.background.as_ref().and_then(|b| self.background(b, &scope));
++        let mut footer = String::new();
+         for raw in &drawing.shapes {
+             if let Some(ph) = raw.placeholder.filter(|p| p.kind != 0) {
++                if ph_type(ph.kind) == Some(PhType::Footer)
++                    && let Some(block) = self.text_block(raw, &scope)
++                {
++                    footer = String::from_utf16_lossy(&block.chars);
++                }
+                 // The master's placeholders set where new slides' placeholders go.
+                 if let (Some(kind), Some(x)) = (ph_type(ph.kind), raw.anchor.map(|a| xfrm(&a, TOP, 0.0, false, false)))
+                     && let Some(s) = master.shapes.iter_mut().find(|s| s.ph_type().is_some_and(|t| same_family(t, kind)))
+@@ -229,11 +248,11 @@ impl<'a> Ctx<'a> {
+         master.other_style = self.list_style(&styles, ty::OTHER, &scheme);
+         let index = self.p.masters.len();
+         self.p.masters.push(Arc::new(master));
+-        Some(MasterInfo { index, scheme, styles, layout: None, ids })
++        Some(MasterInfo { index, scheme, styles, layout: None, ids, footer, background: drawing.background })
+     }
+ 
+     /// A title master: a layout of its main master holding its background and shapes.
+-    fn title_master(&mut self, m: &Listed<'a>, masters: &mut HashMap<u32, MasterInfo>) {
++    fn title_master(&mut self, m: &Listed<'a>, masters: &mut HashMap<u32, MasterInfo<'a>>) {
+         let atom = doc::slide_atom(&m.rec);
+         let Some(parent) = masters.get(&atom.master_id).cloned() else { return };
+         let scheme = if atom.follow_master_scheme { parent.scheme } else { scheme_of(&m.rec).unwrap_or(parent.scheme) };
+@@ -269,7 +288,8 @@ impl<'a> Ctx<'a> {
+             show_master_shapes: atom.follow_master_objects,
+             ..Default::default()
+         });
+-        masters.insert(m.slide_id, MasterInfo { layout: Some(LayoutId(id)), scheme, ids, ..parent });
++        let background = if atom.follow_master_background { parent.background } else { drawing.background };
++        masters.insert(m.slide_id, MasterInfo { layout: Some(LayoutId(id)), scheme, ids, background, footer: parent.footer, ..parent });
+     }
+ 
+     fn remember_master_props(&mut self, master: u32, shapes: &[RawShape<'a>], depth: usize) {
+@@ -319,7 +339,14 @@ impl<'a> Ctx<'a> {
+         ls
+     }
+ 
+-    fn slide(&mut self, d: &Doc<'a>, s: &Listed<'a>, masters: &HashMap<u32, MasterInfo>, notes_of: &HashMap<u32, usize>) -> Option<Slide> {
++    fn slide(
++        &mut self,
++        d: &Doc<'a>,
++        s: &Listed<'a>,
++        id: SlideId,
++        masters: &HashMap<u32, MasterInfo<'a>>,
++        notes_of: &HashMap<u32, usize>,
++    ) -> Option<Slide> {
+         let atom = doc::slide_atom(&s.rec);
+         // An unknown master falls back to the first main master. Title masters share their main
+         // master's index, so including them would tie, and HashMap order would pick the winner.
+@@ -335,7 +362,6 @@ impl<'a> Ctx<'a> {
+             let m = self.p.masters.get(index)?;
+             m.layouts.iter().find(|l| l.kind == kind).or_else(|| m.layouts.first()).map(|l| l.id)
+         })?;
+-        let id = SlideId(self.alloc()?);
+         let drawing = draw::drawing(&s.rec);
+         // The n-th outline block of a text type takes the n-th numbering entry for that type.
+         let mut seen: HashMap<u32, usize> = HashMap::new();
+@@ -351,10 +377,20 @@ impl<'a> Ctx<'a> {
+             })
+             .collect();
+         let scope = Scope { scheme, styles: &styles, outline: &s.outline, numbering: &numbering, master: false, masters: ids };
+-        let background = if atom.follow_master_background { None } else { drawing.background.as_ref().and_then(|b| self.background(b, &scope)) };
++        let background = if !atom.follow_master_background {
++            drawing.background.as_ref().and_then(|b| self.background(b, &scope))
++        } else if scheme != master_scheme {
++            // The master's, in the slide's colours.
++            info.as_ref().and_then(|m| m.background.as_ref()).and_then(|b| self.background(b, &scope))
++        } else {
++            None
++        };
+         let mut shapes: Vec<Shape> = drawing.shapes.iter().filter_map(|r| self.shape(r, &scope, 0, TOP)).collect();
+         // The slide's own headers and footers, else the document's for every slide.
+-        if let Some(hf) = doc::headers_footers(&s.rec).or_else(|| doc::headers_footers(&d.document)) {
++        if let Some(mut hf) = doc::headers_footers(&s.rec).or_else(|| doc::headers_footers(&d.document)) {
++            if let Some(m) = info.as_ref().filter(|m| !m.footer.is_empty()) {
++                hf.footer_text = m.footer.replace('*', &hf.footer_text).trim().to_string();
++            }
+             self.footers(&mut shapes, &hf);
+         }
+         let hidden = s.rec.child(rt::SLIDE_SHOW_SLIDE_INFO).and_then(|i| i.u16(10)).is_some_and(|f| f & 0x4 != 0);
+@@ -420,14 +456,17 @@ impl<'a> Ctx<'a> {
+         TextBody::default()
+     }
+ 
++    /// The fill of a slide or master. What it leaves out is white and solid, not what new shapes of
++    /// the presentation have.
+     fn background(&mut self, raw: &RawShape<'a>, scope: &Scope) -> Option<Background> {
+-        let props = self.props_of(raw, scope, false);
++        let props = raw.props.clone();
+         let fill = self.fill(&props, scope, true)?;
+         Some(Background::Fill { fill })
+     }
+ 
+     /// The shape's properties with what it inherits: its master shape's, then (for placeholders,
+-    /// text boxes and picture frames) no fill and no line, then the drawing defaults.
++    /// text boxes and picture frames) no fill and no line. The drawing group's own properties are
++    /// what new shapes are given: a shape already in the file states everything it takes from them.
+     fn props_of(&self, raw: &RawShape<'a>, scope: &Scope, unfilled: bool) -> Props<'a> {
+         let mut props = raw.props.clone();
+         let inherited =
+@@ -438,7 +477,6 @@ impl<'a> Ctx<'a> {
+         if unfilled {
+             props.inherit(&no_fill_no_line());
+         }
+-        props.inherit(&self.defaults);
+         props
+     }
+ 
+@@ -449,7 +487,7 @@ impl<'a> Ctx<'a> {
+         let ph = raw.placeholder.filter(|p| p.kind != 0);
+         let text_box = raw.shape_type == 202;
+         // A picture frame (also an OLE object's frame) shows its picture with no fill or line of
+-        // its own unless it says so; the drawing defaults' fill would cover a transparent picture.
++        // its own unless it says so; a shape's usual fill would cover a transparent picture.
+         let picture_frame = raw.shape_type == PICTURE_FRAME;
+         let props = self.props_of(raw, scope, ph.is_some() || text_box || picture_frame);
+         let rot = props.fixed(prop::ROTATION).unwrap_or(0.0);
+@@ -477,7 +515,8 @@ impl<'a> Ctx<'a> {
+         {
+             s.ph = Some(Placeholder { kind, idx: ph.position, ..Default::default() });
+         }
+-        s.geom = geom::geometry(raw.shape_type, &props);
++        let size = s.xfrm.unwrap_or_default();
++        s.geom = geom::geometry(raw.shape_type, &props, size.w, size.h);
+         if geom::is_connector(raw.shape_type) {
+             s.kind = ShapeKind::Connector { start: None, end: None };
+         }
+@@ -488,6 +527,7 @@ impl<'a> Ctx<'a> {
+                 fill: PictureFill {
+                     media,
+                     crop: [crop(prop::CROP_LEFT), crop(prop::CROP_TOP), crop(prop::CROP_RIGHT), crop(prop::CROP_BOTTOM)],
++                    adjust: self.picture_adjust(&props, scope),
+                     ..Default::default()
+                 },
+             };
+@@ -498,14 +538,100 @@ impl<'a> Ctx<'a> {
+             s.effects = Some(Effects { outer_shadow: Some(shadow), ..Default::default() });
+         }
+         if let Some(block) = self.text_block(raw, scope) {
+-            s.text = Some(self.text_body(&block, scope, &props));
++            let mut text = self.text_body(&block, scope, &props);
++            if raw.flip_v {
++                // A shape upside down here keeps its text upright; in the model it turns it over.
++                text.body.rot = if text.body.rot.is_some() { None } else { Some(180.0) };
++            }
++            s.text = Some(text);
+         } else if ph.is_some() {
+             // An empty placeholder draws nothing (its prompt shows only while editing).
+             s.text = Some(TextBody::default());
+         }
++        if let Some(text) = props.string(prop::WORD_ART_TEXT).filter(|_| !matches!(s.kind, ShapeKind::Picture { .. })) {
++            word_art(&mut s, raw.shape_type, &text, &props);
++        }
++        for i in &raw.interactions {
++            let link = self.hyperlink(i);
++            let slot = if i.hover { &mut s.hover } else { &mut s.click };
++            *slot = slot.take().or(link);
++        }
+         Some(s)
+     }
+ 
++    /// A picture's brightness, contrast, recolouring and transparent colour.
++    fn picture_adjust(&self, props: &Props, scope: &Scope) -> PictureAdjust {
++        // The contrast is a gain (1 leaves it alone); the brightness runs from -0.5 to 0.5.
++        let gain = props.fixed(prop::PICTURE_CONTRAST).unwrap_or(1.0).max(0.0);
++        PictureAdjust {
++            brightness: (props.fixed(prop::PICTURE_BRIGHTNESS).unwrap_or(0.0) * 2.0).clamp(-1.0, 1.0),
++            contrast: if gain > 1.0 { 1.0 - 1.0 / gain } else { gain - 1.0 },
++            grayscale: props.flag(prop::PICTURE_BOOLS, 2).unwrap_or(false),
++            bilevel: props.flag(prop::PICTURE_BOOLS, 1).filter(|&on| on).map(|_| 0.5),
++            clear_color: props.get(prop::PICTURE_TRANSPARENT).filter(|&c| c != u32::MAX).map(|c| self.color(c, props, scope, 0)),
++            ..Default::default()
++        }
++    }
++
++    /// What clicking or pointing at a shape or text does. `None` for nothing, or for something
++    /// this can't say (an OLE verb, a custom show).
++    fn hyperlink(&self, i: &doc::Interaction) -> Option<Hyperlink> {
++        let link = self.links.get(&i.link);
++        let action = match i.action {
++            // InteractiveInfoActionEnum: a program, a jump, a hyperlink.
++            2 => Action::Program { path: link.map(|l| l.target.clone()).filter(|t| !t.is_empty())? },
++            3 => match i.jump {
++                1 => Action::NextSlide,
++                2 => Action::PreviousSlide,
++                3 => Action::FirstSlide,
++                4 => Action::LastSlide,
++                5 => Action::LastViewed,
++                6 => Action::EndShow,
++                _ => return None,
++            },
++            4 => {
++                let link = link?;
++                // A place in this file: "slide id,number,title".
++                let slide = || link.location.split(',').next().and_then(|id| id.trim().parse().ok()).and_then(|id: u32| self.slide_ids.get(&id));
++                match (link.target.is_empty(), link.location.is_empty()) {
++                    (true, _) => Action::Slide { slide: *slide()? },
++                    (false, true) => Action::Url { url: link.target.clone() },
++                    (false, false) => Action::Url { url: format!("{}#{}", link.target, link.location) },
++                }
++            }
++            _ => return None,
++        };
++        Some(Hyperlink {
++            action,
++            tooltip: String::new(),
++            highlight_click: false,
++            sound: None,
++            stop_sound: false,
++            zoom_return: None,
++            text_color: Some(false),
++        })
++    }
++
++    /// The links on a text block, in order and not overlapping: (start, end, hover, link).
++    fn text_links(&self, block: &TextBlock) -> Vec<(usize, usize, bool, Hyperlink)> {
++        let mut out: Vec<_> = block
++            .links
++            .iter()
++            .filter(|(from, to, _)| from < to)
++            .filter_map(|(from, to, i)| Some((*from as usize, *to as usize, i.hover, self.hyperlink(i)?)))
++            .collect();
++        out.sort_by_key(|l| (l.0, l.2));
++        let mut end = 0;
++        out.retain(|l| {
++            let keep = l.0 >= end;
++            if keep {
++                end = l.1;
++            }
++            keep
++        });
++        out
++    }
++
+     /// The picture a `pib` or `fillBlip` property names: a blip store entry (1-based), or a blip
+     /// held in the property's own complex bytes.
+     fn picture(&mut self, props: &Props<'a>, id: u16) -> Option<MediaId> {
+@@ -538,7 +664,8 @@ impl<'a> Ctx<'a> {
+             return scope.scheme.get(usize::from(r)).copied().unwrap_or(Rgba::BLACK);
+         }
+         if flags & 0x10 != 0 {
+-            // A system colour index; the high ones stand for the shape's own fill and line colours.
++            // A system colour index; the high ones stand for the shape's own fill and line colours,
++            // changed as the second byte says by the third's amount.
+             let other = match r {
+                 0xF0 => Some(prop::FILL_COLOR),
+                 0xF1 => Some(prop::LINE_COLOR),
+@@ -546,7 +673,7 @@ impl<'a> Ctx<'a> {
+                 _ => None,
+             };
+             return match other.and_then(|id| props.get(id)) {
+-                Some(o) if depth < 2 => self.color(o, props, scope, depth + 1),
++                Some(o) if depth < 2 => modified(self.color(o, props, scope, depth + 1), g, b),
+                 _ => Rgba::BLACK,
+             };
+         }
+@@ -685,7 +812,8 @@ impl<'a> Ctx<'a> {
+     /// The text block of a shape: its own, or the slide list's outline block it points at.
+     fn text_block(&self, raw: &RawShape<'a>, scope: &Scope) -> Option<TextBlock> {
+         let tb = raw.text?;
+-        let own = text::read_block(tb.children())?;
++        let mut own = text::read_block(tb.children())?;
++        own.numbering.clone_from(&raw.numbering);
+         match own.outline_ref {
+             Some(i) if own.chars.is_empty() => scope
+                 .outline
+@@ -693,6 +821,7 @@ impl<'a> Ctx<'a> {
+                 .and_then(|r| text::read_block(r.clone()))
+                 .map(|mut b| {
+                     b.outline_index = Some(i as usize);
++                    b.links.extend(own.links.iter().copied());
+                     b
+                 })
+                 .or(Some(own)),
+@@ -702,6 +831,18 @@ impl<'a> Ctx<'a> {
+ 
+     fn text_body(&self, block: &TextBlock, scope: &Scope, props: &Props) -> TextBody {
+         let inset = |id, d: f64| props.get(id).map_or(d, |v| f64::from(v as i32) / EMU).max(0.0);
++        // Lines running down or up the page, then the whole text turned by quarters.
++        let flow = match props.get(prop::TEXT_FLOW) {
++            Some(1 | 3) => 1,
++            Some(2) => 3,
++            _ => 0,
++        };
++        let (vert, rot) = match (flow + props.get(prop::TEXT_DIRECTION).unwrap_or(0) % 4) % 4 {
++            1 => (Some(TextDir::Vertical), None),
++            2 => (None, Some(180.0)),
++            3 => (Some(TextDir::Vertical270), None),
++            _ => (None, None),
++        };
+         let body = BodyProps {
+             inset_l: Some(inset(prop::TEXT_LEFT, 7.2)),
+             inset_t: Some(inset(prop::TEXT_TOP, 3.6)),
+@@ -717,6 +858,8 @@ impl<'a> Ctx<'a> {
+             anchor_ctr: Some(matches!(props.get(prop::ANCHOR_TEXT), Some(3 | 4 | 5 | 8 | 9))),
+             wrap: Some(props.get(prop::WRAP_TEXT) != Some(2)),
+             autofit: Some(AutoFit::None),
++            vert,
++            rot,
+             ..Default::default()
+         };
+         TextBody { body, paragraphs: self.paragraphs(block, scope), ..Default::default() }
+@@ -743,6 +886,7 @@ impl<'a> Ctx<'a> {
+         // run, break and field made text with many runs quadratic: 1M one-character runs, about 10 MB
+         // of file, took minutes.
+         let run_at = |starts: &[usize], i: usize| starts.partition_point(|&s| s <= i).checked_sub(1);
++        let links = self.text_links(block);
+         let mut out = vec![];
+         let mut start = 0usize;
+         loop {
+@@ -774,8 +918,7 @@ impl<'a> Ctx<'a> {
+             if matches!(para.props.bullet, Some(Bullet::Char { .. }))
+                 && let Some((scheme, start_at)) = block
+                     .outline_index
+-                    .and_then(|i| scope.numbering.get(i))
+-                    .and_then(Option::as_ref)
++                    .map_or(Some(&block.numbering), |i| scope.numbering.get(i).and_then(Option::as_ref))
+                     .zip(first_cf.pp9rt)
+                     .and_then(|(entries, i)| entries.get(usize::from(i)))
+                     .and_then(|e| e.auto_number)
+@@ -785,7 +928,21 @@ impl<'a> Ctx<'a> {
+             }
+             let mut i = start;
+             while i < end {
+-                let props = self.run_props(&cf_at(i), &scope.scheme);
++                let mut props = self.run_props(&cf_at(i), &scope.scheme);
++                // The link here, and where it next starts or ends.
++                let next_link = links.partition_point(|l| l.1 <= i);
++                let link_change = match links.get(next_link) {
++                    Some((from, to, hover, link)) if *from <= i => {
++                        *(if *hover { &mut props.hover } else { &mut props.link }) = Some(link.clone());
++                        // A link is underlined without its text saying so.
++                        if !*hover && props.underline.as_deref() == Some("none") {
++                            props.underline = None;
++                        }
++                        *to
++                    }
++                    Some((from, ..)) => *from,
++                    None => end,
++                };
+                 let c = chars.get(i).copied().unwrap_or(0);
+                 if let Some(k) = fields.get(&i) {
+                     let field = match k {
+@@ -806,7 +963,7 @@ impl<'a> Ctx<'a> {
+                     continue;
+                 }
+                 // A text run: up to the next format change, field, break or the paragraph's end.
+-                let next_change = char_starts.get(char_starts.partition_point(|&s| s <= i)).copied().unwrap_or(end).min(end);
++                let next_change = char_starts.get(char_starts.partition_point(|&s| s <= i)).copied().unwrap_or(end).min(end).min(link_change);
+                 let mut j = i;
+                 while j < next_change && !fields.contains_key(&j) && chars.get(j) != Some(&0x0B) {
+                     j += 1;
+@@ -905,6 +1062,64 @@ impl<'a> Ctx<'a> {
+     }
+ }
+ 
++/// A colour changed as a `sysIndex` colour says: made darker or lighter by a factor of 255, or
++/// with an amount added to it, taken from it or it taken from the amount.
++fn modified(c: Rgba, how: u8, amount: u8) -> Rgba {
++    let by = u16::from(amount);
++    let scale = |v: u8| (u16::from(v) * by / 255) as u8;
++    let f = |v: u8| match how & 0xF {
++        1 => scale(v),
++        2 => 255 - scale(255 - v),
++        3 => v.saturating_add(amount),
++        4 => v.saturating_sub(amount),
++        5 => amount.saturating_sub(v),
++        _ => v,
++    };
++    Rgba::rgb(f(c.r), f(c.g), f(c.b))
++}
++
++/// Turn a WordArt shape (its text is a property, and its fill and line are the letters') into a
++/// box whose text is shaped to fill it.
++fn word_art(s: &mut Shape, shape_type: u16, text: &str, props: &Props) {
++    let fill = s.fill.replace(Fill::None);
++    let line = s.line.replace(Line { fill: Some(Fill::None), ..Default::default() });
++    let run = RunProps {
++        font: props.string(prop::WORD_ART_FONT),
++        size: Some(props.fixed(prop::WORD_ART_SIZE).filter(|v| (1.0..=4000.0).contains(v)).unwrap_or(36.0)),
++        bold: Some(props.flag(prop::WORD_ART_BOOLS, 5).unwrap_or(false)),
++        italic: Some(props.flag(prop::WORD_ART_BOOLS, 4).unwrap_or(false)),
++        fill,
++        outline: line.filter(|l| l.fill != Some(Fill::None)),
++        ..Default::default()
++    };
++    let align = match props.get(prop::WORD_ART_ALIGN) {
++        Some(2) => Align::Left,
++        Some(3) => Align::Right,
++        _ => Align::Center,
++    };
++    let paragraphs = text
++        .split(['\r', '\n', '\u{b}'])
++        .map(|line| Paragraph {
++            props: ParaProps { align: Some(align), bullet: Some(Bullet::None), ..Default::default() },
++            runs: if line.is_empty() { vec![] } else { vec![Run::with(line.to_string(), run.clone())] },
++            end_props: run.clone(),
++            ..Default::default()
++        })
++        .collect();
++    let body = BodyProps {
++        inset_l: Some(0.0),
++        inset_t: Some(0.0),
++        inset_r: Some(0.0),
++        inset_b: Some(0.0),
++        wrap: Some(false),
++        warp: Some(geom::text_warp(shape_type).into()),
++        autofit: Some(AutoFit::None),
++        ..Default::default()
++    };
++    s.geom = Geom::Preset { name: "rect".into(), adj: vec![] };
++    s.text = Some(TextBody { body, paragraphs, ..Default::default() });
++}
++
+ fn text_color(c: TextColor, scheme: &Scheme) -> Rgba {
+     match c {
+         TextColor::Rgb(r, g, b) => Rgba::rgb(r, g, b),
+diff --git a/crates/ppt/src/doc.rs b/crates/ppt/src/doc.rs
+index 8347f59..214fd4e 100644
+--- a/crates/ppt/src/doc.rs
++++ b/crates/ppt/src/doc.rs
+@@ -46,6 +46,12 @@ pub mod rt {
+     pub const HEADERS_FOOTERS: u16 = 0x0FD9;
+     pub const HEADERS_FOOTERS_ATOM: u16 = 0x0FDA;
+     pub const SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
++    pub const EX_OBJ_LIST: u16 = 0x0409;
++    pub const EX_HYPERLINK_ATOM: u16 = 0x0FD3;
++    pub const EX_HYPERLINK: u16 = 0x0FD7;
++    pub const TEXT_INTERACTIVE_INFO: u16 = 0x0FDF;
++    pub const INTERACTIVE_INFO: u16 = 0x0FF2;
++    pub const INTERACTIVE_INFO_ATOM: u16 = 0x0FF3;
+     pub const USER_EDIT: u16 = 0x0FF5;
+     pub const CURRENT_USER: u16 = 0x0FF6;
+     pub const DATETIME_MC: u16 = 0x0FF7;
+@@ -90,6 +96,49 @@ pub struct Listed<'a> {
+     pub outline: Vec<Records<'a>>,
+ }
+ 
++/// Where a link goes (`ExHyperlinkContainer`): a file or address, and a place in it. A place alone
++/// is in this presentation.
++#[derive(Clone, Debug, Default)]
++pub struct ExLink {
++    pub target: String,
++    pub location: String,
++}
++
++/// The document's links by id.
++pub fn ex_links(document: &Rec) -> HashMap<u32, ExLink> {
++    let mut out = HashMap::new();
++    let Some(list) = document.child(rt::EX_OBJ_LIST) else { return out };
++    for h in list.children_of(rt::EX_HYPERLINK) {
++        let Some(id) = h.child(rt::EX_HYPERLINK_ATOM).and_then(|a| a.u32(0)) else { continue };
++        let string = |instance| {
++            h.children_of(rt::CSTRING)
++                .find(|c| c.instance == instance)
++                .map(|c| String::from_utf16_lossy(&cstring_units(c.data).collect::<Vec<u16>>()))
++                .unwrap_or_default()
++        };
++        out.entry(id).or_insert_with(|| ExLink { target: string(1), location: string(3) });
++    }
++    out
++}
++
++/// A click on something, or the pointer over it (`InteractiveInfoAtom`).
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Interaction {
++    pub hover: bool,
++    /// `InteractiveInfoActionEnum`.
++    pub action: u8,
++    /// `InteractiveInfoJumpEnum`.
++    pub jump: u8,
++    /// The link's id in [`ex_links`].
++    pub link: u32,
++}
++
++/// The interaction of an `InteractiveInfo` container.
++pub fn interaction(r: &Rec) -> Option<Interaction> {
++    let a = r.child(rt::INTERACTIVE_INFO_ATOM)?;
++    Some(Interaction { hover: r.instance == 1, link: a.u32(4)?, action: a.u8(8)?, jump: a.u8(10)? })
++}
++
+ /// The parsed structure of a `.ppt`.
+ pub struct Doc<'a> {
+     pub document: Rec<'a>,
+@@ -349,19 +398,23 @@ pub fn headers_footers(container: &Rec) -> Option<HeadersFooters> {
+     })
+ }
+ 
++/// The records of the `___PPT9` tag in `parent`: what PowerPoint 2000 added to it.
++pub fn ppt9<'a>(parent: &Rec<'a>) -> Option<Records<'a>> {
++    let tag = parent
++        .child(rt::PROG_TAGS)?
++        .children_of(rt::PROG_BINARY_TAG)
++        .find(|tag| tag.child(rt::CSTRING).is_some_and(|name| cstring_units(name.data).eq("___PPT9".encode_utf16())))?;
++    // The tag's data is an atom whose body holds records.
++    tag.child(rt::BINARY_TAG_DATA).map(|data| Records::new(data.data))
++}
++
+ /// The PowerPoint 2000 paragraph formatting of the slides' outline text ([MS-PPT] §2.4.22.10,
+ /// the document's `___PPT9` tag): by slide id and text type, one `StyleTextProp9Atom` for each of
+ /// the slide's outline blocks of that type, in order.
+ pub fn outline_numbering(document: &Rec) -> HashMap<(u32, u32), Vec<Vec<crate::text::Pf9>>> {
+     let mut out: HashMap<(u32, u32), Vec<Vec<crate::text::Pf9>>> = HashMap::new();
+-    let tags = document.child(rt::LIST).and_then(|l| l.child(rt::PROG_TAGS));
+-    let Some(tags) = tags else { return out };
+-    let ppt9 = tags
+-        .children_of(rt::PROG_BINARY_TAG)
+-        .find(|tag| tag.child(rt::CSTRING).is_some_and(|name| cstring_units(name.data).eq("___PPT9".encode_utf16())));
+-    let Some(data) = ppt9.and_then(|t| t.child(rt::BINARY_TAG_DATA)) else { return out };
+-    // The tag's data is an atom whose body holds records.
+-    for props in Records::new(data.data).filter(|r| r.kind == rt::OUTLINE_TEXT_PROPS9) {
++    let Some(ppt9) = document.child(rt::LIST).and_then(|l| ppt9(&l)) else { return out };
++    for props in ppt9.filter(|r| r.kind == rt::OUTLINE_TEXT_PROPS9) {
+         let mut header = None;
+         for r in props.children() {
+             if r.kind == rt::OUTLINE_TEXT_PROPS_HEADER {
+diff --git a/crates/ppt/src/draw.rs b/crates/ppt/src/draw.rs
+index a5159c4..2badeac 100644
+--- a/crates/ppt/src/draw.rs
++++ b/crates/ppt/src/draw.rs
+@@ -16,11 +16,22 @@ pub mod prop {
+     pub const TEXT_BOTTOM: u16 = 0x0084;
+     pub const WRAP_TEXT: u16 = 0x0085;
+     pub const ANCHOR_TEXT: u16 = 0x0087;
++    pub const TEXT_FLOW: u16 = 0x0088;
++    pub const TEXT_DIRECTION: u16 = 0x0089;
+     pub const CROP_TOP: u16 = 0x0100;
+     pub const CROP_BOTTOM: u16 = 0x0101;
+     pub const CROP_LEFT: u16 = 0x0102;
+     pub const CROP_RIGHT: u16 = 0x0103;
+     pub const PIB: u16 = 0x0104;
++    pub const WORD_ART_TEXT: u16 = 0x00C0;
++    pub const WORD_ART_ALIGN: u16 = 0x00C2;
++    pub const WORD_ART_SIZE: u16 = 0x00C3;
++    pub const WORD_ART_FONT: u16 = 0x00C5;
++    pub const WORD_ART_BOOLS: u16 = 0x00FF;
++    pub const PICTURE_TRANSPARENT: u16 = 0x0107;
++    pub const PICTURE_CONTRAST: u16 = 0x0108;
++    pub const PICTURE_BRIGHTNESS: u16 = 0x0109;
++    pub const PICTURE_BOOLS: u16 = 0x013F;
+     pub const GEO_LEFT: u16 = 0x0140;
+     pub const GEO_TOP: u16 = 0x0141;
+     pub const GEO_RIGHT: u16 = 0x0142;
+@@ -60,6 +71,9 @@ pub mod prop {
+     pub const NAME: u16 = 0x0380;
+     pub const DESCRIPTION: u16 = 0x0381;
+     pub const GROUP_BOOLS: u16 = 0x03BF;
++    /// The properties whose value is an array: a freeform's points, segments, connection sites
++    /// and their angles, adjust handles, guides and text boxes, a gradient's colours, a line's dashes.
++    pub const ARRAYS: [u16; 9] = [VERTICES, SEGMENT_INFO, 0x0151, 0x0152, 0x0155, 0x0156, 0x0157, 0x0197, 0x01CF];
+ }
+ 
+ /// One property value: the 32-bit operand and, for complex properties, the extra bytes.
+@@ -75,6 +89,16 @@ pub struct Props<'a> {
+     map: HashMap<u16, PropVal<'a>>,
+ }
+ 
++/// The bytes of an array property whose elements are two 2-byte halves (`cbElem` 0xFFF0): its
++/// stated length then leaves out the array's own six-byte header.
++fn array_len(pid: u16, r: &Rec, at: usize) -> Option<usize> {
++    let halves = r.u16(at.checked_add(4)?)? == 0xFFF0;
++    if !halves || !prop::ARRAYS.contains(&pid) {
++        return None;
++    }
++    usize::from(r.u16(at)?).checked_mul(4)?.checked_add(6)
++}
++
+ impl<'a> Props<'a> {
+     /// Read one `FOPT` body: `count` 6-byte entries then the complex data in entry order. Entries
+     /// already present are kept (the caller adds the most specific table first).
+@@ -86,7 +110,7 @@ impl<'a> Props<'a> {
+             let is_complex = id & 0x8000 != 0;
+             let pid = id & 0x3FFF;
+             let complex = if is_complex {
+-                let len = op as usize;
++                let len = array_len(pid, r, complex_at).unwrap_or(op as usize);
+                 let data = r.data.get(complex_at..complex_at.saturating_add(len).min(r.data.len()));
+                 complex_at = complex_at.saturating_add(len);
+                 data
+@@ -97,7 +121,7 @@ impl<'a> Props<'a> {
+         }
+     }
+ 
+-    /// Fill gaps from another set (a master shape's or the drawing defaults).
++    /// Fill gaps from another set (a master shape's).
+     pub fn inherit(&mut self, other: &Props<'a>) {
+         for (k, v) in &other.map {
+             self.fill_gap(*k, *v);
+@@ -107,7 +131,7 @@ impl<'a> Props<'a> {
+     /// Add `v` for `id` where this set doesn't say it already. A boolean property word ([MS-ODRAW]:
+     /// the last id of each 64-id group) holds sixteen flags, each with its own `fUse` bit 16
+     /// places up, so it is merged flag by flag: a shape that sets only `fNoFillHitTest` still
+-    /// inherits `fFilled` from its master or the defaults.
++    /// inherits `fFilled` from its master.
+     fn fill_gap(&mut self, id: u16, v: PropVal<'a>) {
+         match self.map.get_mut(&id) {
+             None => {
+@@ -207,6 +231,10 @@ pub struct RawShape<'a> {
+     pub placeholder: Option<Placeholder>,
+     /// The records of the shape's text box (`OfficeArtClientTextbox`).
+     pub text: Option<Rec<'a>>,
++    /// What clicking the shape, or pointing at it, does.
++    pub interactions: Vec<crate::doc::Interaction>,
++    /// The PowerPoint 2000 formatting of the text in its own text box.
++    pub numbering: Vec<crate::text::Pf9>,
+ }
+ 
+ /// The top-level shapes and the background shape of a `DrawingContainer`.
+@@ -273,6 +301,8 @@ fn shape<'a>(sp: &Rec<'a>) -> RawShape<'a> {
+         is_group: false,
+         placeholder: None,
+         text: None,
++        interactions: vec![],
++        numbering: vec![],
+     };
+     // Tables in specificity order: primary, then secondary and tertiary.
+     let mut tables: Vec<Rec> = vec![];
+@@ -315,9 +345,14 @@ fn shape<'a>(sp: &Rec<'a>) -> RawShape<'a> {
+                 };
+             }
+             rt::CLIENT_DATA => {
++                s.numbering = crate::doc::ppt9(&r)
++                    .and_then(|mut tag| tag.find(|r| r.kind == rt::STYLE_TEXT_PROP9))
++                    .map(|r| crate::text::read_style9(r.data))
++                    .unwrap_or_default();
+                 if let Some(p) = r.child(rt::PLACEHOLDER_ATOM) {
+                     s.placeholder = Some(Placeholder { position: p.u32(0).unwrap_or(0), kind: p.u8(4).unwrap_or(0) });
+                 }
++                s.interactions.extend(r.children_of(rt::INTERACTIVE_INFO).filter_map(|i| crate::doc::interaction(&i)));
+             }
+             rt::CLIENT_TEXTBOX => s.text = Some(r),
+             _ => {}
+@@ -329,17 +364,6 @@ fn shape<'a>(sp: &Rec<'a>) -> RawShape<'a> {
+     s
+ }
+ 
+-/// The drawing-wide default properties (`OfficeArtDggContainer`'s `FOPT`).
+-pub fn default_props<'a>(dgg: Option<Rec<'a>>) -> Props<'a> {
+-    let mut p = Props::default();
+-    if let Some(dgg) = dgg {
+-        for t in dgg.children().filter(|r| matches!(r.kind, rt::FOPT | rt::SECONDARY_FOPT | rt::TERTIARY_FOPT)) {
+-            p.add_table(&t);
+-        }
+-    }
+-    p
+-}
+-
+ #[cfg(test)]
+ mod tests {
+     #![allow(clippy::unwrap_used)]
+diff --git a/crates/ppt/src/geom.rs b/crates/ppt/src/geom.rs
+index f7d0c05..09d4e1e 100644
+--- a/crates/ppt/src/geom.rs
++++ b/crates/ppt/src/geom.rs
+@@ -1,8 +1,10 @@
+ //! Shape geometry: OfficeArt shape types (`MSOSPT`, [MS-ODRAW] §2.4.24) as DrawingML preset
+ //! names, and freeform paths from the vertices and segment properties (§2.3.6).
+ 
++use deckcraft_geom::preset::FillMode;
+ use deckcraft_model::{CustomPath, Geom};
+ 
++use crate::adjust;
+ use crate::draw::{Props, prop};
+ 
+ /// The preset for a shape type, `None` for a freeform (`msosptNotPrimitive`) or a type with no
+@@ -160,32 +162,79 @@ pub fn preset_name(shape_type: u16) -> Option<&'static str> {
+     })
+ }
+ 
++/// The shape a WordArt shape type bends its text to.
++pub fn text_warp(shape_type: u16) -> &'static str {
++    match shape_type {
++        137 => "textStop",
++        138 => "textTriangle",
++        139 => "textTriangleInverted",
++        140 => "textChevron",
++        141 => "textChevronInverted",
++        142 => "textRingInside",
++        143 => "textRingOutside",
++        144 => "textArchUp",
++        145 => "textArchDown",
++        146 => "textCircle",
++        147 => "textButton",
++        148 => "textArchUpPour",
++        149 => "textArchDownPour",
++        150 => "textCirclePour",
++        151 => "textButtonPour",
++        152 => "textCurveUp",
++        153 => "textCurveDown",
++        154 => "textCascadeUp",
++        155 => "textCascadeDown",
++        156 => "textWave1",
++        157 => "textWave2",
++        158 => "textDoubleWave1",
++        159 => "textWave4",
++        160 => "textInflate",
++        161 => "textDeflate",
++        162 => "textInflateBottom",
++        163 => "textDeflateBottom",
++        164 => "textInflateTop",
++        165 => "textDeflateTop",
++        166 => "textDeflateInflate",
++        167 => "textDeflateInflateDeflate",
++        168 => "textFadeRight",
++        169 => "textFadeLeft",
++        170 => "textFadeUp",
++        171 => "textFadeDown",
++        172 => "textSlantUp",
++        173 => "textSlantDown",
++        174 => "textCanUp",
++        175 => "textCanDown",
++        _ => "textPlain",
++    }
++}
++
+ /// Whether a shape type is a connector.
+ pub fn is_connector(shape_type: u16) -> bool {
+     (32..=40).contains(&shape_type)
+ }
+ 
+-/// The geometry of a shape: its preset (checked against the presets DeckCraft draws, with a
+-/// rounded rectangle's corner carried over), else its freeform path, else a rectangle.
+-pub fn geometry(shape_type: u16, props: &Props) -> Geom {
++/// The geometry of a shape `w` by `h`: its freeform path, else its preset (checked against the presets
++/// DeckCraft draws) with its adjustments, else a rectangle.
++pub fn geometry(shape_type: u16, props: &Props, w: f64, h: f64) -> Geom {
++    let value = |i: usize| u16::try_from(i).ok().and_then(|i| props.get(prop::ADJUST_VALUE + i)).map(|v| v as i32);
++    if let Some(paths) = adjust::outline(shape_type, value, props.get(prop::GEO_RIGHT), props.get(prop::GEO_BOTTOM)) {
++        return Geom::Custom { paths };
++    }
++    // A shape with vertices of its own is a freeform, whatever its type: newer versions save the ones
++    // that older versions had no type for as one they won't change.
++    if let Some(paths) = custom_path(props) {
++        return Geom::Custom { paths };
++    }
+     if let Some(name) = preset_name(shape_type).filter(|n| deckcraft_geom::preset::build(n, 100.0, 100.0, &[]).is_some()) {
+-        let mut adj = vec![];
+-        // A rounded rectangle's corner: a 21600 coordinate in OfficeArt, a 100000 fraction of the
+-        // shorter side in DrawingML.
+-        if shape_type == 2
+-            && let Some(v) = props.get(prop::ADJUST_VALUE)
+-        {
+-            adj.push(f64::from(v as i32).clamp(0.0, 10800.0) / 21600.0 * 100_000.0);
+-        }
+-        return Geom::Preset { name: name.into(), adj };
++        return Geom::Preset { name: name.into(), adj: adjust::preset_adj(shape_type, w, h, value) };
+     }
+-    custom_path(props).map(|paths| Geom::Custom { paths }).unwrap_or_default()
++    Geom::default()
+ }
+ 
+ /// Segments followed at most in one path.
+ const MAX_SEGMENTS: usize = 1 << 16;
+ 
+-/// A freeform's path in its geometry box.
++/// A freeform's paths in its geometry box, each filled and outlined on its own.
+ fn custom_path(props: &Props) -> Option<Vec<CustomPath>> {
+     let (size, verts) = props.array(prop::VERTICES)?;
+     let points: Vec<(f64, f64)> = match size {
+@@ -203,7 +252,9 @@ fn custom_path(props: &Props) -> Option<Vec<CustomPath>> {
+             .collect(),
+         _ => return None,
+     };
+-    if points.is_empty() {
++    // A place that is a formula's result (`0x8000` and its number) is not worked out.
++    let formula = |v: f64| size == 8 && (v as i32) as u32 >> 16 == 0x8000;
++    if points.is_empty() || points.iter().any(|p| formula(p.0) || formula(p.1)) {
+         return None;
+     }
+     let left = f64::from(props.get(prop::GEO_LEFT).unwrap_or(0) as i32);
+@@ -212,13 +263,17 @@ fn custom_path(props: &Props) -> Option<Vec<CustomPath>> {
+     let bottom = f64::from(props.get(prop::GEO_BOTTOM).unwrap_or(21600) as i32);
+     let (w, h) = ((right - left).abs().max(1.0), (bottom - top).abs().max(1.0));
+     let mut pts = points.iter().map(|(x, y)| (x - left, y - top));
+-    let mut d = String::new();
+-    let mut push = |cmd: &str, ps: &[(f64, f64)]| {
+-        d.push_str(cmd);
++    let mut paths = vec![];
++    let blank = || CustomPath { w, h, ..Default::default() };
++    let mut path = blank();
++    let push = |path: &mut CustomPath, cmd: &str, ps: &[(f64, f64)]| {
++        if !path.d.is_empty() {
++            path.d.push(' ');
++        }
++        path.d.push_str(cmd);
+         for (x, y) in ps {
+-            d.push_str(&format!(" {x} {y}"));
++            path.d.push_str(&format!(" {x} {y}"));
+         }
+-        d.push(' ');
+     };
+     match props.array(prop::SEGMENT_INFO) {
+         Some((2, segs)) => {
+@@ -230,7 +285,7 @@ fn custom_path(props: &Props) -> Option<Vec<CustomPath>> {
+                     0 => {
+                         for _ in 0..count.max(1) {
+                             let Some(p) = pts.next() else { break };
+-                            push("L", &[p]);
++                            push(&mut path, "L", &[p]);
+                         }
+                     }
+                     // curveTo: three points per segment
+@@ -240,35 +295,65 @@ fn custom_path(props: &Props) -> Option<Vec<CustomPath>> {
+                             if ps.len() < 3 {
+                                 break;
+                             }
+-                            push("C", &ps);
++                            push(&mut path, "C", &ps);
+                         }
+                     }
+                     2 => {
+                         let Some(p) = pts.next() else { break };
+-                        push("M", &[p]);
++                        push(&mut path, "M", &[p]);
++                    }
++                    3 => push(&mut path, "Z", &[]),
++                    // The end of this path; another may come after it.
++                    4 => paths.push(std::mem::replace(&mut path, blank())),
++                    5 => {
++                        let count = usize::from(v & 0xFF);
++                        match v >> 8 & 0x1F {
++                            // Arcs, on from the last point or on their own, against the clock and with it.
++                            escape @ 3..=6 => {
++                                for _ in 0..count / 4 {
++                                    let ps: Vec<_> = pts.by_ref().take(4).collect();
++                                    let Ok(ps) = <[_; 4]>::try_from(ps) else { break };
++                                    let first = if escape % 2 == 0 || path.d.is_empty() { "M" } else { "L" };
++                                    for (i, p) in arc(ps, escape >= 5).into_iter().enumerate() {
++                                        push(&mut path, if i == 0 { first } else { "L" }, &[p]);
++                                    }
++                                }
++                            }
++                            1 | 2 | 7..=9 => pts.by_ref().take(count).for_each(drop),
++                            10 => path.fill = FillMode::None,
++                            11 => path.stroke = false,
++                            // How the points can be edited.
++                            _ => {}
++                        }
+                     }
+-                    3 => push("Z", &[]),
+-                    4 => break,
+-                    // Escapes (arcs, fill/stroke switches) carry no points we draw.
+                     _ => {}
+                 }
+             }
+         }
+         // No segments: a polyline through every vertex.
+         _ => {
+-            if let Some(p) = pts.next() {
+-                push("M", &[p]);
+-            }
+-            for p in pts {
+-                push("L", &[p]);
++            for (i, p) in pts.enumerate() {
++                push(&mut path, if i == 0 { "M" } else { "L" }, &[p]);
+             }
+         }
+     }
+-    let d = d.trim_end().to_string();
+-    if !d.starts_with('M') {
+-        return None;
++    paths.push(path);
++    paths.retain(|p| p.d.starts_with('M'));
++    Some(paths).filter(|p| !p.is_empty())
++}
++
++/// Points along the ellipse in the box from `a` to `b`, from where the line from its middle to `start`
++/// crosses it to where the one to `end` does.
++fn arc([a, b, start, end]: [(f64, f64); 4], clockwise: bool) -> Vec<(f64, f64)> {
++    let (cx, cy) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
++    let (rx, ry) = (((b.0 - a.0) / 2.0).abs().max(0.5), ((b.1 - a.1) / 2.0).abs().max(0.5));
++    let angle = |p: (f64, f64)| ((p.1 - cy) / ry).atan2((p.0 - cx) / rx).to_degrees();
++    let (from, to) = if clockwise { (start, end) } else { (end, start) };
++    let mut points: Vec<_> = adjust::around((0.0, 0.0), 1.0, angle(from), angle(to)).iter().map(|(x, y)| (cx + x * rx, cy + y * ry)).collect();
++    if !clockwise {
++        points.reverse();
+     }
+-    Some(vec![CustomPath { w, h, d, ..Default::default() }])
++    points
+ }
+ 
+ #[cfg(test)]
+@@ -303,6 +388,40 @@ mod tests {
+         }
+     }
+ 
++    fn freeform(verts: &[(i16, i16)], segs: &[u16]) -> Vec<CustomPath> {
++        let v = array(4, &verts.iter().flat_map(|(x, y)| [x.to_le_bytes(), y.to_le_bytes()].concat()).collect::<Vec<u8>>());
++        let s = array(2, &segs.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
++        let sizes = [(0x8000 | prop::VERTICES, v.len() as u32), (0x8000 | prop::SEGMENT_INFO, s.len() as u32)];
++        let t = props(&[&[(prop::GEO_RIGHT, 100), (prop::GEO_BOTTOM, 100)][..], &sizes].concat(), &[v, s].concat());
++        let mut p = Props::default();
++        p.add_table(&Rec::at(&t, 0).unwrap());
++        let Geom::Custom { paths } = geometry(0, &p, 100.0, 100.0) else { panic!("not custom") };
++        paths
++    }
++
++    /// A shape of several paths, as a box with a line in it: the line isn't filled.
++    #[test]
++    fn reads_every_path_of_a_freeform() {
++        let verts = [(0, 0), (100, 0), (100, 100), (50, 0), (50, 100)];
++        let paths = freeform(&verts, &[0x4000, 0x0002, 0x6001, 0x8000, 0x4000, 0x0001, 0xAA00, 0x8000]);
++        let d: Vec<_> = paths.iter().map(|p| p.d.as_str()).collect();
++        assert_eq!(d, ["M 0 0 L 100 0 L 100 100 Z", "M 50 0 L 50 100"]);
++        assert_eq!((paths[0].fill == FillMode::None, paths[1].fill == FillMode::None), (false, true));
++    }
++
++    /// Half of the ellipse in the box, over or under its middle by the way round it goes.
++    #[test]
++    fn an_arc_goes_the_way_it_says() {
++        let through = |escape: u16| {
++            let paths = freeform(&[(0, 0), (100, 100), (0, 50), (100, 50)], &[0xA004 | escape << 8, 0x8000]);
++            let ys: Vec<f64> = paths[0].d.split_whitespace().filter_map(|v| v.parse().ok()).skip(1).step_by(2).collect();
++            (ys[0], ys[ys.len() / 2], ys[ys.len() - 1])
++        };
++        let ((from, over, to), (_, under, _)) = (through(6), through(4));
++        assert!((from - 50.0).abs() < 1.0 && (to - 50.0).abs() < 1.0, "{from} {to}");
++        assert!(over < 1.0 && under > 99.0, "{over} {under}");
++    }
++
+     #[test]
+     fn reads_a_freeform_triangle() {
+         let verts: Vec<u8> = [(0i16, 100i16), (50, 0), (100, 100)].iter().flat_map(|(x, y)| [x.to_le_bytes(), y.to_le_bytes()].concat()).collect();
+@@ -321,17 +440,43 @@ mod tests {
+         );
+         let mut p = Props::default();
+         p.add_table(&Rec::at(&t, 0).unwrap());
+-        let Geom::Custom { paths } = geometry(0, &p) else { panic!("not custom") };
++        let Geom::Custom { paths } = geometry(0, &p, 100.0, 100.0) else { panic!("not custom") };
+         assert_eq!(paths[0].d, "M 0 100 L 50 0 L 100 100 Z");
+         assert_eq!((paths[0].w, paths[0].h), (100.0, 100.0));
+     }
+ 
++    /// The size of an array of points stored as two halves leaves out its header, so what follows
++    /// it starts six bytes later. A freeform saved under another shape's type is still a freeform.
++    #[test]
++    fn reads_points_whose_size_leaves_out_the_header() {
++        let verts: Vec<u8> = [(0i16, 100i16), (50, 0), (100, 100)].iter().flat_map(|(x, y)| [x.to_le_bytes(), y.to_le_bytes()].concat()).collect();
++        let segs: Vec<u8> = [0x4000u16, 0x0002, 0x6001, 0x8000].iter().flat_map(|v| v.to_le_bytes()).collect();
++        let mut v = array(4, &verts);
++        v[4..6].copy_from_slice(&0xFFF0u16.to_le_bytes());
++        let s = array(2, &segs);
++        let t = props(
++            &[
++                (prop::GEO_RIGHT, 100),
++                (prop::GEO_BOTTOM, 100),
++                (0x8000 | prop::VERTICES, verts.len() as u32),
++                (0x8000 | prop::SEGMENT_INFO, s.len() as u32),
++            ],
++            &[v, s].concat(),
++        );
++        let mut p = Props::default();
++        p.add_table(&Rec::at(&t, 0).unwrap());
++        for shape_type in [0, 100] {
++            let Geom::Custom { paths } = geometry(shape_type, &p, 100.0, 100.0) else { panic!("not custom") };
++            assert_eq!(paths[0].d, "M 0 100 L 50 0 L 100 100 Z");
++        }
++    }
++
+     #[test]
+     fn a_rounded_rectangle_keeps_its_corner() {
+         let t = props(&[(prop::ADJUST_VALUE, 5400)], &[]);
+         let mut p = Props::default();
+         p.add_table(&Rec::at(&t, 0).unwrap());
+-        assert_eq!(geometry(2, &p), Geom::Preset { name: "roundRect".into(), adj: vec![25000.0] });
+-        assert_eq!(geometry(9999, &Props::default()), Geom::default());
++        assert_eq!(geometry(2, &p, 100.0, 100.0), Geom::Preset { name: "roundRect".into(), adj: vec![25000.0] });
++        assert_eq!(geometry(9999, &Props::default(), 100.0, 100.0), Geom::default());
+     }
+ }
+diff --git a/crates/ppt/src/lib.rs b/crates/ppt/src/lib.rs
+index 1eba143..0c204a5 100644
+--- a/crates/ppt/src/lib.rs
++++ b/crates/ppt/src/lib.rs
+@@ -8,6 +8,7 @@
+ #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+ #![forbid(unsafe_code)]
+ 
++mod adjust;
+ mod blip;
+ mod cfb;
+ mod convert;
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index 2e84f3b..3727446 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1,7 +1,7 @@
+ //! End-to-end tests over `.ppt` files built here from records (never files made by PowerPoint).
+ #![allow(clippy::unwrap_used)]
+ 
+-use deckcraft_model::text::{Align, Bullet, RunKind};
++use deckcraft_model::text::{Action, Align, Bullet, Hyperlink, RunKind, TextDir};
+ use deckcraft_model::{Background, Fill, PhType, Presentation, Rgba, ShapeKind, Slide};
+ 
+ use crate::doc::rt;
+@@ -208,6 +208,24 @@ fn streams_with_document(
+     title_master: Option<Vec<u8>>,
+     outline: &[Vec<u8>],
+     extra: &[Vec<u8>],
++) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
++    streams_after(&[], token, times, master, slide, title_master, [outline, extra])
++}
++
++/// The test document with `master` and `slide` whose first record is `first`, read before others
++/// of its kind.
++fn streams_with_first(first: &[u8], master: Vec<u8>, slide: Vec<u8>) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
++    streams_after(first, 0xE391_C05F, 1, master, slide, None, [&[], &[]])
++}
++
++fn streams_after(
++    first: &[u8],
++    token: u32,
++    times: usize,
++    master: Vec<u8>,
++    slide: Vec<u8>,
++    title_master: Option<Vec<u8>>,
++    [outline, extra]: [&[Vec<u8>]; 2],
+ ) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+     let pictures = atom(0xF01E, 0x6E0, &[&[0u8; 17][..], &png()].concat());
+     let mut fbse = vec![0u8; 36];
+@@ -251,7 +269,7 @@ fn streams_with_document(
+         container(rt::SLIDE_LIST_WITH_TEXT, 0, &[vec![persist(3); times], outline.to_vec()].concat()),
+         container(rt::SLIDE_LIST_WITH_TEXT, 2, &[persist(4)]),
+     ];
+-    let document = container(rt::DOCUMENT, 0, &[&parts[..], extra].concat());
++    let document = container(rt::DOCUMENT, 0, &[&[first.to_vec()], &parts[..], extra].concat());
+     let mut stream = vec![];
+     let mut offsets = vec![];
+     let parts: Vec<Vec<u8>> = [document, master, slide, notes()].into_iter().chain(title_master).collect();
+@@ -959,3 +977,242 @@ fn outline_numbering_from_the_ppt9_tag() {
+     assert!(matches!(paras[0].props.bullet, Some(Bullet::Char { .. })), "{:?}", paras[0].props.bullet);
+     assert_eq!(paras[1].props.bullet, Some(Bullet::AutoNum { scheme: "arabicPeriod".into(), start_at: 4 }));
+ }
++
++/// A slide of the test document holding `shapes`, imported with `extra` records in its document.
++fn slide_of(shapes: &[Vec<u8>], extra: &[Vec<u8>]) -> Slide {
++    let slide = container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, 0x7), drawing(None, shapes)]);
++    let p = open_streams(streams_with_document(0xE391_C05F, 1, master(), slide, None, &[], extra));
++    p.slides[0].as_ref().clone()
++}
++
++/// `fopt` with complex values after the simple ones.
++fn fopt_with(entries: &[(u16, u32)], complex: &[(u16, Vec<u8>)]) -> Vec<u8> {
++    let all: Vec<(u16, u32)> = entries.iter().copied().chain(complex.iter().map(|(id, v)| (0x8000 | id, v.len() as u32))).collect();
++    let mut b: Vec<u8> = all.iter().flat_map(|(id, op)| [&id.to_le_bytes()[..], &op.to_le_bytes()].concat()).collect();
++    b.extend(complex.iter().flat_map(|(_, v)| v.clone()));
++    atom(rt::FOPT, all.len() as u16, &b)
++}
++
++/// The drawing group's own properties are those of new shapes: a shape already there that says no
++/// colour is white, and one that doesn't say it keeps its text on one line wraps it.
++#[test]
++fn a_shape_does_not_take_the_look_of_new_shapes() {
++    let group = container(
++        rt::DRAWING_GROUP,
++        0,
++        &[container(rt::DGG_CONTAINER, 0, &[fopt(&[(prop::FILL_COLOR, 0x0000_00FF), (prop::WRAP_TEXT, 2), (prop::LINE_BOOLS, 0x0008_0000)])])],
++    );
++    let shape = container(rt::SP_CONTAINER, 0, &[fsp(1, 2049, 0xA00), anchor(400, 500, 2000, 1200), text_box(4, "Text", &[])]);
++    let slide = container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, 0x7), drawing(None, &[shape])]);
++    let p = open_streams(streams_with_first(&group, master(), slide));
++    let s = &p.slides[0].shapes[0];
++    assert_eq!(s.fill, Some(Fill::solid(deckcraft_model::ColorRef::rgb(Rgba::rgb(0xFF, 0xFF, 0xFF)))));
++    assert_ne!(s.line.as_ref().unwrap().fill, Some(Fill::None));
++    assert_eq!(s.text.as_ref().unwrap().body.wrap, Some(true));
++}
++
++/// Text in no placeholder has the document's style for it, not its master's.
++#[test]
++fn loose_text_has_the_documents_style() {
++    let style = |size: u16| master_style(4, &pf_bytes(0, false), &cf_bytes(false, 0, size, [0, 0, 0]));
++    let environment = container(rt::ENVIRONMENT, 0, &[style(20)]);
++    let mut m = master();
++    m.splice(8..8, style(12));
++    let len = (m.len() - 8) as u32;
++    m[4..8].copy_from_slice(&len.to_le_bytes());
++    let boxed = container(rt::SP_CONTAINER, 0, &[fsp(202, 2049, 0xA00), anchor(400, 500, 2000, 1200), text_box(4, "Text", &[])]);
++    let slide = container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, 0x7), drawing(None, &[boxed])]);
++    let size = |first: &[u8]| {
++        let p = open_streams(streams_with_first(first, m.clone(), slide.clone()));
++        p.slides[0].shapes[0].text.as_ref().unwrap().paragraphs[0].runs[0].props.size
++    };
++    assert_eq!(size(&environment), Some(20.0));
++    assert_eq!(size(&[]), Some(12.0));
++}
++
++fn interactive(hover: bool, action: u8, jump: u8, link: u32) -> Vec<u8> {
++    let mut b = le32(&[0, link]);
++    b.extend_from_slice(&[action, 0, jump, 0, 0, 0, 0, 0]);
++    container(rt::INTERACTIVE_INFO, u16::from(hover), &[atom(rt::INTERACTIVE_INFO_ATOM, 0, &b)])
++}
++
++/// The links of a stretch of text and of a shape: to a page, a slide of the file, the next slide.
++#[test]
++fn links_are_read() {
++    let link = |id: u32, strings: &[(u16, &str)]| {
++        let mut kids = vec![atom(rt::EX_HYPERLINK_ATOM, 0, &id.to_le_bytes())];
++        kids.extend(strings.iter().map(|(i, s)| atom(rt::CSTRING, *i, &utf16(s))));
++        container(rt::EX_HYPERLINK, 0, &kids)
++    };
++    let list = container(rt::EX_OBJ_LIST, 0, &[link(1, &[(0, "Site"), (1, "http://example.com/")]), link(2, &[(3, &format!("{SLIDE_ID},1,Intro"))])]);
++    let span = |from: u32, to: u32| atom(rt::TEXT_INTERACTIVE_INFO, 0, &le32(&[from, to]));
++    let text = text_box(4, "See this and that", &[interactive(false, 4, 0, 1), span(4, 8), interactive(false, 4, 0, 2), span(13, 17)]);
++    let boxed = container(rt::SP_CONTAINER, 0, &[fsp(202, 2049, 0xA00), anchor(400, 500, 2000, 1200), text]);
++    let button = container(
++        rt::SP_CONTAINER,
++        0,
++        &[
++            fsp(1, 2050, 0xA00),
++            anchor(400, 500, 2000, 1200),
++            container(rt::CLIENT_DATA, 0, &[interactive(false, 3, 1, 0), interactive(true, 4, 0, 1)]),
++        ],
++    );
++    let s = slide_of(&[boxed, button], &[list]);
++    let action = |l: &Option<Hyperlink>| l.as_ref().map(|l| l.action.clone());
++    let url = Action::Url { url: "http://example.com/".into() };
++    let runs = &s.shapes[0].text.as_ref().unwrap().paragraphs[0].runs;
++    let linked: Vec<_> = runs.iter().map(|r| (r.text.as_str(), action(&r.props.link))).collect();
++    assert_eq!(linked, [("See ", None), ("this", Some(url.clone())), (" and ", None), ("that", Some(Action::Slide { slide: s.id }))]);
++    assert_eq!((action(&s.shapes[1].click), action(&s.shapes[1].hover)), (Some(Action::NextSlide), Some(url)));
++}
++
++/// A picture is drawn as bright, as contrasted and as transparent as its shape says.
++#[test]
++fn a_pictures_corrections_are_read() {
++    let picture = |props: &[(u16, u32)]| {
++        let all = [&[(prop::PIB, 1)], props].concat();
++        let shape = container(rt::SP_CONTAINER, 0, &[fsp(75, 2050, 0xA00), fopt(&all), anchor(1600, 800, 2400, 2400)]);
++        match &slide_of(&[shape], &[]).shapes[0].kind {
++            ShapeKind::Picture { fill } => fill.adjust.clone(),
++            other => panic!("{other:?}"),
++        }
++    };
++    assert_eq!(picture(&[]), Default::default());
++    // Washed out: the gain falls to three tenths, the brightness rises by 0.35 of a half.
++    let washed = picture(&[(prop::PICTURE_CONTRAST, 0x4CCD), (prop::PICTURE_BRIGHTNESS, 0x599A), (prop::PICTURE_TRANSPARENT, 0x00FF_FFFF)]);
++    assert!(washed.brightness > 0.0 && washed.contrast < 0.0, "{washed:?}");
++    assert_eq!(washed.clear_color, Some(Rgba::rgb(255, 255, 255)));
++    assert!(picture(&[(prop::PICTURE_CONTRAST, 0x2_0000)]).contrast > 0.0);
++}
++
++/// WordArt keeps its text in the shape's properties: it is written over the box, in the shape's fill.
++#[test]
++fn word_art_shows_its_text() {
++    let art = |shape_type: u16| {
++        let props =
++            fopt_with(&[(prop::FILL_COLOR, 0x0000_00FF)], &[(prop::WORD_ART_TEXT, utf16("Hello\0")), (prop::WORD_ART_FONT, utf16("Arial\0"))]);
++        let shape = container(rt::SP_CONTAINER, 0, &[fsp(shape_type, 2050, 0xA00), props, anchor(1600, 800, 2400, 2400)]);
++        slide_of(&[shape], &[]).shapes[0].clone()
++    };
++    let s = art(144);
++    let text = s.text.as_ref().unwrap();
++    assert_eq!(text.text(), "Hello");
++    let run = &text.paragraphs[0].runs[0].props;
++    assert_eq!(run.fill, Some(Fill::solid(deckcraft_model::ColorRef::rgb(Rgba::rgb(0xFF, 0, 0)))));
++    assert_eq!(run.font.as_deref(), Some("Arial"));
++    assert_eq!(s.fill, Some(Fill::None));
++    assert_ne!(text.body.warp, art(136).text.as_ref().unwrap().body.warp, "an arch isn't straight");
++}
++
++/// Text turned by a quarter runs down the page; turned twice more, back up it.
++#[test]
++fn text_direction_is_read() {
++    let vert = |props: &[(u16, u32)]| {
++        let shape = container(rt::SP_CONTAINER, 0, &[fsp(1, 2050, 0xA00), fopt(props), anchor(1600, 800, 2400, 2400), text_box(4, "Text", &[])]);
++        slide_of(&[shape], &[]).shapes[0].text.as_ref().unwrap().body.vert
++    };
++    assert_eq!(vert(&[]), None);
++    assert_eq!(vert(&[(prop::TEXT_FLOW, 1)]), Some(TextDir::Vertical));
++    assert_eq!(vert(&[(prop::TEXT_FLOW, 1), (prop::TEXT_DIRECTION, 2)]), Some(TextDir::Vertical270));
++}
++
++/// A colour given as another of the shape's, darker or lighter.
++#[test]
++fn a_colour_made_from_another_is_read() {
++    let back = |how: u32| {
++        let props = fopt(&[(prop::FILL_TYPE, 7), (prop::FILL_COLOR, 0x0040_80C0), (prop::FILL_BACK_COLOR, how), (prop::FILL_FOCUS, 100)]);
++        let shape = container(rt::SP_CONTAINER, 0, &[fsp(1, 2050, 0xA00), props, anchor(1600, 800, 2400, 2400)]);
++        let Some(Fill::Gradient(g)) = slide_of(&[shape], &[]).shapes[0].fill.clone() else { panic!("no gradient") };
++        match g.stops[1].color.base {
++            deckcraft_model::style::ColorBase::Rgb { rgb } => rgb,
++            ref other => panic!("{other:?}"),
++        }
++    };
++    let (same, dark, light) = (back(0x1000_00F0), back(0x1080_01F0), back(0x1080_02F0));
++    assert_eq!(same, Rgba::rgb(0xC0, 0x80, 0x40));
++    assert!(dark.r < same.r && same.r < light.r);
++}
++
++/// A slide with a footer of no words shows the ones the master's footer has.
++#[test]
++fn a_footer_kept_in_the_master_is_shown() {
++    let flags: u16 = 0x20;
++    let hf = container(rt::HEADERS_FOOTERS, 3, &[atom(rt::HEADERS_FOOTERS_ATOM, 0, &[&0u16.to_le_bytes()[..], &flags.to_le_bytes()].concat())]);
++    let footer = |text: &str| {
++        let shape = container(rt::SP_CONTAINER, 0, &[fsp(1, 1030, 0xA00), anchor(4000, 500, 2700, 4300), placeholder(0x09), text_box(4, text, &[])]);
++        let p = open_streams(streams_with_document(0xE391_C05F, 1, master_with(&[shape]), slide(), None, &[], std::slice::from_ref(&hf)));
++        p.slides[0].shapes.iter().find(|s| s.ph_type() == Some(PhType::Footer)).map(|s| s.text.as_ref().unwrap().text())
++    };
++    assert_eq!(footer("*Housing Strategy").as_deref(), Some("Housing Strategy"));
++    assert_eq!(footer("*"), None);
++    assert_eq!(footer("Housing Strategy").as_deref(), Some("Housing Strategy"));
++}
++
++/// Text in a box of its own keeps its automatic numbers in the shape's data, not the slide list's.
++#[test]
++fn a_text_boxs_own_numbering_is_read() {
++    let mut prop9 = 0x0300_0000u32.to_le_bytes().to_vec();
++    prop9.extend_from_slice(&1u16.to_le_bytes());
++    prop9.extend_from_slice(&3u16.to_le_bytes());
++    prop9.extend_from_slice(&4i16.to_le_bytes());
++    prop9.extend_from_slice(&[0; 8]);
++    let tag = [atom(rt::CSTRING, 0, &utf16("___PPT9")), atom(rt::BINARY_TAG_DATA, 0, &atom(rt::STYLE_TEXT_PROP9, 0, &prop9))];
++    let data = container(rt::CLIENT_DATA, 0, &[container(rt::PROG_TAGS, 0, &[container(rt::PROG_BINARY_TAG, 0, &tag)])]);
++    let mut style = vec![];
++    style.extend_from_slice(&4u32.to_le_bytes());
++    style.extend_from_slice(&0u16.to_le_bytes());
++    style.extend_from_slice(&pf_bytes(0, true));
++    style.extend_from_slice(&4u32.to_le_bytes());
++    // The run names entry 0 (pp9rt in fontStyle bits 10–13).
++    style.extend_from_slice(&[0, 4, 0, 0, 0, 0]);
++    let text = text_box(4, "One", &[atom(rt::STYLE_TEXT_PROP, 0, &style)]);
++    let shape = container(rt::SP_CONTAINER, 0, &[fsp(202, 2050, 0xA00), anchor(1600, 800, 2400, 2400), data, text]);
++    let bullet = slide_of(&[shape], &[]).shapes[0].text.as_ref().unwrap().paragraphs[0].props.bullet.clone();
++    assert_eq!(bullet, Some(Bullet::AutoNum { scheme: "arabicPeriod".into(), start_at: 4 }));
++}
++
++/// A slide with a colour scheme of its own that follows its master's background has it in its own
++/// colours.
++#[test]
++fn a_masters_background_takes_the_slides_colours() {
++    let background =
++        container(rt::SP_CONTAINER, 0, &[fsp(1, 1025, 0xC00), fopt(&[(prop::FILL_COLOR, 0x0800_0004), (prop::FILL_BOOLS, 0x0010_0010)])]);
++    let mut m = master();
++    let own = solid_background(0x0000_00FF);
++    let at = m.windows(own.len()).position(|w| w == own).unwrap();
++    assert_eq!(own.len(), background.len());
++    m.splice(at..at + own.len(), background);
++    let slide = |flags: u16| container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, flags), scheme_with_fill([0x11, 0x22, 0xCC]), drawing(None, &[])]);
++    let of = |flags: u16| open_streams(streams_with_first(&[], m.clone(), slide(flags))).slides[0].background.clone();
++    // fMasterObjects, fMasterScheme, fMasterBackground.
++    assert_eq!(of(0x7), None);
++    let own = deckcraft_model::ColorRef::rgb(Rgba::rgb(0x11, 0x22, 0xCC));
++    assert_eq!(of(0x5), Some(Background::Fill { fill: Fill::solid(own) }));
++}
++
++/// A margin far off the page is damage: the text stays in its box.
++#[test]
++fn a_ruler_with_impossible_margins_is_ignored() {
++    // fLeftMargin2 to 5 and fIndent1.
++    let mut ruler = 0x0000_01F0u32.to_le_bytes().to_vec();
++    for v in [0xFF28u16, 0x5D56, 0x7F38, 0x8058, 0x8178] {
++        ruler.extend_from_slice(&v.to_le_bytes());
++    }
++    let shape = |extra: &[Vec<u8>]| {
++        let shape = container(rt::SP_CONTAINER, 0, &[fsp(202, 2050, 0xA00), anchor(1600, 800, 2400, 2400), text_box(4, "Text", extra)]);
++        slide_of(&[shape], &[]).shapes[0].text.as_ref().unwrap().paragraphs[0].props.clone()
++    };
++    assert_eq!(shape(&[atom(rt::TEXT_RULER, 0, &ruler)]), shape(&[]));
++}
++
++/// A shape upside down keeps its text upright, which in the model takes turning the text back.
++#[test]
++fn text_of_a_shape_upside_down_is_upright() {
++    let turned = |flags: u32| {
++        let shape = container(rt::SP_CONTAINER, 0, &[fsp(1, 2050, flags), anchor(1600, 800, 2400, 2400), text_box(4, "Text", &[])]);
++        let s = slide_of(&[shape], &[]).shapes[0].clone();
++        (s.xfrm.unwrap().flip_v, s.text.unwrap().body.rot)
++    };
++    assert_eq!(turned(0xA00), (false, None));
++    assert_eq!(turned(0xA80), (true, Some(180.0)));
++}
+diff --git a/crates/ppt/src/text.rs b/crates/ppt/src/text.rs
+index d67c24e..a03b7df 100644
+--- a/crates/ppt/src/text.rs
++++ b/crates/ppt/src/text.rs
+@@ -143,10 +143,10 @@ pub fn read_pf(c: &mut Cursor) -> Option<Pf> {
+         pf.space_after = Some(c.i16()?);
+     }
+     if bit(m, 8) {
+-        pf.left_margin = Some(c.u16()?);
++        pf.left_margin = margin(c.u16()?);
+     }
+     if bit(m, 10) {
+-        pf.indent = Some(c.u16()?);
++        pf.indent = margin(c.u16()?);
+     }
+     if bit(m, 15) {
+         pf.default_tab = Some(c.u16()?);
+@@ -386,7 +386,11 @@ impl StyleSheet {
+             }
+         }
+         if let Some(m) = master {
+-            for r in m.children_of(rt::TEXT_MASTER_STYLE) {
++            // Text in no placeholder is styled for the whole document. A master's own style for it is
++            // not what the text on its slides has.
++            let document_wide = |r: &Rec| u32::from(r.instance) == ty::OTHER && s.types.get(ty::OTHER as usize).is_some_and(Option::is_some);
++            let styles: Vec<Rec> = m.children_of(rt::TEXT_MASTER_STYLE).filter(|r| !document_wide(r)).collect();
++            for r in styles {
+                 if let Some(slot) = s.types.get_mut(usize::from(r.instance)) {
+                     *slot = Some(read_master_style(&r));
+                 }
+@@ -443,6 +447,10 @@ pub struct TextBlock {
+     pub outline_ref: Option<u32>,
+     /// The slide list's outline block this text was read from.
+     pub outline_index: Option<usize>,
++    /// The text's own PowerPoint 2000 formatting, for text that isn't in the slide list.
++    pub numbering: Vec<Pf9>,
++    /// Links and actions on parts of the text: (first character, the one after the last, what it does).
++    pub links: Vec<(u32, u32, crate::doc::Interaction)>,
+ }
+ 
+ /// Read a text block from a run of records starting at its `TextHeaderAtom` (inside a client text
+@@ -453,6 +461,7 @@ pub fn read_block<'a>(records: impl Iterator<Item = Rec<'a>>) -> Option<TextBloc
+     let mut b = TextBlock::default();
+     let mut started = false;
+     let mut style: Option<Rec> = None;
++    let mut interaction = None;
+     for r in records {
+         match r.kind {
+             rt::TEXT_HEADER if started => break,
+@@ -465,6 +474,13 @@ pub fn read_block<'a>(records: impl Iterator<Item = Rec<'a>>) -> Option<TextBloc
+             rt::TEXT_BYTES => b.chars = r.data.iter().map(|&c| u16::from(c)).collect(),
+             rt::STYLE_TEXT_PROP => style = Some(r),
+             rt::TEXT_RULER => b.ruler = read_ruler(&r),
++            // What a stretch of text does, then the stretch.
++            rt::INTERACTIVE_INFO => interaction = crate::doc::interaction(&r),
++            rt::TEXT_INTERACTIVE_INFO => {
++                if let (Some(i), Some(from), Some(to)) = (interaction.take(), r.u32(0), r.u32(4)) {
++                    b.links.push((from, to, i));
++                }
++            }
+             rt::OUTLINE_TEXT_REF => b.outline_ref = r.u32(0),
+             rt::SLIDE_NUMBER_MC => b.fields.extend(r.u32(0).map(|p| (p, FieldKind::SlideNumber))),
+             rt::DATETIME_MC | rt::GENERIC_DATE_MC => b.fields.extend(r.u32(0).map(|p| (p, FieldKind::DateTime))),
+@@ -502,6 +518,12 @@ fn read_style_runs(r: &Rec, total: u32, b: &mut TextBlock) {
+     }
+ }
+ 
++/// A margin or indent in master units. One past the seven inches a file may ask for is damage, and
++/// would push the text off its box.
++fn margin(v: u16) -> Option<u16> {
++    (v <= 4032).then_some(v)
++}
++
+ fn read_ruler(r: &Rec) -> [(Option<u16>, Option<u16>); 5] {
+     let mut out = [(None, None); 5];
+     let mut c = Cursor::new(r.data);
+@@ -518,10 +540,10 @@ fn read_ruler(r: &Rec) -> [(Option<u16>, Option<u16>); 5] {
+     for (l, slot) in out.iter_mut().enumerate() {
+         let l = l as u32;
+         if bit(m, 3 + l) {
+-            slot.0 = c.u16();
++            slot.0 = c.u16().and_then(margin);
+         }
+         if bit(m, 8 + l) {
+-            slot.1 = c.u16();
++            slot.1 = c.u16().and_then(margin);
+         }
+     }
+     out
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index 935e576..aafa245 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -188,6 +188,10 @@ fn picture_fill_to(p: &dm_style::PictureFill) -> cd_style::PictureFill {
+         adjust: picture_adjust_to(&p.adjust),
+         upright: p.upright,
+         artistic: p.artistic.as_ref().map(|a| cd_style::Artistic { effect: a.effect.clone(), original: media_id_to(a.original) }),
++        layer: p
++            .layer
++            .as_deref()
++            .map(|l| Box::new(cd_style::PictureLayer { original: media_id_to(l.original), made: media_id_to(l.made), effects: l.effects.clone() })),
+     }
+ }
+ 
+@@ -201,6 +205,9 @@ fn picture_fill_from(p: cd_style::PictureFill) -> dm_style::PictureFill {
+         adjust: picture_adjust_from(p.adjust),
+         upright: p.upright,
+         artistic: p.artistic.map(|a| dm_style::Artistic { effect: a.effect, original: media_id_from(a.original) }),
++        layer: p
++            .layer
++            .map(|l| Box::new(dm_style::PictureLayer { original: media_id_from(l.original), made: media_id_from(l.made), effects: l.effects })),
+     }
+ }
+ 
+@@ -672,6 +679,7 @@ fn action_to(a: &dm_text::Action) -> cd_text::Action {
+         dm_text::Action::Program { path } => cd_text::Action::Program { path: path.clone() },
+         dm_text::Action::PlayMedia => cd_text::Action::PlayMedia,
+         dm_text::Action::NoAction => cd_text::Action::NoAction,
++        dm_text::Action::Other { action, target } => cd_text::Action::Other { action: action.clone(), target: target.clone() },
+     }
+ }
+ 
+@@ -689,6 +697,7 @@ fn action_from(a: cd_text::Action) -> dm_text::Action {
+         cd_text::Action::Program { path } => dm_text::Action::Program { path },
+         cd_text::Action::PlayMedia => dm_text::Action::PlayMedia,
+         cd_text::Action::NoAction => dm_text::Action::NoAction,
++        cd_text::Action::Other { action, target } => dm_text::Action::Other { action, target },
+     }
+ }
+ 
+@@ -1919,6 +1928,7 @@ fn shape_to(s: &deckcraft_model::Shape) -> craft_pptx::Shape {
+         text: s.text.as_ref().map(text_body_to),
+         hidden: s.hidden,
+         locked: s.locked,
++        kept_locks: s.kept_locks,
+         text_box: s.text_box,
+         descr: s.descr.clone(),
+         title: s.title.clone(),
+@@ -1954,6 +1964,7 @@ fn shape_from(s: craft_pptx::Shape) -> deckcraft_model::Shape {
+         text: s.text.map(text_body_from),
+         hidden: s.hidden,
+         locked: s.locked,
++        kept_locks: s.kept_locks,
+         text_box: s.text_box,
+         descr: s.descr,
+         title: s.title,
+@@ -2009,6 +2020,22 @@ fn comment_from(c: craft_pptx::Comment) -> deckcraft_model::Comment {
+     }
+ }
+ 
++fn timing_to(t: &deckcraft_model::KeptTiming) -> craft_pptx::KeptTiming {
++    craft_pptx::KeptTiming {
++        xml: t.xml.clone(),
++        shapes: t.shapes.iter().map(|(i, s)| (*i, shape_id_to(*s))).collect(),
++        media: t.media.iter().map(|(i, k, m)| (i.clone(), k.clone(), media_id_to(*m))).collect(),
++    }
++}
++
++fn timing_from(t: craft_pptx::KeptTiming) -> deckcraft_model::KeptTiming {
++    deckcraft_model::KeptTiming {
++        xml: t.xml,
++        shapes: t.shapes.into_iter().map(|(i, s)| (i, shape_id_from(s))).collect(),
++        media: t.media.into_iter().map(|(i, k, m)| (i, k, media_id_from(m))).collect(),
++    }
++}
++
+ fn slide_to(s: &deckcraft_model::Slide) -> craft_pptx::Slide {
+     craft_pptx::Slide {
+         id: slide_id_to(s.id),
+@@ -2020,11 +2047,7 @@ fn slide_to(s: &deckcraft_model::Slide) -> craft_pptx::Slide {
+         show_master_shapes: s.show_master_shapes,
+         transition: s.transition.as_ref().map(transition_to),
+         animations: s.animations.iter().map(animation_to).collect(),
+-        timing: s.timing.as_ref().map(|t| craft_pptx::KeptTiming {
+-            xml: t.xml.clone(),
+-            shapes: t.shapes.iter().map(|(i, s)| (*i, shape_id_to(*s))).collect(),
+-            media: t.media.iter().map(|(i, k, m)| (i.clone(), k.clone(), media_id_to(*m))).collect(),
+-        }),
++        timing: s.timing.as_ref().map(timing_to),
+         notes: text_body_to(&s.notes),
+         has_notes_slide: s.has_notes_slide,
+         notes_page: s.notes_page.as_ref().map(|n| {
+@@ -2037,6 +2060,7 @@ fn slide_to(s: &deckcraft_model::Slide) -> craft_pptx::Slide {
+         }),
+         comments: s.comments.iter().map(comment_to).collect(),
+         color_map: s.color_map.clone(),
++        theme_colors: s.theme_colors.clone(),
+         tags: s.tags.clone(),
+         raw_ext: s.raw_ext.clone(),
+     }
+@@ -2053,11 +2077,7 @@ fn slide_from(s: craft_pptx::Slide) -> deckcraft_model::Slide {
+         show_master_shapes: s.show_master_shapes,
+         transition: s.transition.map(transition_from),
+         animations: s.animations.into_iter().map(animation_from).collect(),
+-        timing: s.timing.map(|t| deckcraft_model::KeptTiming {
+-            xml: t.xml,
+-            shapes: t.shapes.into_iter().map(|(i, s)| (i, shape_id_from(s))).collect(),
+-            media: t.media.into_iter().map(|(i, k, m)| (i, k, media_id_from(m))).collect(),
+-        }),
++        timing: s.timing.map(timing_from),
+         notes: text_body_from(s.notes),
+         has_notes_slide: s.has_notes_slide,
+         notes_page: s.notes_page.map(|n| {
+@@ -2070,6 +2090,7 @@ fn slide_from(s: craft_pptx::Slide) -> deckcraft_model::Slide {
+         }),
+         comments: s.comments.into_iter().map(comment_from).collect(),
+         color_map: s.color_map,
++        theme_colors: s.theme_colors,
+         tags: s.tags,
+         raw_ext: s.raw_ext,
+     }
+@@ -2119,6 +2140,11 @@ fn layout_to(l: &deckcraft_model::Layout) -> craft_pptx::Layout {
+         show_master_shapes: l.show_master_shapes,
+         preserve: l.preserve,
+         color_map: l.color_map.clone(),
++        theme_colors: l.theme_colors.clone(),
++        transition: l.transition.as_ref().map(transition_to),
++        animations: l.animations.iter().map(animation_to).collect(),
++        timing: l.timing.as_ref().map(timing_to),
++        header_footer: l.header_footer.clone(),
+         raw_ext: l.raw_ext.clone(),
+     }
+ }
+@@ -2133,6 +2159,11 @@ fn layout_from(l: craft_pptx::Layout) -> deckcraft_model::Layout {
+         show_master_shapes: l.show_master_shapes,
+         preserve: l.preserve,
+         color_map: l.color_map,
++        theme_colors: l.theme_colors,
++        transition: l.transition.map(transition_from),
++        animations: l.animations.into_iter().map(animation_from).collect(),
++        timing: l.timing.map(timing_from),
++        header_footer: l.header_footer,
+         raw_ext: l.raw_ext,
+     }
+ }
+@@ -2150,6 +2181,10 @@ pub(crate) fn master_to_craft(m: &deckcraft_model::Master) -> craft_pptx::Master
+         layouts: m.layouts.iter().map(layout_to).collect(),
+         color_map: m.color_map.clone(),
+         preserve: m.preserve,
++        transition: m.transition.as_ref().map(transition_to),
++        animations: m.animations.iter().map(animation_to).collect(),
++        timing: m.timing.as_ref().map(timing_to),
++        header_footer: m.header_footer.clone(),
+         raw_ext: m.raw_ext.clone(),
+     }
+ }
+@@ -2167,6 +2202,10 @@ fn master_from(m: craft_pptx::Master) -> deckcraft_model::Master {
+         layouts: m.layouts.into_iter().map(layout_from).collect(),
+         color_map: m.color_map,
+         preserve: m.preserve,
++        transition: m.transition.map(transition_from),
++        animations: m.animations.into_iter().map(animation_from).collect(),
++        timing: m.timing.map(timing_from),
++        header_footer: m.header_footer,
+         raw_ext: m.raw_ext,
+     }
+ }
+@@ -2272,6 +2311,7 @@ pub(crate) fn pres_to_craft(p: &deckcraft_model::Presentation) -> craft_pptx::Pr
+             })
+             .collect(),
+         guides: p.guides.iter().map(|g| craft_pptx::DrawGuide { vertical: g.vertical, pos: g.pos }).collect(),
++        settings: p.settings.clone(),
+         raw_ext: p.raw_ext.clone(),
+     }
+ }
+@@ -2399,6 +2439,7 @@ pub(crate) fn pres_from_craft(p: craft_pptx::Presentation) -> deckcraft_model::P
+             })
+             .collect(),
+         guides: p.guides.into_iter().map(|g| deckcraft_model::DrawGuide { vertical: g.vertical, pos: g.pos }).collect(),
++        settings: p.settings,
+         raw_ext: p.raw_ext,
+     }
+ }
+diff --git a/crates/pptx/tests/it/roundtrip.rs b/crates/pptx/tests/it/roundtrip.rs
+index 155a39c..6118777 100644
+--- a/crates/pptx/tests/it/roundtrip.rs
++++ b/crates/pptx/tests/it/roundtrip.rs
+@@ -248,6 +248,7 @@ pub fn rich_deck() -> Presentation {
+             adjust: PictureAdjust { brightness: 0.2, contrast: -0.1, grayscale: true, ..Default::default() },
+             upright: false,
+             artistic: None,
++            layer: None,
+         },
+     };
+     let mut tiled = shape(&mut p, "Tiled", 350.0, 120.0, 200.0, 150.0);
+diff --git a/crates/render/Cargo.toml b/crates/render/Cargo.toml
+index 72df9b7..05b6c28 100644
+--- a/crates/render/Cargo.toml
++++ b/crates/render/Cargo.toml
+@@ -19,6 +19,7 @@ deckcraft-text = { workspace = true }
+ vello_cpu = { workspace = true }
+ vello_common = { workspace = true }
+ image = { workspace = true }
++png = { workspace = true }
+ log = { workspace = true }
+ kurbo = { workspace = true }
+ skrifa = { workspace = true }
+diff --git a/crates/render/src/chart.rs b/crates/render/src/chart.rs
+index d14c209..0d76ab8 100644
+--- a/crates/render/src/chart.rs
++++ b/crates/render/src/chart.rs
+@@ -413,6 +413,7 @@ pub fn draw(ctx: &mut RenderContext, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h
+             layout: None,
+             owner: rctx.owner,
+             scheme: master.scheme_with(&color_map),
++            colors: master.theme.colors.clone(),
+             color_map,
+             text_room: rctx.text_room.clone(),
+         }
+@@ -1492,8 +1493,11 @@ fn draw_lines(ctx: &mut RenderContext, draw: &mut LineDrawing<'_, '_>) {
+         let mut at = vec![];
+         // Whether the series has any x value, found once rather than per point.
+         let any_x = s.x_values.iter().flatten().next().is_some();
++        // A stacked area comes down to the one under it where it has no value, so the next one lies on
++        // what is drawn.
++        let no_value = (stacked && area_kind).then_some(0.0);
+         for i in 0..ncat {
+-            let Some(v) = s.values.get(i).copied().flatten() else { continue };
++            let Some(v) = s.values.get(i).copied().flatten().or(no_value) else { continue };
+             let v = if stacked {
+                 let base_v = acc.get(i).copied().unwrap_or(0.0);
+                 if let Some(a) = acc.get_mut(i) {
+diff --git a/crates/render/src/images.rs b/crates/render/src/images.rs
+index f13be21..62ffcf1 100644
+--- a/crates/render/src/images.rs
++++ b/crates/render/src/images.rs
+@@ -1,6 +1,8 @@
+ //! Decoded pictures shared by every render on this process, keyed by the media bytes' address and
+ //! the requested size level and adjustments, so each picture is decoded once per size.
+ 
++mod salvage;
++
+ use std::collections::{HashMap, VecDeque};
+ use std::sync::{Arc, Mutex};
+ 
+@@ -172,7 +174,7 @@ fn decode_raster(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
+     {
+         return None;
+     }
+-    let img = image::load_from_memory(bytes).ok()?;
++    let Ok(img) = image::load_from_memory(bytes) else { return salvage::decode(bytes, max) };
+     if !fits(img.width(), img.height(), max) {
+         return None;
+     }
+diff --git a/crates/render/src/images/salvage.rs b/crates/render/src/images/salvage.rs
+new file mode 100644
+index 0000000..5403655
+--- /dev/null
++++ b/crates/render/src/images/salvage.rs
+@@ -0,0 +1,159 @@
++//! Pictures the `image` crate refuses and other programs show: PNG files with wrong checksums or
++//! cut short, and TIFF files with a palette.
++
++use std::io::Cursor;
++
++/// Decode one of those, unless it takes more than `max` bytes.
++pub(super) fn decode(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
++    if bytes.starts_with(b"\x89PNG") { damaged_png(bytes, max) } else { palette_tiff(bytes, max) }
++}
++
++/// The rows of a PNG file up to the first that can't be read, over transparent ones. Its checksums
++/// are not looked at.
++fn damaged_png(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
++    let mut options = png::DecodeOptions::default();
++    options.set_ignore_checksums(true);
++    let mut decoder = png::Decoder::new_with_options(Cursor::new(bytes), options);
++    decoder.set_transformations(png::Transformations::normalize_to_color8());
++    let mut reader = decoder.read_info().ok()?;
++    let (w, h) = reader.info().size();
++    // The passes of an interlaced one do not come in the order of its rows.
++    if !super::fits(w, h, max) || reader.info().interlaced {
++        return None;
++    }
++    let mut out = image::RgbaImage::new(w, h);
++    let samples = reader.output_color_type().0.samples();
++    let mut read = 0;
++    for row in out.rows_mut() {
++        let Ok(Some(line)) = reader.next_row() else { break };
++        read += 1;
++        for (px, s) in row.zip(line.data().chunks_exact(samples)) {
++            px.0 = match *s {
++                [l] => [l, l, l, 255],
++                [l, a] => [l, l, l, a],
++                [r, g, b] => [r, g, b, 255],
++                [r, g, b, a] => [r, g, b, a],
++                _ => [0; 4],
++            };
++        }
++    }
++    (read > 0).then_some(out)
++}
++
++/// A TIFF file whose samples are places in a palette: read as a grey picture, whose levels are then
++/// looked up.
++fn palette_tiff(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
++    let little = match bytes.get(..4)? {
++        b"II*\0" => true,
++        b"MM\0*" => false,
++        _ => return None,
++    };
++    let short = |b: &[u8], at: usize| {
++        let v = b.get(at..at + 2)?.try_into().ok()?;
++        Some(if little { u16::from_le_bytes(v) } else { u16::from_be_bytes(v) })
++    };
++    let long = |b: &[u8], at: usize| {
++        let v = b.get(at..at + 4)?.try_into().ok()?;
++        usize::try_from(if little { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }).ok()
++    };
++    const BITS: u16 = 258;
++    const PHOTOMETRIC: u16 = 262;
++    const COLOR_MAP: u16 = 320;
++    let dir = long(bytes, 4)?;
++    let entry = |tag: u16| (0..usize::from(short(bytes, dir)?)).map(|i| dir + 2 + i * 12).find(|&at| short(bytes, at) == Some(tag));
++    let photometric = entry(PHOTOMETRIC)?;
++    // 3: palette.
++    if short(bytes, photometric + 8)? != 3 {
++        return None;
++    }
++    let bits = u32::from(short(bytes, entry(BITS)? + 8)?);
++    let map = entry(COLOR_MAP)?;
++    let (count, map) = (long(bytes, map + 4)?, long(bytes, map + 8)?);
++    if !matches!(bits, 1 | 4 | 8) || count != 3 << bits {
++        return None;
++    }
++    let mut grey = bytes.to_vec();
++    // 1: black is zero.
++    grey.get_mut(photometric + 8..photometric + 10)?.copy_from_slice(&if little { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() });
++    let grey = image::load_from_memory(&grey).ok()?.to_luma8();
++    if !super::fits(grey.width(), grey.height(), max) {
++        return None;
++    }
++    // All the reds, all the greens and all the blues, of 16 bits.
++    let level = |i: usize| short(bytes, map + i * 2).map(|v| (v >> 8) as u8);
++    let n = 1usize << bits;
++    let palette: Vec<[u8; 4]> = (0..n).map(|i| Some([level(i)?, level(n + i)?, level(2 * n + i)?, 255])).collect::<Option<_>>()?;
++    let step = 255 / (n - 1);
++    let mut out = image::RgbaImage::new(grey.width(), grey.height());
++    for (to, from) in out.pixels_mut().zip(grey.pixels()) {
++        to.0 = *palette.get(usize::from(from.0[0]) / step)?;
++    }
++    Some(out)
++}
++
++#[cfg(test)]
++mod tests {
++    /// Red and green quarters over a blue half, 8 × 8.
++    fn colours(x: u32, y: u32) -> [u8; 4] {
++        if y >= 4 {
++            [0, 0, 255, 255]
++        } else if x < 4 {
++            [255, 0, 0, 255]
++        } else {
++            [0, 255, 0, 255]
++        }
++    }
++
++    #[test]
++    fn a_damaged_png_shows_the_rows_it_has() {
++        let img = image::RgbaImage::from_fn(8, 8, |x, y| image::Rgba(colours(x, y)));
++        let mut png = Vec::new();
++        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
++        let at = png.windows(4).position(|w| w == b"IDAT").unwrap();
++        let len = u32::from_be_bytes(png[at - 4..at].try_into().unwrap()) as usize;
++        png[at + 4 + len] ^= 0xFF;
++        assert!(image::load_from_memory(&png).is_err());
++        assert_eq!(super::super::decode(&png), Some(img), "a wrong checksum");
++        for n in 0..png.len() {
++            super::super::decode(&png[..n]);
++        }
++    }
++
++    #[test]
++    fn a_tiff_with_a_palette_has_its_colours() {
++        for little in [true, false] {
++            let short = |v: u16| if little { v.to_le_bytes() } else { v.to_be_bytes() };
++            let long = |v: u32| if little { v.to_le_bytes() } else { v.to_be_bytes() };
++            let mut f = if little { b"II*\0".to_vec() } else { b"MM\0*".to_vec() };
++            f.extend(long(8));
++            // Width, height, bits, compression, photometric, strip at, samples, rows, bytes, palette.
++            let tags = [(256, 8), (257, 8), (258, 8), (259, 1), (262, 3), (273, 134), (277, 1), (278, 8), (279, 64), (320, 198)];
++            f.extend(short(tags.len() as u16));
++            for (tag, v) in tags {
++                let map = tag == 320;
++                f.extend([short(tag), short(if map || tag != 273 { 3 } else { 4 })].concat());
++                f.extend(long(if map { 768 } else { 1 }));
++                if map || tag == 273 {
++                    f.extend(long(v));
++                } else {
++                    f.extend([short(v as u16), [0; 2]].concat());
++                }
++            }
++            f.extend(long(0));
++            f.extend((0..64u32).map(|i| match colours(i % 8, i / 8) {
++                [255, ..] => 1,
++                [_, 255, ..] => 2,
++                _ => 7,
++            }));
++            assert_eq!(f.len(), 198);
++            for of in [1, 2, 7] {
++                f.extend((0..256).flat_map(|i| short(if i == of { 0xFFFF } else { 0 })));
++            }
++            let img = super::super::decode(&f).unwrap();
++            assert!(img.enumerate_pixels().all(|(x, y, p)| p.0 == colours(x, y)), "little end first: {little}");
++            for n in 0..f.len() {
++                super::super::decode(&f[..n]);
++            }
++        }
++    }
++}
+diff --git a/crates/render/src/metafile.rs b/crates/render/src/metafile.rs
+index a6e55c4..3e68830 100644
+--- a/crates/render/src/metafile.rs
++++ b/crates/render/src/metafile.rs
+@@ -31,9 +31,21 @@ pub fn is_metafile(bytes: &[u8]) -> bool {
+     craft_metafile::is_metafile(bytes)
+ }
+ 
++/// Is it a sound EMF with empty bounds? PowerPoint saves one where there was no picture to save: it
++/// is not damaged, there is just nothing in it.
++fn draws_nothing(bytes: &[u8]) -> bool {
++    let word = |at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
++    // The header record, whose bounds (left, top, right, bottom) are inclusive, and its signature.
++    let empty = |[l, t, r, b]: [Option<i32>; 4]| r < l && b < t && r.is_some() && b.is_some();
++    word(0) == Some(1) && bytes.get(40..44) == Some(b" EMF") && empty([word(8), word(12), word(16), word(20)])
++}
++
+ /// Draw the metafile `bytes` into straight RGBA with its longer side `side` px (transparent where
+ /// it draws nothing). `None` when it doesn't parse or has no size.
+ pub fn rasterize(bytes: &[u8], side: u32) -> Option<image::RgbaImage> {
++    if draws_nothing(bytes) {
++        return Some(image::RgbaImage::new(1, 1));
++    }
+     let mut pic = craft_metafile::parse(bytes).ok()?;
+     if !pic.has_size() {
+         return None;
+diff --git a/crates/render/src/table.rs b/crates/render/src/table.rs
+index 569fe14..c9f722c 100644
+--- a/crates/render/src/table.rs
++++ b/crates/render/src/table.rs
+@@ -152,9 +152,11 @@ pub fn resolve_style<'a>(ctx: &'a Ctx, t: &Table) -> Option<&'a TableStyleDef> {
+     find(&t.style).or_else(|| find(&id)).or_else(|| t.style.starts_with('{').then(|| deckcraft_model::table::builtin_style(&id))?)
+ }
+ 
+-/// Does the style draw a double or triple line over cell (`r`, `c`)?
++/// Is a double or triple line drawn over cell (`r`, `c`) by the style? Not when the cell has a border
++/// of its own there, or none.
+ fn has_compound_top(ctx: &Ctx, def: Option<&TableStyleDef>, t: &Table, r: usize, c: usize) -> bool {
+-    r < t.rows.len() && matches!(look_with_def(ctx, def, t, r, c).sides, [_, _, Some((_, w, compound)), _] if w > 0.0 && compound != Compound::Single)
++    t.cell(r, c).is_some_and(|cell| cell.borders.get(2).is_none_or(Option::is_none))
++        && matches!(look_with_def(ctx, def, t, r, c).sides, [_, _, Some((col, w, compound)), _] if col.a > 0 && w > 0.0 && compound != Compound::Single)
+ }
+ 
+ #[allow(dead_code)]
+diff --git a/crates/render/src/tests.rs b/crates/render/src/tests.rs
+index 9671a68..b1a9835 100644
+--- a/crates/render/src/tests.rs
++++ b/crates/render/src/tests.rs
+@@ -392,6 +392,27 @@ fn stacked_areas_do_not_cover_those_under_them() {
+     assert!(red > 5000 && blue > 5000, "{red} {blue}");
+ }
+ 
++/// Where an area has no value the next one takes its place, and covers no more than that.
++#[test]
++fn a_stacked_area_without_a_value_leaves_its_place_to_the_next() {
++    let mut c = Chart::sample(ChartType::StackedArea);
++    let series = |mid, rgb| deckcraft_model::chart::Series {
++        values: vec![Some(10.0), mid, Some(10.0)],
++        fill: Some(Fill::solid(ColorRef::rgb(rgb))),
++        ..Default::default()
++    };
++    c.categories = vec!["a".into(), "b".into(), "c".into()];
++    c.series = vec![series(None, Rgba::rgb(255, 0, 0)), series(Some(10.0), Rgba::rgb(0, 0, 255))];
++    (c.title, c.legend, c.gridlines) = (None, None, false);
++    let chart =
++        Shape { id: ShapeId(783), xfrm: Some(Xfrm::new(100.0, 100.0, 400.0, 300.0)), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() };
++    let img = render_slide(&deck_with(vec![chart]), 0, &RenderOpts { scale: 1.0, ..Default::default() });
++    let count = |f: fn([u8; 4]) -> bool| (100..400).flat_map(|y| (100..500).map(move |x| (x, y))).filter(|(x, y)| f(img.pixel(*x, *y))).count();
++    let (red, blue, both) = (count(|p| p[0] > 240 && p[2] < 60), count(|p| p[2] > 240 && p[0] < 60), count(|p| p[0].min(p[2]) > 20 && p[1] < 20));
++    assert!(red > 5000 && blue > 2 * red - 1000, "{red} {blue}");
++    assert!(both < 300, "no more than the edge between them: {both}");
++}
++
+ /// Areas on the secondary axis are a stack of their own, from that axis's zero.
+ #[test]
+ fn stacked_areas_on_two_axes_are_two_stacks() {
+@@ -1817,11 +1838,17 @@ fn a_built_in_style_draws_its_double_border() {
+     let mut t = Table::new(3, 1, 200.0, 50.0);
+     t.style = "{912C8C85-51F0-491E-9774-3900AFEF0FD7}".into();
+     t.last_row = true;
+-    let tbl = Shape { id: ShapeId(799), xfrm: Some(Xfrm::new(100.0, 100.0, 200.0, 150.0)), kind: ShapeKind::Table(t), ..Default::default() };
+-    let img = render_slide(&deck_with(vec![tbl]), 0, &RenderOpts { scale: 4.0, ..Default::default() });
+-    let column: Vec<bool> = (770..830).map(|y| img.pixel(800, y)[..3].iter().any(|v| *v < 200)).collect();
+-    let lines = column.windows(2).filter(|w| !w[0] && w[1]).count();
+-    assert_eq!(lines, 2, "{column:?}");
++    let lines = |t: &Table| {
++        let kind = ShapeKind::Table(t.clone());
++        let tbl = Shape { id: ShapeId(799), xfrm: Some(Xfrm::new(100.0, 100.0, 200.0, 150.0)), kind, ..Default::default() };
++        let img = render_slide(&deck_with(vec![tbl]), 0, &RenderOpts { scale: 4.0, ..Default::default() });
++        let column: Vec<bool> = (770..830).map(|y| img.pixel(800, y)[..3].iter().any(|v| *v < 200)).collect();
++        column.windows(2).filter(|w| !w[0] && w[1]).count()
++    };
++    assert_eq!(lines(&t), 2);
++    // Without that line, the one under the cell above is seen.
++    t.rows[2].cells[0].borders[2] = Some(deckcraft_model::Line::none());
++    assert_eq!(lines(&t), 1);
+ }
+ 
+ #[test]
+diff --git a/crates/text/src/shape.rs b/crates/text/src/shape.rs
+index 6af7a0a..b575151 100644
+--- a/crates/text/src/shape.rs
++++ b/crates/text/src/shape.rs
+@@ -188,6 +188,7 @@ fn shape_cells(
+         // draw them, so a phrase isn't cut into items at every space; not in a symbol font
+         // (`a:sym`), which PowerPoint uses for the symbol codes alone (Wingdings' space is about
+         // four times a text font's).
++        // Nor in the font a symbol code got, which is for that code alone.
+         // Emoji, and pictographs asked to look like text (U+FE0E), pick their own face.
+         let neutral =
+             cluster.iter().all(|c| script::script_of(*c).is_none()) && !deckcraft_fonts::is_emoji_cluster(cluster) && !cluster.contains(&'\u{FE0E}');
+@@ -231,7 +232,7 @@ fn shape_cells(
+         for f in char_face.get_mut(a..b).into_iter().flatten() {
+             *f = fi;
+         }
+-        prev = Some(face);
++        prev = code.is_none().then_some(face);
+     }
+     let mut cells: Vec<Cell> = (0..n)
+         .map(|i| Cell {
+diff --git a/crates/text/src/tests.rs b/crates/text/src/tests.rs
+index 9d14f15..1fe3651 100644
+--- a/crates/text/src/tests.rs
++++ b/crates/text/src/tests.rs
+@@ -2263,6 +2263,21 @@ fn text_in_a_missing_symbol_font_draws_its_symbols() {
+     }
+ }
+ 
++/// What follows a symbol code is drawn as if the code weren't there.
++#[test]
++fn text_after_a_symbol_code_keeps_its_font() {
++    let last = |text: &str| {
++        let (p, mut sh) = setup(text, 900.0, 300.0);
++        let para = &mut sh.text.as_mut().unwrap().paragraphs[0];
++        para.props.bullet = Some(Bullet::None);
++        (para.runs[0].props.font, para.runs[0].props.font_sym) = (Some("Arial".into()), Some("Symbol".into()));
++        let l = lay(&p, &sh, 900.0, 300.0);
++        let run = l.runs.last().unwrap();
++        (run.face.family.clone(), run.glyphs.last().unwrap().0)
++    };
++    assert_eq!(last("\u{F06D} 5"), last("a 5"));
++}
++
+ #[test]
+ fn symbols_are_no_small_capitals() {
+     let (p, mut sh) = setup("m\u{F06D}", 900.0, 300.0);
+diff --git a/crates/ui-egui/src/dialogs/action.rs b/crates/ui-egui/src/dialogs/action.rs
+index 6778849..5bf1e48 100644
+--- a/crates/ui-egui/src/dialogs/action.rs
++++ b/crates/ui-egui/src/dialogs/action.rs
+@@ -50,7 +50,7 @@ fn seed(fields: &mut DialogFields, on: &str, link: Option<&Hyperlink>, slides: &
+     let mut show = shows.first().map_or("", String::as_str);
+     let mut path = "";
+     match link.map(|link| &link.action) {
+-        None | Some(Action::NoAction) => kind = "none",
++        None | Some(Action::NoAction | Action::Other { .. }) => kind = "none",
+         Some(Action::NextSlide) => {}
+         Some(Action::PreviousSlide) => target = "previous",
+         Some(Action::FirstSlide) => target = "first",
