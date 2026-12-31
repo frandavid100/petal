@@ -9,6 +9,7 @@ mod colors;
 mod drawing;
 mod engine;
 mod files;
+mod graphics;
 mod history;
 mod hits;
 mod i18n;
@@ -97,6 +98,7 @@ fn load_icons(display: &gdk::Display) {
 }
 
 fn main() -> glib::ExitCode {
+    graphics::choose();
     platform::prepare();
     if cfg!(target_os = "macos") && gtk::init().is_ok() {
         // Al arrancar, GTK crea la barra de menús de macOS: ya tiene que saber traducirla.
