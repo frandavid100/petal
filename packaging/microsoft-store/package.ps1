@@ -64,6 +64,6 @@ License: GPL-3.0-or-later. The other licenses are in share/licenses.
 $package = Join-Path $Output "Petal-$petal-x86_64.msix"
 Invoke-Kit makeappx.exe @('pack', '/o', '/h', 'SHA256', '/d', $stage, '/p', $package)
 Set-Content "$Output/package.json" (@{ petal = $petal; version = $version; source = $build.source
-    identityName = $id.identityName; publisher = $id.publisher; file = (Split-Path $package -Leaf) } | ConvertTo-Json)
+    identityName = $id.identityName; publisher = $id.publisher; familyName = $id.familyName; file = (Split-Path $package -Leaf) } | ConvertTo-Json)
 Remove-Item $work -Recurse -Force
 "Hecho: $package, versión $version, $((Get-Item $package).Length) bytes"
