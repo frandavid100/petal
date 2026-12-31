@@ -1,5 +1,23 @@
 //! Con qué se dibuja: si hay tarjeta gráfica, con ella; si no, sin cargar OpenGL. Viene de Leaf.
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+
+static WITHOUT_CARD: AtomicBool = AtomicBool::new(false);
+
+/// ¿Dibuja GTK por sí mismo? Entonces las imágenes van como él las guarda (`in_own_order`).
+pub fn without_card() -> bool {
+    WITHOUT_CARD.load(Relaxed)
+}
+
+/// Pasa de RGBA a BGRA, el orden que usa GTK sin OpenGL: si no, las convierte cada vez que las
+/// dibuja, que es lo que más gasta al presentar.
+pub fn in_own_order(pixels: &mut [u8]) {
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+}
 
 /// Donde no hay tarjeta gráfica, dibuja GTK por sí mismo y OpenGL no se carga. Lo que el usuario
 /// haya puesto en estas variables se respeta. Va antes de iniciar GTK.
@@ -15,6 +33,7 @@ pub fn choose() {
     if !software {
         return;
     }
+    WITHOUT_CARD.store(true, Relaxed);
     let (name, value) = if gtk::minor_version() >= 16 {
         ("GDK_DISABLE", "gl,vulkan")
     } else {
@@ -77,6 +96,13 @@ fn virtual_card_draws(sys: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_order_swaps_red_and_blue() {
+        let mut pixels = [1, 2, 3, 4, 5, 6, 7, 8];
+        in_own_order(&mut pixels);
+        assert_eq!(pixels, [3, 2, 1, 4, 7, 6, 5, 8]);
+    }
 
     #[test]
     fn a_virtual_screen_without_acceleration_is_no_card() {

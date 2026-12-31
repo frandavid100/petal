@@ -60,7 +60,7 @@ struct Transition {
     composed: Option<(Option<Image>, Image, Option<SlideParts>)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Sheet {
     /// Una imagen a toda la diapositiva.
     Whole(gdk::Texture),
@@ -68,7 +68,7 @@ enum Sheet {
 }
 
 /// El fotograma de un vídeo en su sitio. Las medidas son fracciones de la diapositiva.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Video {
     frame: gdk::Texture,
     center: (f64, f64),
@@ -245,8 +245,16 @@ impl Stage {
     }
 
     fn set_picture(&self, picture: Picture) {
-        self.imp().picture.replace(picture);
-        self.queue_draw();
+        // Una diapositiva quieta, o un vídeo entre dos fotogramas, no se dibuja otra vez.
+        let same = match (&*self.imp().picture.borrow(), &picture) {
+            (Picture::Black, Picture::Black) => true,
+            (Picture::Stack(old), Picture::Stack(new)) => old == new,
+            _ => false,
+        };
+        if !same {
+            self.imp().picture.replace(picture);
+            self.queue_draw();
+        }
     }
 
     /// Lo que se está viendo, si hay algún vídeo: la transición a otra diapositiva parte de ahí.
