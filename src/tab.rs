@@ -29,7 +29,7 @@ use crate::{
     sidebar::{self, Sidebar},
     start, structure, t, theme,
     toolbar::{self, Run, Toolbar},
-    ui,
+    ui, updates,
     window::Window,
 };
 
@@ -1168,6 +1168,9 @@ fn main_menu() -> gtk::MenuButton {
     file.append(Some(t!("Open…")), Some("win.open"));
     file.append_submenu(Some(t!("Open Recent")), &recent::menu());
     menu.append_section(None, &file);
+    if let Some(updates) = updates::section() {
+        menu.append_section(None, &updates);
+    }
     let help = gio::Menu::new();
     help.append(Some(t!("Keyboard Shortcuts")), Some("win.shortcuts"));
     help.append(Some(t!("About Petal")), Some("win.about"));

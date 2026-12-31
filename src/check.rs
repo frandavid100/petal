@@ -74,6 +74,11 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
         ensure(name, icons.has_icon(name));
     }
 
+    if cfg!(target_os = "macos") {
+        let updates = gio::Application::default().and_then(|a| a.lookup_action("update"));
+        ensure("actualizador", updates.is_some());
+    }
+
     let path = folder.join("Presentación ñ.pptx");
     let uid = files::new()?;
     let shape = engine::run(uid, "shape.insert", json!({"preset": "rect"}))?;

@@ -33,6 +33,7 @@ mod tab;
 mod theme;
 mod toolbar;
 mod ui;
+mod updates;
 mod window;
 
 use std::path::PathBuf;
@@ -109,6 +110,7 @@ fn main() -> glib::ExitCode {
         gtk::Window::set_default_icon_name(APP_ID);
         theme::restore();
         recovery::start();
+        updates::start(app);
         let quit = gio::SimpleAction::new("quit", None);
         quit.connect_activate(|_, _| {
             glib::spawn_future_local(window::Window::quit());
