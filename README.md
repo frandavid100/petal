@@ -31,7 +31,7 @@ There are also occasional, experimental versions for Windows and for Macs with a
 
 ## Your files
 
-Petal is in alpha. It has opened, edited, saved and reopened 1,215 real presentations without crashing, but it does not keep everything PowerPoint can store: macros, for example.
+Petal is in beta. Keep copies of important presentations. It has opened, saved and reopened thousands of real presentations without crashing, but it does not keep everything PowerPoint can store: macros, for example.
 
 When you open a file, Petal compares it with what it would write in its place. If anything would be lost, it tells you before saving and offers to save a copy.
 
@@ -56,4 +56,4 @@ Petal is an independent project, not an official GNOME application. Free softwar
 
 ## En español
 
-Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase alfa: antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Instálala desde [FlatPark](https://flatpark.org/apps/io.github.frandavid100.petal/) para recibir las actualizaciones, o descarga el `.flatpak` de [las versiones publicadas](https://github.com/frandavid100/petal/releases) y ábrelo con tu gestor de software. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.
+Petal abre y edita presentaciones de PowerPoint con una interfaz sencilla e integrada en GNOME. Está en fase beta, así que conserva copias de las presentaciones importantes. Antes de guardar sobre un archivo, avisa si perdería algo y ofrece guardar una copia. Instálala desde [FlatPark](https://flatpark.org/apps/io.github.frandavid100.petal/) para recibir las actualizaciones, o descarga el `.flatpak` de [las versiones publicadas](https://github.com/frandavid100/petal/releases) y ábrelo con tu gestor de software. Puedes [informar de un fallo](https://github.com/frandavid100/petal/issues/new/choose) en español.

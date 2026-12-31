@@ -25,16 +25,16 @@ def change(path, edits):
 
 share = Path(sys.argv[1])
 change(share / f"applications/{ID}.desktop", [
-    (r"^Name=Petal$", "Name=Petal (Test)\nName[es]=Petal (prueba)"),
+    (r"^Name=Petal$", "Name=Petal Test\nName[es]=Petal Prueba"),
     (f"^Icon={re.escape(ID)}$", f"Icon={DEVEL}"),
     # Sin tipos de archivo no puede acabar siendo la que abre las presentaciones.
     (r"^MimeType=.*\n", ""),
 ])
 change(share / f"metainfo/{ID}.metainfo.xml", [
     (f"<id>{re.escape(ID)}</id>", f"<id>{DEVEL}</id>"),
-    (r"<name>Petal</name>", '<name>Petal (Test)</name>\n  <name xml:lang="es">Petal (prueba)</name>'),
+    (r"<name>Petal</name>", '<name>Petal Test</name>\n  <name xml:lang="es">Petal Prueba</name>'),
     (f">{re.escape(ID)}.desktop<", f">{DEVEL}.desktop<"),
 ])
 icons = share / "icons/hicolor"
 change(icons / f"scalable/apps/{ID}.svg", [(r"(?=<metadata>)", BAND)])
-change(icons / f"symbolic/apps/{ID}-symbolic.svg", [(r"<title>Petal</title>", "<title>Petal (Test)</title>")])
+change(icons / f"symbolic/apps/{ID}-symbolic.svg", [(r"<title>Petal</title>", "<title>Petal Test</title>")])
