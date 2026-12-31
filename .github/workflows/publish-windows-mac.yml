@@ -16,6 +16,8 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    outputs:
+      mac: ${{ steps.mac.outputs.version }}
     permissions:
       contents: write
       actions: read
@@ -37,6 +39,22 @@ jobs:
           for folder in packages/petal-*; do
             (cd "$folder" && sha256sum --check SHA256SUMS)
           done
+      - name: Comprobar la firma de la actualización de Mac
+        if: hashFiles('packages/petal-mac/VERSION') != ''
+        run: |
+          # Con la clave que lleva la propia app: si no encaja, nadie podría actualizarse.
+          mv packages/petal-mac/appcast.xml .
+          cp packages/petal-mac/VERSION version-mac
+          python3 - packages/petal-mac/*.zip <<'FIN'
+          import base64, plistlib, re, sys, zipfile
+          about = plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Petal.app/Contents/Info.plist"))
+          feed = open("appcast.xml", encoding="utf-8").read()
+          assert f"<sparkle:version>{about['CFBundleVersion']}<" in feed
+          open("firma", "wb").write(base64.b64decode(re.search('sparkle:edSignature="([^"]+)"', feed)[1]))
+          # La cabecera de una clave pública Ed25519 en DER.
+          open("clave", "wb").write(bytes.fromhex("302a300506032b6570032100") + base64.b64decode(about["SUPublicEDKey"]))
+          FIN
+          openssl pkeyutl -verify -pubin -keyform DER -inkey clave -rawin -in packages/petal-mac/*.zip -sigfile firma
       - name: Publicar sus paquetes
         run: |
           publish() {
@@ -50,7 +68,7 @@ jobs:
 
           **Experimental.** Only automatic checks have run on this package: opening, editing, saving and reopening a presentation, PDF export, spelling, and playing videos and sounds. Nobody has tried it by hand. Printing, a second screen and screen readers are unverified. Work on copies of your presentations, and [tell us about any problem](https://github.com/$GH_REPO/issues/new/choose).
 
-          Based on [Petal $base](https://github.com/$GH_REPO/releases/tag/v$base) for Linux, with any fixes made since. Versions for this system are occasional and do not arrive by themselves.
+          Based on [Petal $base](https://github.com/$GH_REPO/releases/tag/v$base) for Linux, with any fixes made since. Versions for this system are occasional. $3
           FIN
               [ -z "$NOTE" ] || printf '\n%s\n' "$NOTE"
             } > notes.md
@@ -68,5 +86,41 @@ jobs:
 
           Apple has not notarized it, so macOS may block it the first time: if you trust this download, open **System Settings → Privacy & Security** and choose **Open Anyway**.
           FIN
-          publish windows Windows
-          publish mac Mac
+          publish windows Windows "They do not arrive by themselves."
+          publish mac Mac "Petal looks for them once a day and offers to install them; you can turn that off in its main menu."
+      - name: Avisar a quien tenga Petal en Mac
+        id: mac
+        if: hashFiles('appcast.xml') != ''
+        run: |
+          # La dirección de esta lista va dentro de cada versión publicada: no se puede cambiar.
+          git init -q lista && cd lista
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO"
+          if git fetch -q --depth 1 origin actualizaciones-mac; then
+            git checkout -q -b actualizaciones-mac FETCH_HEAD
+          else
+            git checkout -q --orphan actualizaciones-mac
+          fi
+          cp ../appcast.xml . && git add appcast.xml
+          git commit -qm "Lista de versiones para Mac, de la compilación $RUN"
+          git push -q origin actualizaciones-mac
+          echo "version=$(cat ../version-mac)" >> "$GITHUB_OUTPUT"
+
+  mac:
+    name: Actualizar un Mac a lo publicado
+    needs: publish
+    if: needs.publish.outputs.mac
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gh release download "v${{ needs.publish.outputs.mac }}" --pattern '*.zip' --dir bajado
+          mkdir prueba && ditto -x -k bajado/*.zip prueba
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet python-pptx cryptography
+          "$RUNNER_TEMP/python/bin/python" packaging/test-update.py prueba/Petal.app

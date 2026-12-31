@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Prepara la carpeta de Petal para Windows o la aplicación para Mac, con todo lo que necesita.
 
-Uso: packaging/package.py COMUN FFMPEG
+Uso: packaging/package.py COMUN FFMPEG [SPARKLE]
 COMUN tiene los tipos de letra (`fonts`) y sus licencias (`licenses`); FFMPEG es la carpeta de
-packaging/ffmpeg.sh. Lo deja en `dist`. En Windows se usa desde MSYS2 y en Mac con Homebrew.
+packaging/ffmpeg.sh, y SPARKLE, solo en Mac, la de Sparkle descomprimido. Lo deja en `dist`. En Windows se usa desde MSYS2 y en Mac con Homebrew.
 """
 import json
 import os
@@ -26,6 +26,25 @@ PLUGINS = """coreelements typefindfunctions playback app audioconvert audioresam
     auparse aiff flac mpg123 id3demux apetag audioparsers videoparsersbad mpegpsdemux mpegtsdemux
     alaw mulaw deinterlace libav""".split()
 PLUGINS += ["osxaudio"] if MAC else ["wasapi2", "directsound"]
+
+
+# Quien tenga Petal en Mac busca ahí las versiones nuevas, firmadas con la clave que hace pareja con
+# esta. Van dentro de cada versión publicada: cambiarlas la deja sin actualizaciones.
+FEED = "https://raw.githubusercontent.com/frandavid100/petal/actualizaciones-mac/appcast.xml"
+KEY = "yPbq8Z/1lcfP+GQBulDl+UwSvy8qnQtYLPZCrmrwybg="
+
+
+def build_number(version, sequence):
+    """Sparkle compara este número: crece en cada versión. 0.1.0-beta.2, paquete 1 → 10020201."""
+    parts = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?", version)
+    major, minor, patch, stage, step = parts.groups()
+    fields = [minor, patch, {"alpha": 1, "beta": 2, "rc": 3, None: 9}[stage], step or 0, sequence]
+    number = major
+    for field, width in zip(map(int, fields), (2, 2, 1, 2, 2)):
+        if field >= 10**width:
+            sys.exit(f"{version}: {field} no cabe en el número de compilación")
+        number += f"{field:0{width}}"
+    return str(int(number))
 
 
 def run(*args):
@@ -174,7 +193,9 @@ def mac(common):
     shutil.rmtree(icons)
     about = {"CFBundleName": "Petal", "CFBundleDisplayName": "Petal", "CFBundleIdentifier": ID,
              "CFBundleExecutable": "petal", "CFBundleIconFile": "Petal", "CFBundlePackageType": "APPL",
-             "CFBundleShortVersionString": VERSION.split("-")[0], "CFBundleVersion": str(SEQUENCE),
+             "CFBundleShortVersionString": BASE, "CFBundleVersion": build_number(BASE, SEQUENCE),
+             "SUFeedURL": FEED, "SUPublicEDKey": KEY, "SUEnableAutomaticChecks": True,
+             "SUVerifyUpdateBeforeExtraction": True, "SURequireSignedFeed": True,
              "CFBundleDevelopmentRegion": "en", "CFBundleLocalizations": ["en", "es"],
              "CFBundleDocumentTypes": [
                  {"CFBundleTypeName": name, "CFBundleTypeRole": role, "LSHandlerRank": "Alternate",
@@ -184,8 +205,16 @@ def mac(common):
              "NSHumanReadableCopyright": "David Prieto. GPL-3.0-or-later"}
     (contents / "Info.plist").write_bytes(plistlib.dumps(about))
     record(resources, run("brew", "list", "--versions"))
-    # Cambiar las rutas deja sin valor la firma de cada archivo.
-    for binary in binaries[1:]:
+    # Sin los servicios que solo necesita una app con sandbox, ni las cabeceras.
+    sparkle = libraries / "Sparkle.framework"
+    source = pathlib.Path(sys.argv[3])
+    shutil.copytree(source / "Sparkle.framework", sparkle, symlinks=True)
+    for name in ("XPCServices", "Headers", "PrivateHeaders", "Modules"):
+        (sparkle / name).unlink(missing_ok=True)
+        shutil.rmtree(sparkle / "Versions/B" / name, ignore_errors=True)
+    copy(source / "LICENSE", share / "licenses/libraries/sparkle")
+    # Cambiar las rutas, o quitar partes, deja sin valor la firma. Se firma de dentro afuera.
+    for binary in [*binaries[1:], sparkle / "Versions/B/Autoupdate", sparkle / "Versions/B/Updater.app", sparkle]:
         subprocess.check_call(["codesign", "--force", "--sign", "-", str(binary)])
     subprocess.check_call(["codesign", "--force", "--sign", "-", str(app)])
     subprocess.check_call(["codesign", "--verify", "--deep", "--strict", str(app)])
@@ -211,8 +240,8 @@ PRESENTATIONS = [
     ("Older PowerPoint presentation", "Viewer", ["ppt", "pot", "pps"], [f"{OLD}.ppt", f"{OLD}.pot", f"{OLD}.pps"]),
 ]
 FFMPEG = pathlib.Path(sys.argv[2]).resolve()
-VERSION = re.search(r'^version = "(.+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
-VERSION += f"-{'macos' if MAC else 'windows'}.{SEQUENCE}"
+BASE = re.search(r'^version = "(.+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
+VERSION = f"{BASE}-{'macos' if MAC else 'windows'}.{SEQUENCE}"
 shutil.rmtree(DIST, ignore_errors=True)
 DIST.mkdir()
 (mac if MAC else windows)(pathlib.Path(sys.argv[1]).resolve())
