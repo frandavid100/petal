@@ -705,6 +705,13 @@ impl Tab {
 
     /// El motor contesta en inglés y con detalles suyos: van a la salida de errores.
     pub fn refuse(&self, error: &str) {
+        // Pulsar Ctrl+Z de más no es un fallo.
+        if ["nothing to undo", "nothing to redo"]
+            .iter()
+            .any(|e| error.ends_with(e))
+        {
+            return;
+        }
         eprintln!("petal: {error}");
         self.toast(t!("That can’t be done here."));
     }
