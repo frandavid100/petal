@@ -15,6 +15,7 @@ on:
       - packaging/ffmpeg.sh
       - packaging/hostile.tar.xz
       - packaging/package.py
+      - packaging/test-finder.py
       - packaging/test-keys.py
       - packaging/test-package.py
       - packaging/windows/**
@@ -198,6 +199,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet python-pptx
           "$RUNNER_TEMP/python/bin/python" packaging/test-keys.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app/Contents/MacOS/petal"
+      - name: Probar a abrir desde el Finder
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/python/bin/python" packaging/test-finder.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app"'
       - name: Pruebas
         # También si falla lo anterior: los Macs de GitHub escasean y conviene saberlo todo.
         if: ${{ !cancelled() }}
