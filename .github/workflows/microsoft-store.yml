@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 env:
   # Para ver las capturas sin bajar el artefacto.
-  VER_CAPTURA: ${{ github.event_name == 'pull_request' && '1' || '' }}
+  VER_CAPTURA: '1'
 jobs:
   samples:
     name: Muestras
