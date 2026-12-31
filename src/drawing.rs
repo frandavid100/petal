@@ -75,6 +75,47 @@ pub fn texture(image: Image) -> Option<gdk::Texture> {
     )
 }
 
+/// Redondea las esquinas de la página dibujada con `margin` píxeles alrededor. Una esquina que
+/// tapa un objeto que se sale de la diapositiva se queda como está, para no cortar el objeto.
+pub fn round_corners(image: &mut Image, margin: f64, (width, height): (f64, f64), radius: f64) {
+    let radius = radius.min(width / 2.0).min(height / 2.0);
+    let stride = image.width as usize * 4;
+    let at = |x: f64, y: f64| {
+        let inside =
+            x >= 0.0 && y >= 0.0 && x < f64::from(image.width) && y < f64::from(image.height);
+        inside.then(|| y as usize * stride + x as usize * 4)
+    };
+    let (right, bottom) = (margin + width, margin + height);
+    for (x, dx) in [(margin, 1.0), (right, -1.0)] {
+        for (y, dy) in [(margin, 1.0), (bottom, -1.0)] {
+            // Dos píxeles más allá del borde, donde ya no llega el suavizado de la página.
+            let outside = [(-2.0, -2.0), (-2.0, radius), (radius, -2.0)];
+            if outside.iter().any(|(ox, oy)| {
+                at(x + dx * ox, y + dy * oy).is_some_and(|i| image.pixels[i + 3] > 0)
+            }) {
+                continue;
+            }
+            let center = (x + dx * radius, y + dy * radius);
+            for row in 0..=radius.ceil() as i32 {
+                for column in 0..=radius.ceil() as i32 {
+                    let px = (x + dx * f64::from(column)).floor();
+                    let py = (y + dy * f64::from(row)).floor();
+                    let away = (dx * (center.0 - px - 0.5), dy * (center.1 - py - 0.5));
+                    if away.0 <= 0.0 || away.1 <= 0.0 {
+                        continue;
+                    }
+                    let cover = (radius + 0.5 - away.0.hypot(away.1)).clamp(0.0, 1.0);
+                    if let Some(i) = at(px, py) {
+                        for value in &mut image.pixels[i..i + 4] {
+                            *value = (f64::from(*value) * cover).round() as u8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn thumbnail(doc: &Arc<Presentation>, index: usize, width: f64) -> Image {
     let scale = width / doc.slide_size.width.max(1.0);
     render_slide(
@@ -103,4 +144,58 @@ pub fn layout_thumbnail(
             ..Default::default()
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MARGIN: usize = 10;
+
+    /// Una página blanca de 40 × 30 con margen, y lo que se pinte encima.
+    fn page(paint: impl Fn(usize, usize) -> bool) -> Image {
+        let (w, h) = (40 + 2 * MARGIN, 30 + 2 * MARGIN);
+        let mut pixels = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let inside =
+                    (MARGIN..MARGIN + 40).contains(&x) && (MARGIN..MARGIN + 30).contains(&y);
+                pixels.extend([if inside || paint(x, y) { 255 } else { 0 }; 4]);
+            }
+        }
+        let mut image = Image {
+            width: w as u32,
+            height: h as u32,
+            pixels,
+        };
+        round_corners(&mut image, MARGIN as f64, (40.0, 30.0), 6.0);
+        image
+    }
+
+    fn alpha(image: &Image, x: usize, y: usize) -> u8 {
+        image.pixels[(y * image.width as usize + x) * 4 + 3]
+    }
+
+    #[test]
+    fn the_four_corners_are_rounded_alike() {
+        let image = page(|_, _| false);
+        let (w, h) = (image.width as usize, image.height as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let value = alpha(&image, x, y);
+                assert_eq!(value, alpha(&image, w - 1 - x, y));
+                assert_eq!(value, alpha(&image, x, h - 1 - y));
+            }
+        }
+        assert_eq!(alpha(&image, MARGIN, MARGIN), 0);
+        assert_eq!(alpha(&image, MARGIN + 6, MARGIN), 255);
+        assert_eq!(alpha(&image, MARGIN + 3, MARGIN + 3), 255);
+    }
+
+    #[test]
+    fn an_object_over_the_edge_is_not_cut() {
+        let image = page(|x, y| x < MARGIN + 12 && y < MARGIN + 12);
+        assert_eq!(alpha(&image, MARGIN, MARGIN), 255);
+        assert_eq!(alpha(&image, MARGIN + 39, MARGIN), 0);
+    }
 }

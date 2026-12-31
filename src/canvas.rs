@@ -30,6 +30,8 @@ use crate::{
 
 /// Espacio alrededor de la diapositiva, donde se ven los objetos que se salen de ella.
 const MARGIN: f64 = 28.0;
+/// Radio de las esquinas de la diapositiva, igual con cualquier zoom: el de las páginas de Leaf.
+const CORNER: f64 = 6.0;
 pub const ZOOMS: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 /// Puntos por píxel a tamaño real: la diapositiva mide en puntos de 1/72 de pulgada.
 const ACTUAL: f64 = 96.0 / 72.0;
@@ -466,6 +468,7 @@ impl Canvas {
         drop((drawn, undrawable));
         imp.busy.set(true);
         let margin = (MARGIN * f64::from(self.scale_factor())).round();
+        let corner = CORNER * f64::from(self.scale_factor());
         let job = frame.clone();
         let canvas = self.downgrade();
         glib::spawn_future_local(async move {
@@ -473,7 +476,7 @@ impl Canvas {
                 let size = job.doc.slide_size;
                 let side = |v: f64| (v * job.scale + 2.0 * margin).ceil().max(1.0) as u32;
                 let prompt = |text: &str| crate::prompt(text);
-                render_slide(
+                let mut image = render_slide(
                     &job.doc,
                     job.slide,
                     &RenderOpts {
@@ -486,7 +489,10 @@ impl Canvas {
                         threads: drawing::threads(),
                         ..Default::default()
                     },
-                )
+                );
+                let page = (size.width * job.scale, size.height * job.scale);
+                drawing::round_corners(&mut image, margin, page, corner);
+                image
             })
             .await;
             let Some(canvas) = canvas.upgrade() else {
@@ -514,7 +520,7 @@ impl Canvas {
         let (w, h) = self.slide_size();
         let ((ox, oy), k) = (imp.origin.get(), imp.scale.get());
         let page = graphene::Rect::new(ox as f32, oy as f32, (w * k) as f32, (h * k) as f32);
-        let round = gsk::RoundedRect::from_rect(page, 0.0);
+        let round = gsk::RoundedRect::from_rect(page, CORNER as f32);
         let shadow = gdk::RGBA::new(0.0, 0.0, 0.0, 0.18);
         snapshot.append_outset_shadow(&round, &shadow, 0.0, 1.0, 0.0, 5.0);
         if let Some((frame, texture)) = imp.drawn.borrow().as_ref() {
@@ -531,7 +537,9 @@ impl Canvas {
                 ),
             );
         } else {
+            snapshot.push_rounded_clip(&round);
             snapshot.append_color(&gdk::RGBA::WHITE, &page);
+            snapshot.pop();
         }
         let bounds = graphene::Rect::new(0.0, 0.0, self.width() as f32, self.height() as f32);
         let cr = snapshot.append_cairo(&bounds);

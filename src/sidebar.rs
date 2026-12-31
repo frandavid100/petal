@@ -406,6 +406,7 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
         picture.set_size_request(120, (120.0 * ratio) as i32);
         picture.set_content_fit(gtk::ContentFit::Fill);
         picture.add_css_class("slide-thumbnail");
+        picture.set_overflow(gtk::Overflow::Hidden);
         picture.set_halign(gtk::Align::Center);
         let label = gtk::Label::new(Some(crate::layout_name(&layout.name)));
         label.add_css_class("caption");
