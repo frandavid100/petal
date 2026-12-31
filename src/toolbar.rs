@@ -437,15 +437,6 @@ impl Toolbar {
                 .of("shape"),
             self.menu("shape-fill", icons::FILL, &fill, None)
                 .only_of("shape"),
-            self.menu("chart", icons::CHART, &self.chart_menu(), None)
-                .of("chart"),
-            Self::action(
-                "chart-data",
-                "document-edit-symbolic",
-                t!("Edit Chart Data"),
-                "deck.chart-data",
-            )
-            .only_of("chart"),
             self.menu("table", icons::TABLE, &self.table_menu(), None)
                 .of("table"),
             self.menu("cell-color", icons::FILL, &cell, None)
@@ -457,6 +448,15 @@ impl Toolbar {
                 "deck.cells-merge",
             )
             .only_of("table"),
+            self.menu("chart", icons::CHART, &self.chart_menu(), None)
+                .of("chart"),
+            Self::action(
+                "chart-data",
+                "document-edit-symbolic",
+                t!("Edit Chart Data"),
+                "deck.chart-data",
+            )
+            .only_of("chart"),
             self.menu(
                 "arrange",
                 "petal-arrange-symbolic",
