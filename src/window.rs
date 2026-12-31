@@ -8,12 +8,17 @@ use std::{
 use adw::prelude::*;
 use gtk::{gio, glib};
 use posy_ui::{
-    About,
+    About, Stamp,
     dialogs::{self, Changes, Losses, Unsaved},
 };
 use serde_json::json;
 
-use crate::{APP_ID, engine, files, losses, passwords, print, recent, show, start, t, tab::Tab};
+use crate::{
+    APP_ID, engine, files, losses,
+    passwords::{self, Password},
+    print, recent, show, start, t,
+    tab::Tab,
+};
 
 thread_local! {
     static WINDOWS: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
@@ -25,6 +30,29 @@ pub struct Window {
     open: RefCell<Vec<Rc<Tab>>>,
     notes: gio::SimpleAction,
     closing: Cell<bool>,
+}
+
+/// Un archivo recién leído, sin enseñar todavía.
+struct OpenFile {
+    opened: files::Opened,
+    password: Option<Password>,
+    /// Cómo estaba justo antes de leerlo.
+    stamp: Stamp,
+    path: PathBuf,
+}
+
+impl OpenFile {
+    /// Lo demás que hay que hacer cuando la presentación ya está en su pestaña.
+    fn show(self, tab: &Rc<Tab>) {
+        tab.unlock(self.password);
+        tab.watch.follow(Some((&self.path, self.stamp)));
+        tab.set_original(Some(self.path));
+        if self.opened.lost > 0 {
+            tab.toast(t!("Some slides couldn’t be read and are missing."));
+        } else if self.opened.damaged {
+            tab.toast(t!("Part of this file is damaged and may be missing."));
+        }
+    }
 }
 
 const SHORTCUTS: [(&str, &[&str]); 25] = [
@@ -489,40 +517,74 @@ impl Window {
     async fn open_one(self: &Rc<Self>, path: PathBuf) {
         for window in Self::all() {
             let open = window.open.borrow();
-            let same = open.iter().find(|t| t.path().as_ref() == Some(&path));
-            if let Some(page) = same.and_then(|t| t.page.get()) {
-                let page = page.clone();
+            let same = |t: &&Rc<Tab>| t.path().is_some_and(|open| same_file(&open, &path));
+            if let Some(tab) = open.iter().find(same).cloned()
+                && let Some(page) = tab.page.get()
+            {
                 drop(open);
-                window.tabs.set_selected_page(&page);
+                window.tabs.set_selected_page(page);
                 window.window.present();
+                tab.watch.changed();
                 return;
             }
         }
-        let read = |password| files::open(path.clone(), password);
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let Some((opened, password)) = passwords::ask(&self.window, &name, read).await else {
-            return;
+        if let Some(file) = self.read(path).await {
+            let tab = self.place(file.opened.uid);
+            recent::remember(&file.path);
+            file.show(&tab);
+        }
+    }
+
+    /// Lee un archivo. Si no se puede, lo cuenta.
+    async fn read(self: &Rc<Self>, path: PathBuf) -> Option<OpenFile> {
+        let stamp = Cell::new(Stamp::of(&path));
+        let read = async |password| {
+            stamp.set(Stamp::of(&path));
+            files::open(path.clone(), password).await
         };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let (opened, password) = passwords::ask(&self.window, &name, read).await?;
         match opened {
-            Ok(opened) => {
-                let tab = self.place(opened.uid);
-                tab.unlock(password);
-                recent::remember(&path);
-                tab.set_original(Some(path.clone()));
-                if opened.lost > 0 {
-                    tab.toast(t!("Some slides couldn’t be read and are missing."));
-                } else if opened.damaged {
-                    tab.toast(t!("Part of this file is damaged and may be missing."));
-                }
-            }
+            Ok(opened) => Some(OpenFile {
+                opened,
+                password,
+                stamp: stamp.get(),
+                path: path.clone(),
+            }),
             Err(error) => {
                 eprintln!("petal: {}: {error:?}", path.display());
                 dialogs::open_failed(&self.window, &name, error.detail(&path)).await;
+                None
             }
         }
     }
 
-    fn save_action(self: &Rc<Self>, tab: Option<Rc<Tab>>, choose: bool) {
+    /// Vuelve a abrir el archivo en la misma pestaña y en la misma diapositiva, sin los cambios que
+    /// hubiera. Si no se puede leer, se queda como estaba.
+    pub fn reload(self: &Rc<Self>, tab: Rc<Tab>) {
+        let (this, Some(path)) = (self.clone(), tab.path()) else {
+            return;
+        };
+        let uid = tab.uid.get();
+        glib::spawn_future_local(async move {
+            let Some(file) = this.read(path).await else {
+                return;
+            };
+            // Mientras se leía se ha podido cerrar o abrir otra.
+            let slide = engine::read(uid, |d| d.selection.slide);
+            let (Some(slide), true) = (slide, tab.uid.get() == uid) else {
+                engine::close(file.opened.uid);
+                return;
+            };
+            let count = engine::read(file.opened.uid, |d| d.doc.slides.len()).unwrap_or(0);
+            let index = slide.min(count.saturating_sub(1));
+            let _ = engine::run(file.opened.uid, "slide.go", json!({"index": index}));
+            tab.set_document(file.opened.uid);
+            file.show(&tab);
+        });
+    }
+
+    pub fn save_action(self: &Rc<Self>, tab: Option<Rc<Tab>>, choose: bool) {
         let (this, Some(tab)) = (self.clone(), tab) else {
             return;
         };
@@ -562,6 +624,13 @@ impl Window {
                 }
             }
         }
+        if let Some(path) = current.as_ref().filter(|_| !choose) {
+            match tab.watch.before_saving(&self.window, path).await {
+                Losses::Cancel => return Some(false),
+                Losses::Copy => choose = true,
+                Losses::Overwrite => {}
+            }
+        }
         let path = match current.clone() {
             Some(path) if !choose => path,
             _ => {
@@ -598,7 +667,13 @@ impl Window {
             return Some(false);
         }
         let password = tab.password.borrow().clone();
-        match files::save(tab.uid.get(), path.clone(), password.clone()).await {
+        let saving = tab.watch.saving();
+        let saved = files::save(tab.uid.get(), path.clone(), password.clone()).await;
+        if saved.is_ok() {
+            tab.watch.follow(Some((&path, Stamp::of(&path))));
+        }
+        drop(saving);
+        match saved {
             Ok(()) => {
                 // Mientras se guardaba se ha podido cambiar: eso queda por guardar.
                 tab.file_password.replace(password);

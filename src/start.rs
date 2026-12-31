@@ -175,6 +175,9 @@ async fn recover(window: &Rc<Window>, id: String) {
                 if recovery::adopt(&copy, doc) {
                     let tab = window.place(copy.uid);
                     tab.unlock(password);
+                    if let Some(path) = &copy.path {
+                        tab.watch.follow(Some((path, copy.stamp())));
+                    }
                     tab.set_original(copy.path);
                 }
             }

@@ -7,10 +7,12 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
+    time::{Duration, UNIX_EPOCH},
 };
 
 use deckcraft_engine::{DocState, Session, cmd::file, model::Presentation, recovery};
 use gtk::{gio, glib};
+use posy_ui::Stamp;
 use serde_json::json;
 
 use crate::{
@@ -36,6 +38,21 @@ pub struct Copy {
     pub path: Option<PathBuf>,
     /// Cuándo se escribió, en segundos desde 1970.
     pub saved: i64,
+}
+
+impl Copy {
+    /// Cómo se cree que estaba el archivo de la presentación: como ahora, si no lo ha cambiado nadie
+    /// después de escribir la copia.
+    pub fn stamp(&self) -> Stamp {
+        let path = self.path.as_deref().unwrap_or(Path::new(""));
+        let saved = UNIX_EPOCH + Duration::from_secs(self.saved.max(0) as u64 + 1);
+        let modified = path.metadata().and_then(|m| m.modified());
+        // De la ruta vacía sale la marca de un archivo que no estaba.
+        Stamp::of(match modified {
+            Ok(modified) if modified > saved => Path::new(""),
+            _ => path,
+        })
+    }
 }
 
 fn folder() -> PathBuf {
@@ -271,6 +288,26 @@ mod tests {
         assert_eq!(list_in(&folder, &[]).len(), 1);
         assert!(list_in(&folder, &[7]).is_empty());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_after_the_copy_is_noticed() {
+        let path = std::env::temp_dir().join(format!("petal-cambiado-{}", std::process::id()));
+        std::fs::write(&path, "de otro").unwrap();
+        let modified = path.metadata().unwrap().modified().unwrap();
+        let now = modified.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let changed = |saved| {
+            let copy = Copy {
+                uid: 1,
+                path: Some(path.clone()),
+                saved,
+            };
+            copy.stamp().changed(&path)
+        };
+        assert!(changed(now - 60));
+        assert!(!changed(now));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!changed(now));
     }
 
     #[test]

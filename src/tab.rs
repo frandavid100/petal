@@ -10,7 +10,7 @@ use adw::prelude::*;
 use deckcraft_engine::model::{PhType, Presentation, ShapeId};
 use gtk::{gdk, gio, glib};
 use posy_ui::{
-    History, Search, Sidebar as Panel, View, Zoom,
+    FileWatch, History, Search, Sidebar as Panel, View, Zoom,
     history::Room,
     losses::LossesButton,
     search::{Act, Query},
@@ -49,6 +49,8 @@ pub struct Tab {
     /// Lo que se perdería al guardar encima de él. Nada mientras no se sepa.
     lost: RefCell<Option<Vec<String>>>,
     losses: LossesButton,
+    /// Avisa si otro programa cambia el archivo.
+    pub watch: FileWatch,
     pub panel: Rc<Panel>,
     pub reviewer: Reviewer,
     /// Aún enseña Inicio, porque no se ha escrito ni abierto nada.
@@ -290,6 +292,23 @@ impl Tab {
             let losses = LossesButton::new("win.save-as");
             header.pack_end(&losses.root);
 
+            let on_window = |f: fn(&Rc<Window>, Rc<Tab>)| {
+                let weak = weak.clone();
+                move || {
+                    if let Some(tab) = weak.upgrade()
+                        && let Some(window) = tab.window()
+                    {
+                        f(&window, tab);
+                    }
+                }
+            };
+            let dirty = weak.clone();
+            let watch = FileWatch::new(
+                move || dirty.upgrade().is_some_and(|tab| tab.is_dirty()),
+                on_window(Window::reload),
+                on_window(|window, tab| window.save_action(Some(tab), true)),
+            );
+
             let bars = ui::column(0);
             bars.append(&header);
             let bar = adw::TabBar::new();
@@ -300,6 +319,7 @@ impl Tab {
             toasts.set_child(Some(&paned));
             let content = adw::ToolbarView::new();
             content.add_top_bar(&bars);
+            content.add_top_bar(&watch.root);
             content.set_content(Some(&toasts));
             if let Some(bar) = toolbar.root() {
                 content.add_bottom_bar(bar);
@@ -483,6 +503,7 @@ impl Tab {
                 file_password: RefCell::default(),
                 lost: RefCell::default(),
                 losses,
+                watch,
                 panel,
                 reviewer: Reviewer::new(weak.clone()),
                 starting: Cell::new(true),
@@ -522,6 +543,7 @@ impl Tab {
         self.canvas.set_document(uid);
         self.repeat.clear();
         self.unlock(None);
+        self.watch.follow(None);
         engine::close(old);
         self.leave_start();
         self.reviewer.forget();

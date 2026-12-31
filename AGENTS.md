@@ -8,7 +8,7 @@
 - El motor no se toca salvo en `vendor/`; cada arreglo se anota en `patches/README.md` y se propone a sus autores (la propuesta la abre David).
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
 - Una sola sesión del motor para todas las pestañas (`engine.rs`). Dibujo fuera del hilo de la interfaz (`drawing.rs`).
-- `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos.
+- `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos; `--example play` da órdenes a un archivo y lo guarda.
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
 - Los Flatpak salen siempre para x86_64 y ARM (`aarch64`), probados los dos, y sobre una versión de GNOME con soporte: la misma en GitHub (`packaging/build-bundle.sh`) y en FlatPark. Es la política de Leaf, Stem y Petal.
@@ -18,6 +18,7 @@
 | Archivo | Qué hace |
 | --- | --- |
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
+| `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
 | `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
 | `recent.rs`, `theme.rs`, `preferences.rs` | Presentaciones recientes, tema claro u oscuro y lo que se recuerda |

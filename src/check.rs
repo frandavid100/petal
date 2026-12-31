@@ -12,6 +12,7 @@ use std::{
 
 use deckcraft_engine::model::{Presentation, ShapeKind};
 use gtk::{gio, glib, gsk, prelude::*};
+use posy_ui::Stamp;
 use serde_json::json;
 
 use crate::{
@@ -102,7 +103,10 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     tab.command("text.edit", json!({"id": shape["id"]}));
     tab.command("text.insert", json!({"text": MORE}));
     glib::timeout_future(Duration::from_secs(1)).await;
+    let saving = tab.watch.saving();
     files::save(uid, path.clone(), None).await?;
+    tab.watch.follow(Some((&path, Stamp::of(&path))));
+    drop(saving);
     let again = files::open_copy(path.clone(), None)
         .await
         .map_err(|e| format!("{e:?}"))?;
