@@ -157,7 +157,8 @@ def settled():
 
 def launch():
     global corner
-    run("open", "-a", APP, deck)
+    # `open` pasa el idioma de esta sesión; el Finder no, y Petal pregunta a macOS.
+    run("open", "-a", APP, deck, env={k: v for k, v in os.environ.items() if not k.startswith(("LANG", "LC_"))})
     wait(running)
     time.sleep(12)
     events(f"set frontmost of {process()} to true")

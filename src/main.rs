@@ -86,6 +86,10 @@ fn load_icons(display: &gdk::Display) {
 
 fn main() -> glib::ExitCode {
     platform::prepare();
+    if cfg!(target_os = "macos") && gtk::init().is_ok() {
+        // Al arrancar, GTK crea la barra de menús de macOS: ya tiene que saber traducirla.
+        platform::translate();
+    }
     glib::set_application_name("Petal");
     let app = adw::Application::builder()
         .application_id(APP_ID)
