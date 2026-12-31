@@ -72,9 +72,8 @@ pub fn workbook(c: &Chart) -> Option<(Vec<u8>, Vec<SeriesRefs>)> {
                 })
                 .collect()
         });
-        let cells = nums.unwrap_or_else(|| {
-            (0..c.categories.len()).map(|i| Some(c.category_label(i)).filter(|t| !t.is_empty()).map(Val::Text)).collect()
-        });
+        let cells =
+            nums.unwrap_or_else(|| (0..c.categories.len()).map(|i| Some(c.category_label(i)).filter(|t| !t.is_empty()).map(Val::Text)).collect());
         cols.push(Column { head: None, cells });
     }
     let mut refs = Vec::with_capacity(c.series.len());
@@ -83,7 +82,8 @@ pub fn workbook(c: &Chart) -> Option<(Vec<u8>, Vec<SeriesRefs>)> {
         let mut r = SeriesRefs::default();
         if xy {
             // What the chart writes for a series without its own x values or sizes.
-            let xs: Vec<Option<f64>> = if s.x_values.is_empty() { (1..=s.values.len()).map(|v| Some(v as f64)).collect() } else { s.x_values.clone() };
+            let xs: Vec<Option<f64>> =
+                if s.x_values.is_empty() { (1..=s.values.len()).map(|v| Some(v as f64)).collect() } else { s.x_values.clone() };
             r.categories = Some(range(cols.len(), xs.len()));
             cols.push(Column { head: None, cells: num(&xs, cat) });
         } else {
