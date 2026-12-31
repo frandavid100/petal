@@ -18,11 +18,15 @@ const NOTES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"
 
 /// A deck with one notes slide, its notes replaced by [`NOTES_XML`].
 fn deck() -> Vec<u8> {
+    deck_with_notes(NOTES_XML)
+}
+
+fn deck_with_notes(xml: &str) -> Vec<u8> {
     let mut p = common::deck();
     Arc::make_mut(&mut p.slides[0]).notes = TextBody::from_text("placeholder");
     let bytes = export(&p);
     assert!(part(&bytes, NOTES).contains("placeholder"), "the export has no {NOTES}");
-    rewrite(&bytes, |name, data| Some(if name == NOTES { NOTES_XML.as_bytes().to_vec() } else { data.to_vec() }), &[])
+    rewrite(&bytes, |name, data| Some(if name == NOTES { xml.as_bytes().to_vec() } else { data.to_vec() }), &[])
 }
 
 fn assert_formatted(notes: &TextBody) {
@@ -153,4 +157,22 @@ fn a_notes_box_takes_the_outline_of_the_notes_master() {
     );
     let saved = part(&export(&import(&src)), NOTES);
     assert!(saved.contains(r#"prst="ellipse""#), "{saved}");
+}
+
+/// A shape whose id can't be kept gets one that no other shape of the page has, so what is joined to
+/// it stays joined.
+#[test]
+fn a_connector_on_the_notes_page_stays_on_its_shape() {
+    let sp = |id: u32, name: &str| format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#);
+    // As many as it takes to have the id a new shape would get.
+    let last = import(&deck()).next_id + 20;
+    let boxes: String = (5..last).map(|id| sp(id, "Box")).collect();
+    let line = r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="4" name="Line"/><p:cNvCxnSpPr><a:stCxn id="1073741824" idx="1"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp>"#;
+    let page = NOTES_XML.replace("</p:spTree>", &format!("{boxes}{}{line}</p:spTree>", sp(1_073_741_824, "Joined")));
+    let p = import(&deck_with_notes(&page));
+    let shapes = &p.slides[0].notes_page.as_ref().unwrap().shapes;
+    let joined = shapes.iter().find(|s| s.name == "Joined").unwrap().id;
+    assert_eq!(shapes.iter().filter(|s| s.id == joined).count(), 1);
+    let craft_pptx::ShapeKind::Connector { start, .. } = shapes.last().unwrap().kind else { panic!("the line") };
+    assert_eq!(start.unwrap().0, joined);
 }

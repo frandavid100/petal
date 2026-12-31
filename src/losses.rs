@@ -177,7 +177,13 @@ fn count(bytes: &[u8]) -> Option<Parts> {
         if name.starts_with("_xmlsignatures/") && name.ends_with(".xml") {
             *parts.entry(Part::Signatures).or_default() += 1;
         }
-        let looked = ["ppt/slides/", "ppt/comments/", "ppt/presentation.xml"];
+        let looked = [
+            "ppt/slides/",
+            "ppt/slidelayouts/",
+            "ppt/slidemasters/",
+            "ppt/comments/",
+            "ppt/presentation.xml",
+        ];
         if looked.iter().any(|at| name.starts_with(at)) {
             let mut xml = String::new();
             if entry.take(LARGEST_PART).read_to_string(&mut xml).is_err() {
@@ -214,9 +220,15 @@ fn relations(xml: &str) -> Targets {
     targets
 }
 
+/// Lo que hay dentro de este elemento no se ve.
+fn unseen(name: &[u8]) -> bool {
+    matches!(name, b"Fallback" | b"hiddenFill")
+}
+
 fn add(xml: &str, targets: &Targets, parts: &mut Parts) {
     let mut reader = quick_xml::Reader::from_str(xml);
-    // Lo que va en `mc:Fallback` repite, para programas antiguos, lo que ya se ha contado.
+    // Lo que va en `mc:Fallback` repite, para programas antiguos, lo que ya se ha contado, y
+    // `a14:hiddenFill` es un relleno que se quitó.
     let mut repeated = 0;
     // El mismo enlace en tramos seguidos se guarda en uno solo.
     let mut links = BTreeSet::new();
@@ -235,8 +247,8 @@ fn add(xml: &str, targets: &Targets, parts: &mut Parts) {
                     *count -= 1;
                 }
             }
-            Ok(Event::Start(e)) if e.local_name().as_ref() == b"Fallback" => repeated += 1,
-            Ok(Event::End(e)) if e.local_name().as_ref() == b"Fallback" => repeated -= 1,
+            Ok(Event::Start(e)) if unseen(e.local_name().as_ref()) => repeated += 1,
+            Ok(Event::End(e)) if unseen(e.local_name().as_ref()) => repeated -= 1,
             Ok(Event::Empty(e)) if e.local_name().as_ref() == b"transition" => {}
             Ok(Event::Start(e) | Event::Empty(e)) if repeated == 0 => {
                 let part = Part::of(&e);

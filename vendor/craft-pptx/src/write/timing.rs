@@ -3,7 +3,7 @@
 mod kept;
 
 use crate::anim::{AnimClass, AnimStart, Animation, BuildRole, TextBuild, Transition, build_filled, paragraph_build_roles};
-use crate::{Shape, ShapeId, ShapeKind, Slide};
+use crate::{KeptTiming, Shape, ShapeId, ShapeKind};
 
 use super::shapes::IdMap;
 use super::{Exp, Out};
@@ -642,7 +642,15 @@ fn shape_index<'a>(shapes: &'a [Shape], depth: usize, out: &mut std::collections
 }
 
 /// Write `p:timing` for a slide's animations.
-pub fn timing(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Slide, idmap: &IdMap) {
+/// What plays on a slide, a layout or a master.
+#[derive(Clone, Copy)]
+pub struct Played<'a> {
+    pub animations: &'a [Animation],
+    pub shapes: &'a [Shape],
+    pub timing: Option<&'a KeptTiming>,
+}
+
+pub fn timing(w: &mut Writer, x: &mut Exp, o: &mut Out, s: Played, idmap: &IdMap) {
     let Some(mut tree) = tree(x, o, s, idmap) else { return };
     let mut newer = vec![];
     kept::newer(&tree, 0, &mut newer);
@@ -672,9 +680,9 @@ pub fn timing(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Slide, idmap: &IdMap
 
 /// The timing tree of a slide: the one it was read with where the animations still match it, and a
 /// new one for the rest.
-fn tree(x: &mut Exp, o: &mut Out, s: &Slide, idmap: &IdMap) -> Option<El> {
-    let (anims, shapes) = (&s.animations, &s.shapes);
-    let mut kept = s.timing.as_ref().and_then(|k| kept::Kept::open(k, x, o, idmap));
+fn tree(x: &mut Exp, o: &mut Out, s: Played, idmap: &IdMap) -> Option<El> {
+    let (anims, shapes) = (s.animations, s.shapes);
+    let mut kept = s.timing.and_then(|k| kept::Kept::open(k, x, o, idmap));
     let mut grp_count: std::collections::HashMap<u32, u32> = Default::default();
     let mut all: Vec<Eff> = vec![];
     let mut bld: Vec<(u32, u32, bool)> = vec![];

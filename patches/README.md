@@ -59,6 +59,18 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | espera a deckcraft 255 y 2828 | En los gráficos: colores automáticos, degradados, eje de valores invertido y tamaño del título | deckcraft |
 | `fix/text-shown-limit` | El texto que se dibuja: medio millón de letras por diapositiva como mucho, para que un archivo pequeño con un texto sin fin no bloquee la app. No cambia lo que se guarda | deckcraft |
 | por añadir a `fix/compare-pptx` | Comparar: los saltos de línea del XML de un gráfico no son un cambio | deckcraft |
+| ya en sus ramas: craft-libs 12933, 12938, 12957, 12958 y 12981; deckcraft 3365, 3381, 3395 y 3396 | Lo que pidieron los revisores el 31/12: números de las páginas de notas, tinta girada, aviso de un SmartArt cortado, bordes dobles, áreas sin valor y comparar por lo que apuntan los enlaces | craft-libs y deckcraft |
+| `fix/ppt-drawing` (varias) | Las presentaciones de PowerPoint 97 a 2003: rellenos y contornos que no tenían, tamaños y colores del texto, dibujos libres, bocadillos y flechas con su forma, WordArt, numeración, texto girado, enlaces, retoques de imágenes, pie y fondo del patrón | deckcraft |
+| `fix/pptx-legacy-diagrams` | Los organigramas y diagramas de PowerPoint 2003 dentro de un .pptx: salían en blanco y su dibujo se perdía al guardar | craft-libs |
+| `fix/theme-override` | Los colores propios de una diapositiva o un diseño (`themeOverride`), que ni se usaban ni se guardaban | craft-libs y deckcraft |
+| `fix/picture-layer` | Las imágenes retocadas en PowerPoint: el original y lo que se les hizo (nitidez, color, fondo quitado) | craft-libs y deckcraft |
+| `fix/master-behaviour` | Las animaciones, la transición y los ajustes de pie de los patrones y los diseños | craft-libs y deckcraft |
+| `fix/presentation-settings` | Los ajustes de la presentación que no se usan | craft-libs y deckcraft |
+| `fix/kept-objects` | Los enlaces que no se siguen, los SmartArt con enlaces a diapositivas, los zooms de sección y de diapositiva, los bloqueos de un objeto y los gráficos de embudo | craft-libs y deckcraft |
+| `fix/empty-theme-font` | La fuente sin nombre de un tema, que pasaba a ser Arial | craft-libs |
+| `fix/loose-placeholder` | Los marcadores que no están en su diseño: su sitio es el del patrón | deckcraft |
+| `fix/damaged-pictures` | Las imágenes PNG y JPEG dañadas que PowerPoint sí enseña | deckcraft |
+| `fix/frame-size` | Los objetos incrustados no giran ni se voltean, y las flechas no llevan texto: el archivo no puede guardarlo | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
@@ -90,5 +102,8 @@ todos aceptados, borra `vendor` y sus `[patch]` y vuelve a apuntar a storytold/d
 - La posición del texto en el dibujo de algún SmartArt y el espaciado de algún texto que se ajusta solo.
 - Las iniciales y la fecha de un comentario que no las tenía.
 - Los sonidos WAV incrustados a la manera antigua pasan a guardarse como los de ahora.
+- El nombre del sonido de una transición, y las miniaturas y los datos de impresora del archivo.
+- Las imágenes PICT de Mac de los .ppt, que no se ven.
 
-Con las 1.215 presentaciones de prueba, `src/losses.rs` no encuentra nada que se pierda.
+Con las 5.359 presentaciones .pptx de prueba, `src/losses.rs` solo encuentra pérdidas en 13: macros,
+firmas y archivos hechos a propósito para probar otros programas. Las 2.103 .ppt se abren y se guardan.
