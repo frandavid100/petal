@@ -10,14 +10,28 @@ La tienda firma gratis los paquetes MSIX, así que Windows no avisa al instalarl
 - Las versiones de la tienda son cuatro números que siempre suben: alpha.3-windows.1 es 1.0.31.0 y beta.1-windows.1, 1.0.10011.0. Falta la regla de la versión final.
 - Preferencias y copias de recuperación van a la carpeta del paquete (`%LOCALAPPDATA%\Packages\…\LocalCache`), y Windows las borra al desinstalar. Las presentaciones no se tocan.
 
-## Al enviarla
+## El envío, paso a paso
 
-- **Motivo de `runFullTrust`**: "Petal is a desktop presentation editor built with GTK. It is a Win32 program and needs full trust to run and to open and save the presentations the user chooses."
-- **Privacidad**: https://github.com/frandavid100/petal/blob/main/docs/PRIVACY.md (obligatoria aunque no recoja nada).
-- **Licencia**: GPL-3.0-or-later. En los términos de licencia adicionales, https://github.com/frandavid100/petal/blob/main/LICENSE, para que valga en lugar de la de Microsoft.
-- **Web**: https://frandavid100.github.io/posy/petal.html. **Contacto**: https://github.com/frandavid100/petal/issues
-- **Categoría**: Productividad. **Precio**: gratis.
-- Las normas piden un programa que funcione por completo (10.1.2) y una ficha que cuente sus límites (10.1.1). La tienda no tiene etiqueta de versión de prueba: mientras sea beta, lo dice la descripción.
+Lo hace David en [Partner Center](https://aka.ms/submitwindowsapp): «Petal Presentations» y empezar un envío. Las pantallas van en este orden; lo que no sale aquí se deja como está.
+
+1. **Pricing and availability**: todos los mercados y precio gratis.
+2. **Properties**
+   - **Category**: Productividad.
+   - **Privacy policy URL**: https://github.com/frandavid100/petal/blob/main/docs/PRIVACY.md (obligatoria aunque no recoja nada).
+   - **Website**: https://frandavid100.github.io/posy/petal.html
+   - **Support contact info**: https://github.com/frandavid100/petal/issues
+3. **Age ratings**: es una aplicación de productividad. No tiene violencia, sexo, drogas, apuestas ni compras, los usuarios no hablan entre sí y no comparte la ubicación ni datos personales.
+4. **Packages**: el archivo `.msix`. La tienda lo firma. Solo para escritorio de Windows 10 y 11.
+5. **Store listings**: en español y en inglés, con los textos de abajo y las cuatro capturas de cada idioma, en orden. Como **Store logo** de 300 × 300, `icono-300.png`.
+   - **Additional license terms**: https://github.com/frandavid100/petal/blob/main/LICENSE, para que valga la GPL-3.0-or-later en lugar de la licencia de Microsoft.
+   - **Copyright and trademark info**: David Prieto. GPL-3.0-or-later.
+6. **Submission options**
+   - **Restricted capabilities**, motivo de `runFullTrust`: "Petal is a desktop presentation editor built with GTK. It is a Win32 program and needs full trust to run and to open and save the presentations the user chooses."
+   - **Notes for certification**: "Petal needs no account and no Internet connection. To try it, start it, write on the first slide, save with Ctrl+S and present with F5. It is a beta, as the description says."
+
+Normas que afectan a la ficha:
+
+- El programa tiene que funcionar por completo (10.1.2) y la ficha, contar sus límites (10.1.1). La tienda no tiene etiqueta de versión de prueba: mientras sea beta, lo dice la descripción.
 - El nombre tiene que ser único y no puede llevar texto publicitario ni palabras clave de más (10.1.1). Los términos de búsqueda son siete como mucho y sin nombres de productos ajenos (10.1.3): «PowerPoint» solo va en la descripción.
 
 ## Ficha en español
