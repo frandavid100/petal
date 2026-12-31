@@ -36,3 +36,15 @@ flatpak build-export flatpak-repo "$work" alpha
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
   flatpak-repo "dist/$name-$(uname -m).flatpak" "$id" alpha
 (cd dist && sha256sum -- * > SHA256SUMS)
+
+# El mismo, para probarlo sin quitar la versión publicada: otro identificador, nombre e icono.
+devel=$work-devel
+cp -a "$work" "$devel"
+rm -rf "$devel/export"
+python3 packaging/devel.py "$devel/files/share"
+sed -i "s/^name=.*/name=$id.Devel/" "$devel/metadata"
+flatpak build-finish "$devel"
+mkdir -p dist-devel
+flatpak build-export flatpak-repo "$devel" devel
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+  flatpak-repo "dist-devel/Petal-prueba-$version-$(uname -m).flatpak" "$id.Devel" devel

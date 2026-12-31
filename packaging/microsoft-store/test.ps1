@@ -29,6 +29,8 @@ Add-AppxPackage $signed
 $installed = Get-AppxPackage $info.identityName
 if (!$installed) { throw 'El paquete no está instalado' }
 $family = $installed.PackageFamilyName
+# Windows la calcula con el nombre y el editor: si coincide con la de Partner Center, están bien copiados.
+if ($family -cne $info.familyName) { throw "La familia es $family, y en Partner Center, $($info.familyName)" }
 $app = "$family!Petal"
 $program = Join-Path $installed.InstallLocation 'bin\petal.exe'
 $private = Join-Path $env:LOCALAPPDATA "Packages\$family\LocalCache\Local\petal"

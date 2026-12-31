@@ -161,11 +161,15 @@ impl Sidebar {
     }
 
     fn reveal(&self, row: &gtk::ListBoxRow) {
-        let list = self.list.downgrade();
         let row = row.downgrade();
-        glib::idle_add_local_once(move || {
-            let (Some(list), Some(row)) = (list.upgrade(), row.upgrade()) else {
-                return;
+        let placed = Cell::new(false);
+        self.list.add_tick_callback(move |list, _| {
+            // Una fila nueva no tiene sitio hasta que pasa un dibujo.
+            if !placed.replace(true) {
+                return glib::ControlFlow::Continue;
+            }
+            let Some(row) = row.upgrade() else {
+                return glib::ControlFlow::Break;
             };
             // La lista está dentro del panel, que es quien la desplaza, debajo de su selector.
             let scroll = list
@@ -179,6 +183,7 @@ impl Sidebar {
                     .vadjustment()
                     .clamp_page(f64::from(at.y()), f64::from(at.y() + at.height()));
             }
+            glib::ControlFlow::Break
         });
     }
 
@@ -406,6 +411,7 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
         picture.set_size_request(120, (120.0 * ratio) as i32);
         picture.set_content_fit(gtk::ContentFit::Fill);
         picture.add_css_class("slide-thumbnail");
+        picture.set_overflow(gtk::Overflow::Hidden);
         picture.set_halign(gtk::Align::Center);
         let label = gtk::Label::new(Some(crate::layout_name(&layout.name)));
         label.add_css_class("caption");

@@ -50,6 +50,12 @@ jobs:
           flatpak --user install -y --noninteractive dist/*.flatpak
           pip install --break-system-packages python-pptx msoffcrypto-tool
           xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash packaging/smoke-test.sh
+      - name: Usar a la vez el Flatpak de prueba
+        env:
+          VER_CAPTURA: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: |
+          flatpak --user install -y --noninteractive dist-devel/*.flatpak
+          xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash packaging/test-devel.sh
       - name: Vídeos y sonidos en el Flatpak
         run: |
           bash packaging/samples.sh muestras
@@ -59,6 +65,10 @@ jobs:
         with:
           name: petal-flatpak-${{ matrix.arch }}
           path: dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: petal-prueba-${{ matrix.arch }}
+          path: dist-devel/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -68,6 +68,8 @@ pub fn enabled(uid: u64, command: &str) -> bool {
         match command.split('.').next() {
             Some("table") => kinds.any(|k| matches!(k, ShapeKind::Table(_))),
             Some("picture") => kinds.any(|k| matches!(k, ShapeKind::Picture { .. })),
+            // No tienen relleno ni borde suyos: se verían en pantalla y no se guardarían.
+            _ if matches!(command, "shape.fill" | "shape.line") => !kinds.any(holds_foreign),
             _ => true,
         }
     });
@@ -77,6 +79,15 @@ pub fn enabled(uid: u64, command: &str) -> bool {
     with(uid, |s| {
         deckcraft_engine::find_command(command).is_some_and(|c| (c.enabled)(s).is_ok())
     })
+}
+
+/// ¿Es, o contiene, una tabla, un gráfico o un objeto incrustado?
+fn holds_foreign(kind: &ShapeKind) -> bool {
+    match kind {
+        ShapeKind::Table(_) | ShapeKind::Chart(_) | ShapeKind::Opaque { .. } => true,
+        ShapeKind::Group { children, .. } => children.iter().any(|s| holds_foreign(&s.kind)),
+        _ => false,
+    }
 }
 
 pub fn close(uid: u64) {

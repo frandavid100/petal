@@ -80,15 +80,32 @@ fn fit(shape: &mut Shape, frame: Xfrm) {
                 new.y += (frame.h - new.h) / 2.0;
             }
         }
+        ShapeKind::Chart(_) => new = upright(frame),
         ShapeKind::Table(table) => {
+            new = upright(frame);
             for column in &mut table.cols {
-                *column *= frame.w / old.w;
+                *column *= new.w / old.w;
             }
             new.h = old.h;
         }
         _ => {}
     }
     shape.xfrm = Some(new);
+}
+
+/// Las tablas y los gráficos no se pueden girar: el hueco que ocupa el marcador en la diapositiva.
+fn upright(frame: Xfrm) -> Xfrm {
+    let (mut w, mut h) = (frame.w, frame.h);
+    if (45.0..135.0).contains(&frame.rot.rem_euclid(180.0)) {
+        (w, h) = (h, w);
+    }
+    Xfrm {
+        x: frame.x + (frame.w - w) / 2.0,
+        y: frame.y + (frame.h - h) / 2.0,
+        w,
+        h,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -139,5 +156,30 @@ mod tests {
         assert!((place.w - place.h).abs() < 0.01 && (place.h - frame.h).abs() < 0.01);
         assert!((place.x + place.w / 2.0 - frame.x - frame.w / 2.0).abs() < 0.01);
         assert_eq!(shapes[1].ph_type(), Some(PhType::Obj));
+    }
+
+    /// Hay diseños con un marcador de lado, para texto vertical.
+    #[test]
+    fn a_table_is_never_rotated() {
+        let frame = Xfrm {
+            x: 100.0,
+            y: 50.0,
+            w: 300.0,
+            h: 100.0,
+            rot: 90.0,
+            flip_h: true,
+            ..Default::default()
+        };
+        let place = upright(frame);
+        assert_eq!(
+            (place.x, place.y, place.w, place.h),
+            (200.0, -50.0, 100.0, 300.0)
+        );
+        assert!(place.rot == 0.0 && !place.flip_h);
+        let place = upright(Xfrm {
+            rot: 180.0,
+            ..frame
+        });
+        assert_eq!((place.x, place.w, place.rot), (100.0, 300.0, 0.0));
     }
 }
