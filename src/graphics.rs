@@ -43,13 +43,23 @@ pub fn choose() {
     unsafe {
         std::env::set_var("GSK_RENDERER", "cairo");
         std::env::set_var(name, value);
-        // Redibujando solo una parte, GTK así se come las sombras de lo que queda al lado, como
-        // la de la cabecera. Con la ventana entera sigue gastando mucho menos que con OpenGL.
-        if !set("GSK_DEBUG") {
-            std::env::set_var("GSK_DEBUG", "full-redraw");
-        }
     }
 }
+
+/// El estilo cuando dibuja GTK por sí mismo. Al redibujar solo lo que hay bajo una sombra, sin tocar
+/// lo que la echa, GTK no la pinta (`gsk_outset_shadow_node_draw`). Aquí las barras llevan la línea
+/// dentro, como en Stem, y las miniaturas un contorno, que no es una sombra. Redibujar siempre la
+/// ventana entera (`GSK_DEBUG=full-redraw`) también lo arregla, pero gasta más.
+pub const STYLE: &str = "
+toolbarview > .top-bar.raised { box-shadow: inset 0 -1px @headerbar_shade_color; }
+toolbarview > .bottom-bar.raised { box-shadow: inset 0 1px @headerbar_shade_color; }
+.slide-thumbnail, .posy-thumbnail {
+  box-shadow: none;
+  outline: 1px solid alpha(black, 0.15);
+  outline-offset: 0;
+}
+.slides > row:selected .slide-thumbnail { box-shadow: none; outline: 3px solid @accent_bg_color; }
+";
 
 /// ¿Ofrece el sistema una tarjeta gráfica, en `dev` (`/dev`) y `sys` (`/sys`)? Sin ella, OpenGL
 /// se calcula en el procesador: solo cargarlo ocupa más de 80 MB.
