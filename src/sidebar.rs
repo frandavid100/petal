@@ -161,11 +161,15 @@ impl Sidebar {
     }
 
     fn reveal(&self, row: &gtk::ListBoxRow) {
-        let list = self.list.downgrade();
         let row = row.downgrade();
-        glib::idle_add_local_once(move || {
-            let (Some(list), Some(row)) = (list.upgrade(), row.upgrade()) else {
-                return;
+        let placed = Cell::new(false);
+        self.list.add_tick_callback(move |list, _| {
+            // Una fila nueva no tiene sitio hasta que pasa un dibujo.
+            if !placed.replace(true) {
+                return glib::ControlFlow::Continue;
+            }
+            let Some(row) = row.upgrade() else {
+                return glib::ControlFlow::Break;
             };
             // La lista está dentro del panel, que es quien la desplaza, debajo de su selector.
             let scroll = list
@@ -179,6 +183,7 @@ impl Sidebar {
                     .vadjustment()
                     .clamp_page(f64::from(at.y()), f64::from(at.y() + at.height()));
             }
+            glib::ControlFlow::Break
         });
     }
 

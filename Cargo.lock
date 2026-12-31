@@ -2823,10 +2823,12 @@ dependencies = [
 [[package]]
 name = "posy-ui"
 version = "0.1.0"
-source = "git+https://github.com/frandavid100/posy-ui?rev=ff2e31c794539aefaf09e877bde4dd74fa4c5e2f#ff2e31c794539aefaf09e877bde4dd74fa4c5e2f"
+source = "git+https://github.com/frandavid100/posy-ui?rev=f30a843f7f09355400be7083359fb4e47b94afa9#f30a843f7f09355400be7083359fb4e47b94afa9"
 dependencies = [
  "gtk4",
  "libadwaita",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]

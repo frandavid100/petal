@@ -1,11 +1,18 @@
-//! Presentaciones recientes, en la lista de GTK de cada persona.
-use gtk::{gio, prelude::*};
-use std::path::Path;
+//! Presentaciones recientes, en la lista de GTK de cada persona, y sus miniaturas.
+use gtk::{gio, glib, prelude::*};
+use posy_ui::thumbnails;
+use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
 
-use crate::t;
+use crate::{
+    drawing::{self, Lane},
+    engine, t,
+    tab::Tab,
+};
 
-const APP_NAME: &str = "Petal";
+pub const APP_NAME: &str = "Petal";
 const LIMIT: usize = 10;
+/// El doble del ancho con que se ven.
+const THUMBNAIL: f64 = 336.0;
 
 thread_local! {
     // Todas las ventanas muestran la misma lista: comparten un solo menú.
@@ -20,6 +27,8 @@ thread_local! {
         fill(&menu);
         menu
     };
+    /// La última vez que se pidió la miniatura de cada archivo: solo vale esa.
+    static ASKED: RefCell<HashMap<glib::GString, u32>> = RefCell::default();
 }
 
 pub fn menu() -> gio::Menu {
@@ -76,16 +85,40 @@ fn fill(menu: &gio::Menu) {
     }
 }
 
-pub fn remember(path: &Path) {
+/// Apunta el archivo de `tab`, recién abierto o guardado, y guarda la miniatura de su primera
+/// diapositiva. Si tiene contraseña no guarda ninguna, y borra la que hubiera.
+pub fn remember(path: &Path, tab: &Rc<Tab>) {
     let (kind, _) = gio::content_type_guess(Some(path), None::<&[u8]>);
     let kind =
         gio::content_type_get_mime_type(&kind).unwrap_or_else(|| "application/octet-stream".into());
     let data = gtk::RecentData::new(None, None, &kind, APP_NAME, "petal %u", &[], false);
-    gtk::RecentManager::default().add_full(&gio::File::for_path(path).uri(), &data);
+    let uri = gio::File::for_path(path).uri();
+    gtk::RecentManager::default().add_full(&uri, &data);
+    let turn = ASKED.with_borrow_mut(|asked| {
+        let turn = asked.entry(uri.clone()).or_default();
+        *turn += 1;
+        *turn
+    });
+    if tab.file_password.borrow().is_some() {
+        thumbnails::keep(APP_NAME, &uri, None);
+        return;
+    }
+    let doc = engine::read(tab.uid.get(), |d| d.doc.clone()).filter(|d| !d.slides.is_empty());
+    let Some(doc) = doc else { return };
+    glib::spawn_future_local(async move {
+        let job = move || drawing::thumbnail(&doc, 0, THUMBNAIL);
+        let image = drawing::run(Lane::Thumbnails, job).await;
+        // Mientras se dibujaba se ha podido guardar otra vez, ya con contraseña.
+        let last = ASKED.with_borrow(|asked| asked.get(&uri) == Some(&turn));
+        if last && let Some(image) = image.and_then(drawing::texture) {
+            thumbnails::keep(APP_NAME, &uri, Some(image.upcast_ref()));
+        }
+    });
 }
 
 pub fn clear() {
     for item in own() {
         let _ = gtk::RecentManager::default().remove_item(&item.uri());
     }
+    thumbnails::clean(APP_NAME);
 }
