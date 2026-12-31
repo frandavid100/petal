@@ -156,15 +156,17 @@ pub fn blip_fill(src: &mut dyn Source, bf: &El) -> Option<PictureFill> {
     let media = media?;
     let mut pf = PictureFill { media, upright: !bf.attr_local("rotWithShape").and_then(value::to_bool).unwrap_or(true), ..Default::default() };
     if let Some(layer) = blip.and_then(|b| b.child(Local("extLst"))).and_then(|x| x.find(Local("imgLayer")))
-        && let Some(effect) = layer
-            .elements()
-            .filter(|e| e.local() == "imgEffect")
-            .flat_map(|e| e.elements())
-            .map(|e| e.local().to_string())
-            .find(|n| n.starts_with("artistic"))
         && let Some(original) = media_ref(src, layer)
     {
-        pf.artistic = Some(crate::style::Artistic { effect, original });
+        let steps: Vec<&El> = layer.elements().filter(|e| e.is(Local("imgEffect"))).collect();
+        let artistic = steps.iter().flat_map(|e| e.elements()).map(|e| e.local().to_string()).find(|n| n.starts_with("artistic"));
+        pf.artistic = artistic.map(|effect| crate::style::Artistic { effect, original });
+        let effects: String = steps.iter().map(|e| src.keep_inner(e)).collect();
+        // The writer declares it once, around them all.
+        let effects = effects.replace(&format!(" xmlns:a14=\"{}\"", crate::ns::NS_A14), "");
+        if crate::write::valid_effects(&effects).is_some() {
+            pf.layer = Some(Box::new(crate::style::PictureLayer { original, made: media, effects }));
+        }
     }
     pf.svg = blip.and_then(|b| b.child(Local("extLst"))).and_then(|extensions| {
         extensions
@@ -512,6 +514,17 @@ pub fn ppr(src: &mut dyn Source, p: &El) -> (Option<u8>, ParaProps, Option<RunPr
     (lvl, pp, def)
 }
 
+/// An action we don't run. Nothing when it needs a part of the package, which we would not keep.
+fn other_action(action: &str, rid: &str, rel: Option<crate::part::Rel>) -> Option<Action> {
+    const MAX_ACTION: usize = 4096;
+    let target = match rel {
+        Some(r) if r.external => r.target,
+        None if rid.is_empty() => String::new(),
+        _ => return None,
+    };
+    (action.len() <= MAX_ACTION).then(|| Action::Other { action: action.to_string(), target })
+}
+
 pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
     let rid = h.attr_local("r:id").unwrap_or("");
     let rel = src.rel(rid);
@@ -524,7 +537,7 @@ pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
             "lastslide" => Action::LastSlide,
             "endshow" => Action::EndShow,
             "lastslideviewed" => Action::LastViewed,
-            _ => return None,
+            _ => other_action(action, rid, rel)?,
         }
     } else if action.starts_with("ppaction://hlinksldjump") {
         let slide = rel.as_ref().and_then(|r| src.slide(&r.target))?;
@@ -552,7 +565,7 @@ pub fn hyperlink(src: &mut dyn Source, h: &El) -> Option<Hyperlink> {
             Action::Url { url: r.target }
         }
     } else {
-        return None;
+        other_action(action, rid, rel)?
     };
     Some(Hyperlink {
         action: a,
@@ -572,7 +585,7 @@ fn typeface(e: &El) -> Option<String> {
 
 pub fn rpr(src: &mut dyn Source, r: &El) -> RunProps {
     let mut p = RunProps {
-        lang: r.attr_local("lang").map(String::from),
+        lang: r.attr_local("lang").map(|lang| lang.chars().take(256).collect()),
         alt_lang: r.attr_local("altLang").map(|lang| lang.chars().take(256).collect()),
         size: r.attr_local("sz").and_then(value::to_f64).map(|s| (s / 100.0).clamp(1.0, 4000.0)),
         bold: r.attr_local("b").and_then(value::to_bool),

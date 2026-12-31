@@ -2,6 +2,7 @@
 
 pub(crate) mod chart;
 mod diagram;
+mod legacy;
 mod shapes;
 pub(crate) mod timing;
 
@@ -37,6 +38,8 @@ pub struct Imp<'a> {
     pub table_style_ids: Vec<String>,
     /// Per legacy VML drawing part: shape id → preview picture part (see `shapes::vml_preview`).
     pub vml_previews: HashMap<String, HashMap<String, String>>,
+    /// The part with the fonts of the texts of diagrams of PowerPoint 2003 and before.
+    pub old_text_info: Option<craft_opc::Rel>,
     /// Aggregate byte count of retained chart sidecars across the presentation.
     pub kept_sidecar_bytes: usize,
     /// Data slots of the charts decoded so far (see `MAX_PRESENTATION_CHART_POINTS`).
@@ -84,6 +87,7 @@ impl<'a> Imp<'a> {
             custom_show_names: HashMap::new(),
             table_style_ids: Vec::new(),
             vml_previews: HashMap::new(),
+            old_text_info: None,
             kept_sidecar_bytes: 0,
             chart_points: 0,
             chart_points_cap,
@@ -384,7 +388,7 @@ fn load(pkg: &Package, name: &str) -> Option<Doc> {
     // understood), so the shape reader can keep it and its fallback picture.
     xmlx::resolve_mc_keeping(&mut d.root, &|ac| {
         let picture = ac.child(Local("Fallback")).is_some_and(|f| f.child(Local("pic")).is_some());
-        ac.children(Local("Choice")).any(|ch| choice_has_content(ch, &rels, picture))
+        ac.children(Local("Choice")).any(|ch| choice_has_content(ch, &rels, picture) || (picture && shapes::is_zoom(ch)))
     });
     Some(d)
 }
@@ -500,6 +504,7 @@ fn import_report_with_chart_points(
     let (docs, max_id) = load_part_docs(&pkg, &master_paths, &slide_entries);
 
     let mut imp = Imp::new(&pkg, defaults, max_id.max(1), chart_points_cap);
+    imp.old_text_info = pres_part.rels.first("legacyDocTextInfo").filter(|r| !r.external).cloned();
     // Slide ids first so hyperlinks anywhere can point at slides.
     let slide_ids = register_slides(&mut imp, &docs, &slide_entries, &mut lost_slides);
     read_custom_show_names(&mut imp, pres_el);
@@ -524,6 +529,9 @@ fn import_report_with_chart_points(
     default_text_anchor(&mut p);
     p.header_footer = header_footer(&p);
     p.embedded_fonts = read_embedded_fonts(&mut imp, &pres_part, pres_el);
+    if imp.drawn.cut() {
+        imp.warn("some SmartArt or text over a chart is too large to show in full; a save keeps all of it".into());
+    }
     p.media = std::mem::take(&mut imp.media);
     p.next_id = imp.next;
     p.fix_next_id();
@@ -642,6 +650,7 @@ fn read_presentation_settings(imp: &mut Imp, p: &mut Presentation, pres_part: &P
     }
     p.first_slide_number = pres_el.attr_local("firstSlideNum").and_then(value::to_u32_lossy).unwrap_or(1).min(9999);
     p.save_subset_fonts = pres_el.attr_local("saveSubsetFonts").and_then(value::to_bool).unwrap_or(false);
+    p.settings = SETTINGS.iter().filter_map(|k| Some((k.to_string(), pres_el.attr_local(k)?.to_string()))).collect();
     if let Some(dts) = pres_el.child(Local("defaultTextStyle")) {
         p.default_text_style = dml::list_style(&mut Src(imp, pres_part), dts);
     }
@@ -719,6 +728,18 @@ fn slide_notes(imp: &mut Imp, part: &Part, owned: &mut HashSet<String>) -> Optio
     let np = Part::new(pkg, &n.target, &nd);
     Some(read_notes(imp, &np, &nd.root))
 }
+
+/// The attributes of `p:presentation` that are kept as they are: see [`Presentation::settings`].
+pub(crate) const SETTINGS: [&str; 8] = [
+    "serverZoom",
+    "showSpecialPlsOnTitleSld",
+    "rtl",
+    "removePersonalInfoOnSave",
+    "compatMode",
+    "strictFirstAndLastChars",
+    "autoCompressPictures",
+    "bookmarkIdSeed",
+];
 
 /// Comments. A modern part and the legacy part can describe the same threads (PowerPoint
 /// writes both): the modern one wins, its flattened legacy copy is skipped.
@@ -1189,14 +1210,15 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
     if let Some(cm) = root.child(Local("clrMap")) {
         m.color_map = color_map(cm);
     }
+    let mut ctx = shapes::IdCtx::default();
     if let Some(csld) = root.child(Local("cSld")) {
         m.name = csld.attr_local("name").unwrap_or("").to_string();
         m.background = background(imp, &part, csld);
         if let Some(tree) = csld.child(Local("spTree")) {
-            let mut ctx = shapes::IdCtx::default();
             m.shapes = shapes::sp_tree(imp, &part, &mut ctx, tree, 0);
         }
     }
+    (m.transition, m.animations, m.timing, m.header_footer) = behaviour(imp, &part, &ctx, root, &m.shapes);
     if m.name.is_empty() {
         m.name = m.theme.name.clone();
     }
@@ -1249,6 +1271,19 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
     m
 }
 
+/// What a master or layout does in a show: its transition, its shapes' effects and its `p:hf`.
+type Behaviour = (Option<crate::anim::Transition>, Vec<crate::anim::Animation>, Option<crate::KeptTiming>, Option<String>);
+
+fn behaviour(imp: &mut Imp, part: &Part, ctx: &shapes::IdCtx, root: &El, shapes: &[crate::Shape]) -> Behaviour {
+    let transition = root.child(Local("transition")).and_then(|t| timing::transition(imp, part, t));
+    // PowerPoint leaves an empty tree in most of them.
+    let tree = root.child(Local("timing")).filter(|t| t.find_all(Local("cTn")).nth(1).is_some());
+    let animations = tree.map(|t| timing::animations(ctx, t, shapes)).unwrap_or_default();
+    let kept = tree.and_then(|t| timing::keep(imp, part, ctx, t));
+    let hf = root.child(Local("hf")).filter(|e| !has_rel_refs(e)).map(|e| part.keep(e));
+    (transition, animations, kept, hf)
+}
+
 fn read_layout(imp: &mut Imp, part: &Part, doc: &Doc) -> Layout {
     let root = &doc.root;
     let mut l = Layout {
@@ -1258,15 +1293,17 @@ fn read_layout(imp: &mut Imp, part: &Part, doc: &Doc) -> Layout {
         preserve: root.attr_local("preserve").and_then(value::to_bool).unwrap_or(false),
         ..Default::default()
     };
+    let mut ctx = shapes::IdCtx::default();
     if let Some(csld) = root.child(Local("cSld")) {
         l.name = csld.attr_local("name").unwrap_or("").to_string();
         l.background = background(imp, part, csld);
         if let Some(tree) = csld.child(Local("spTree")) {
-            let mut ctx = shapes::IdCtx::default();
             l.shapes = shapes::sp_tree(imp, part, &mut ctx, tree, 0);
         }
     }
+    (l.transition, l.animations, l.timing, l.header_footer) = behaviour(imp, part, &ctx, root, &l.shapes);
     l.color_map = color_map_override(root);
+    l.theme_colors = theme_override(imp, part);
     if let Some(ext) = root.child(Local("extLst")).filter(|e| !has_rel_refs(e)) {
         l.raw_ext = Some(ext.elements().map(|e| part.keep(e)).collect());
     }
@@ -1278,6 +1315,14 @@ fn color_map_override(root: &El) -> Option<Vec<(String, String)>> {
     root.child(Local("clrMapOvr"))?.child(Local("overrideClrMapping")).map(color_map)
 }
 
+/// The colours a layout or slide has instead of its theme's.
+fn theme_override(imp: &Imp, part: &Part) -> Option<craft_drawingml::color::ColorScheme> {
+    let rel = part.rels.first("themeOverride").filter(|r| !r.external)?;
+    // A colour scheme is a few KB; any number of slides can point at one part.
+    imp.pkg.get(&rel.target).filter(|b| b.len() <= 256 * 1024)?;
+    craft_drawingml::theme::read_override_colors(&imp.pkg.xml(&rel.target)?.root)
+}
+
 fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: LayoutId) -> Slide {
     let root = &doc.root;
     let mut s = Slide {
@@ -1286,6 +1331,7 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
         hidden: root.attr_local("show").and_then(value::to_bool) == Some(false),
         show_master_shapes: root.attr_local("showMasterSp").and_then(value::to_bool).unwrap_or(true),
         color_map: color_map_override(root),
+        theme_colors: theme_override(imp, part),
         ..Default::default()
     };
     let mut ctx = shapes::IdCtx::default();
@@ -1324,6 +1370,8 @@ fn read_notes(imp: &mut Imp, part: &Part, root: &El) -> (TextBody, NotesPage) {
     if let Some(csld) = root.child(Local("cSld")) {
         page.background = background(imp, part, csld);
         if let Some(tree) = csld.child(Local("spTree")) {
+            // The ids a shape without one gets come after those of this page.
+            max_cnvpr(tree, &mut imp.next);
             page.shapes = shapes::sp_tree(imp, part, &mut shapes::IdCtx::default(), tree, 0);
         }
     }

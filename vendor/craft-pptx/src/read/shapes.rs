@@ -78,7 +78,7 @@ pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: us
                 log::warn!("pptx: content part in {} not imported", part.name);
                 None
             }),
-            "AlternateContent" => ink(imp, part, ctx, e).or_else(|| read_model_alternate(imp, part, ctx, e)),
+            "AlternateContent" => ink(imp, part, ctx, e).or_else(|| zoom(imp, part, ctx, e)).or_else(|| read_model_alternate(imp, part, ctx, e)),
             _ => None,
         };
         if let Some(s) = s {
@@ -130,12 +130,33 @@ fn remap_connectors(shapes: &mut [Shape], ctx: &IdCtx, depth: usize) {
 /// attributes; it reads an object as locked only when the whole set for its kind is there, so a
 /// lone `noMove` or `noResize` (other tools' partial locks) isn't Lock.
 fn is_locked(l: &El) -> bool {
-    let set: &[&str] = match l.local() {
+    lock_set(l).iter().all(|a| l.attr_local(a).and_then(value::to_bool) == Some(true))
+}
+
+fn lock_set(l: &El) -> &'static [&'static str] {
+    match l.local() {
         "grpSpLocks" => &["noGrp", "noUngrp", "noRot", "noMove", "noResize"],
         "graphicFrameLocks" => &["noGrp", "noDrilldown", "noMove", "noResize"],
         _ => &["noGrp", "noRot", "noMove", "noResize", "noEditPoints", "noAdjustHandles", "noChangeArrowheads", "noChangeShapeType"],
+    }
+}
+
+/// The object's locks: whether it is locked, and those that Lock did not set and that every object
+/// of its kind does not have when saved.
+fn locks_of(s: &mut Shape, l: Option<&El>) {
+    let Some(l) = l else { return };
+    s.locked = is_locked(l);
+    let set = if s.locked { lock_set(l) } else { &[] };
+    let always = match l.local() {
+        "graphicFrameLocks" => "noGrp",
+        "picLocks" => "noChangeAspect",
+        _ => "",
     };
-    set.iter().all(|a| l.attr_local(a).and_then(value::to_bool) == Some(true))
+    for (i, k) in crate::LOCKS.iter().enumerate() {
+        if *k != always && !set.contains(k) && l.attr_local(k).and_then(value::to_bool) == Some(true) {
+            s.kept_locks |= 1 << i;
+        }
+    }
 }
 
 /// Common non-visual properties (`p:nvSpPr`, `p:nvPicPr`…).
@@ -156,10 +177,10 @@ fn base(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, nv: Option<&El>) -> Shape {
             match e.local() {
                 "cNvSpPr" => {
                     s.text_box = e.attr_local("txBox").and_then(value::to_bool).unwrap_or(false);
-                    s.locked = e.child(Local("spLocks")).is_some_and(is_locked);
+                    locks_of(&mut s, e.child(Local("spLocks")));
                 }
                 "cNvPicPr" | "cNvGrpSpPr" | "cNvCxnSpPr" | "cNvGraphicFramePr" => {
-                    s.locked = e.elements().find(|l| l.local().ends_with("Locks")).is_some_and(is_locked);
+                    locks_of(&mut s, e.elements().find(|l| l.local().ends_with("Locks")));
                 }
                 "nvPr" => {
                     if let Some(ph) = e.child(Local("ph")) {
@@ -176,6 +197,10 @@ fn base(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, nv: Option<&El>) -> Shape {
                 _ => {}
             }
         }
+    }
+    if s.ph.is_some() {
+        // Every placeholder has this one.
+        s.kept_locks &= !1;
     }
     s
 }
@@ -316,6 +341,22 @@ fn ink(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
     }
     let picture = pic(imp, part, ctx, e.child(Local("Fallback"))?.child(Local("pic"))?);
     Some(with_parts(imp, part, picture, e, "Ink"))
+}
+
+/// Is this one of the forms of a slide or section zoom?
+pub(super) fn is_zoom(choice: &El) -> bool {
+    let data = choice.elements().find(|e| e.is(Local("graphicFrame"))).and_then(|f| f.path(&[Local("graphic"), Local("graphicData")]));
+    data.is_some_and(|d| d.elements().any(|e| matches!(e.local(), "sldZm" | "sectionZm")))
+}
+
+/// A slide or section zoom: the picture of it for programs that don't know them, which has the same
+/// link, with the zoom kept.
+fn zoom(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Option<Shape> {
+    if !e.children(Local("Choice")).any(is_zoom) {
+        return None;
+    }
+    let picture = pic(imp, part, ctx, e.child(Local("Fallback"))?.child(Local("pic"))?);
+    Some(with_parts(imp, part, picture, e, "Zoom"))
 }
 
 /// The object `e`, shown as `picture`, with the parts it points to so a save writes it back whole.
@@ -472,6 +513,7 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
     }
     let gd = e.path(&[Local("graphic"), Local("graphicData")]);
     let uri = gd.and_then(|g| g.attr_local("uri")).unwrap_or("");
+    let mut old_drawing = None;
     if let Some(gd) = gd {
         if let Some(tbl) = gd.child(Local("tbl")) {
             s.kind = ShapeKind::Table(table(imp, part, tbl));
@@ -488,6 +530,10 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
             && let Some(g) = smartart(imp, part, gd, &s, depth)
         {
             return g;
+        }
+        if let Some(old) = gd.child(Local("legacyDrawing")) {
+            s.drawing = legacy_diagram(imp, part, old, &s).map(Box::new);
+            old_drawing = old.attr_local("spid").and_then(|spid| legacy_part(imp, part, spid));
         }
         if uri.ends_with("/diagram") {
             s.drawing = drawn_diagram(imp, part, gd, &s, depth).map(Box::new);
@@ -529,6 +575,14 @@ fn frame(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> S
     if !whole {
         parts.clear();
     }
+    // An old diagram names its drawing by the shape's id only, and is nothing without it. All of them
+    // share a list of fonts the presentation points to, which goes under an id no part has.
+    if let Some(rel) = old_drawing
+        && carry_part(imp, &rel, rel.id.clone(), 0, &mut parts)
+        && let Some(info) = imp.old_text_info.clone()
+    {
+        carry_part(imp, &info, format!("/{}", info.id), 0, &mut parts);
+    }
     s.kind = ShapeKind::Opaque { xml: part.keep(e), preview, label, parts };
     s
 }
@@ -540,6 +594,16 @@ const MAX_OPAQUE_PARTS: usize = 256;
 /// at, each under its holder's id, a `/` and its own: `rId3/rId1` is `rId1` of the part the object
 /// calls `rId3`. `false` when it can't be carried.
 fn opaque_part(imp: &mut Imp, rel: &craft_opc::Rel, id: String, depth: usize, parts: &mut Vec<(String, String, crate::MediaId)>) -> bool {
+    // Slides, layouts and the like are written by the writer, never carried as an object's part.
+    let link = rel.external || rel.kind() == "slide" && imp.slide_by_part.contains_key(&craft_opc::normalize(&rel.target));
+    if !link && matches!(rel.kind(), "slide" | "slideLayout" | "slideMaster" | "notesSlide" | "theme" | "vmlDrawing") {
+        return false;
+    }
+    carry_part(imp, rel, id, depth, parts)
+}
+
+/// [`opaque_part`] for a part of any kind.
+fn carry_part(imp: &mut Imp, rel: &craft_opc::Rel, id: String, depth: usize, parts: &mut Vec<(String, String, crate::MediaId)>) -> bool {
     if depth > 4 || parts.len() >= MAX_OPAQUE_PARTS {
         return false;
     }
@@ -549,9 +613,13 @@ fn opaque_part(imp: &mut Imp, rel: &craft_opc::Rel, id: String, depth: usize, pa
         parts.push((id, kind, m));
         return true;
     }
-    // Slides, layouts and the like are written by the writer, never carried as an object's part.
-    if matches!(rel.kind(), "slide" | "slideLayout" | "slideMaster" | "notesSlide" | "theme" | "vmlDrawing") {
-        return false;
+    // A link to a slide of this presentation, which the writer finds again.
+    if rel.kind() == "slide"
+        && let Some(slide) = imp.slide_by_part.get(&craft_opc::normalize(&rel.target)).copied()
+    {
+        let m = imp.media_link(&crate::write::slide_link(slide));
+        parts.push((id, kind, m));
+        return true;
     }
     let target = rel.target.clone();
     let media = if rel.kind() == "diagramData" { diagram_data(imp, &target) } else { imp.media_for(&target) };
@@ -579,6 +647,23 @@ fn vml_preview(imp: &mut Imp, part: &Part, spid: &str) -> Option<crate::MediaId>
         return imp.media_for(&target);
     }
     None
+}
+
+/// A diagram of PowerPoint 2003 or before (`com:legacyDrawing`): it is in one of the slide's VML drawings.
+fn legacy_diagram(imp: &mut Imp, part: &Part, old: &El, frame: &Shape) -> Option<Shape> {
+    let spid = old.attr_local("spid")?;
+    part.rels.list.iter().filter(|r| r.kind() == "vmlDrawing" && !r.external).find_map(|r| super::legacy::drawing(imp, &r.target, spid, frame))
+}
+
+/// The slide's VML drawing with the diagram `spid`, or the only one it has.
+fn legacy_part(imp: &mut Imp, part: &Part, spid: &str) -> Option<craft_opc::Rel> {
+    let all: Vec<_> = part.rels.list.iter().filter(|r| r.kind() == "vmlDrawing" && !r.external).collect();
+    let named = format!("\"{spid}\"");
+    let has = |r: &craft_opc::Rel| imp.pkg.get(&r.target).is_some_and(|b| b.windows(named.len()).any(|w| w == named.as_bytes()));
+    match all.as_slice() {
+        [one] => Some((*one).clone()),
+        _ => all.into_iter().find(|r| has(r)).cloned(),
+    }
 }
 
 /// Every shape id in a VML drawing with a picture, mapped to that picture's part: parsed once per
@@ -708,7 +793,7 @@ fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: u
     let name = imp.pkg.rels(&chart).all("chartUserShapes").find(|r| !r.external)?.target.clone();
     let bytes = imp.overlay_bytes.saturating_add(imp.pkg.get(&name)?.len());
     if bytes > MAX_OVERLAY_BYTES || imp.overlay_shapes >= MAX_SHAPES {
-        log::warn!("pptx: {name} is past the limit of what is drawn over charts and is not shown");
+        imp.warn("too much is drawn over the charts to show all of it; a save keeps it".into());
         return None;
     }
     imp.overlay_bytes = bytes;
@@ -738,10 +823,9 @@ fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: u
         }
         let mut one = a.clone();
         without_pictures(&mut one, 0);
-        // Many charts can show one part: its text counts each time.
+        // Many charts can show one part: its text counts each time. What has none still fits.
         if !one.find_all(Local("txBody")).all(|t| imp.drawn.show(t)) {
-            log::warn!("pptx: {name} has more text than is drawn over charts");
-            break;
+            continue;
         }
         for mut s in sp_tree(imp, &over, &mut sub, &one, depth + 1) {
             let turned = s.xfrm.unwrap_or_default();

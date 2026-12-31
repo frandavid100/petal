@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::chart::ChartType;
 use crate::style::Fill;
 use crate::table::Table;
 use crate::{Geom, PhType, Shape, ShapeId, ShapeKind, ShapeStyle, walk};
@@ -189,29 +190,40 @@ fn nv_pr(w: &mut Writer, x: &mut Exp, o: &mut Out, s: &Shape) {
     w.close();
 }
 
+/// Has the object any lock to write?
+fn has_locks(s: &Shape) -> bool {
+    s.ph.is_some() || s.locked || s.kept_locks != 0
+}
+
 /// Locking attributes. Lock writes the full set PowerPoint writes for the element's kind (and
-/// reads back as locked): see `read::shapes::is_locked`.
+/// reads back as locked): see `read::shapes::is_locked`. The file's other locks go with them.
 /// `aspect`: also `noChangeAspect` (pictures).
 fn locks(w: &mut Writer, tag: &str, s: &Shape, aspect: bool) {
-    if !aspect && s.ph.is_none() && !s.locked {
-        return;
-    }
-    let a = A::new().t("noChangeAspect", aspect).t("noGrp", s.ph.is_some() || s.locked);
-    let a = match tag {
-        "a:grpSpLocks" => a.t("noUngrp", s.locked).t("noRot", s.locked).t("noMove", s.locked).t("noResize", s.locked),
-        _ => {
-            let a = a
-                .t("noRot", s.locked)
-                .t("noMove", s.locked)
-                .t("noResize", s.locked)
-                .t("noEditPoints", s.locked)
-                .t("noAdjustHandles", s.locked)
-                .t("noChangeArrowheads", s.locked)
-                .t("noChangeShapeType", s.locked);
-            if tag == "a:picLocks" { a.t("noCrop", s.locked) } else { a }
-        }
+    let set: &[&str] = match tag {
+        "a:grpSpLocks" => &["noUngrp", "noRot", "noMove", "noResize"],
+        "a:graphicFrameLocks" => &["noDrilldown", "noMove", "noResize"],
+        "a:picLocks" => &["noRot", "noMove", "noResize", "noEditPoints", "noAdjustHandles", "noChangeArrowheads", "noChangeShapeType", "noCrop"],
+        _ => &["noRot", "noMove", "noResize", "noEditPoints", "noAdjustHandles", "noChangeArrowheads", "noChangeShapeType"],
     };
-    w.tag(tag).list(a).empty();
+    let mut all = vec![];
+    if aspect {
+        all.push("noChangeAspect");
+    }
+    if s.ph.is_some() || s.locked || tag == "a:graphicFrameLocks" {
+        all.push("noGrp");
+    }
+    if s.locked {
+        all.extend(set);
+    }
+    for (i, k) in crate::LOCKS.into_iter().enumerate() {
+        let may = matches!(k, "noGrp" | "noSelect" | "noChangeAspect") || set.contains(&k) || (k == "noTextEdit" && tag == "a:spLocks");
+        if s.kept_locks & (1 << i) != 0 && may && !all.contains(&k) {
+            all.push(k);
+        }
+    }
+    if !all.is_empty() {
+        w.tag(tag).list(all.into_iter().fold(A::new(), |a, k| a.a(k, 1))).empty();
+    }
 }
 
 fn style(w: &mut Writer, st: &ShapeStyle) {
@@ -387,7 +399,7 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, 
             cnvpr(w, x, o, id, s);
             let st = start.and_then(|(sid, site)| cx.ids.get(sid).map(|i| (i, site)));
             let en = end.and_then(|(sid, site)| cx.ids.get(sid).map(|i| (i, site)));
-            if st.is_none() && en.is_none() && !s.locked {
+            if st.is_none() && en.is_none() && !has_locks(s) {
                 w.empty("p:cNvCxnSpPr", &[]);
             } else {
                 w.open("p:cNvCxnSpPr", &[]);
@@ -426,11 +438,12 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, 
         ShapeKind::Chart(c) => {
             let id = cx.id_for(s);
             // An unchanged Office 2016 chart goes back as itself, with a plain chart of the same
-            // data for readers without `cx1`, as PowerPoint writes it.
+            // data for readers without them, as PowerPoint writes it.
             let ex = x.chartex_rel(o, c);
             if let Some(exid) = &ex {
                 w.tag("mc:AlternateContent").attr("xmlns:mc", "http://schemas.openxmlformats.org/markup-compatibility/2006").open();
-                w.tag("mc:Choice").attr("xmlns:cx1", "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex").attr("Requires", "cx1").open();
+                let (prefix, ns) = chartex_choice(c.kind);
+                w.tag("mc:Choice").attr(&format!("xmlns:{prefix}"), ns).attr("Requires", prefix).open();
                 frame_open(w, x, o, id, s);
                 w.tag("a:graphicData").attr("uri", craft_drawingml::chart::write::NS_CX).open();
                 w.tag("cx:chart").attr("xmlns:cx", craft_drawingml::chart::write::NS_CX).attr("r:id", exid).empty();
@@ -688,8 +701,7 @@ fn sp(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, math: bool) 
     if s.text_box {
         cnv = cnv.a("txBox", "1");
     }
-    let lock = s.ph.is_some() || s.locked;
-    if lock {
+    if has_locks(s) {
         w.tag("p:cNvSpPr").list(cnv).open();
         locks(w, "a:spLocks", s, false);
         w.close();
@@ -722,12 +734,7 @@ fn frame_open(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
     w.open("p:nvGraphicFramePr", &[]);
     cnvpr(w, x, o, id, s);
     w.open("p:cNvGraphicFramePr", &[]);
-    w.tag("a:graphicFrameLocks")
-        .attr("noGrp", "1")
-        .attr_opt("noDrilldown", (s.locked).then_some(1))
-        .attr_opt("noMove", (s.locked).then_some(1))
-        .attr_opt("noResize", (s.locked).then_some(1))
-        .empty();
+    locks(w, "a:graphicFrameLocks", s, false);
     w.close();
     nv_pr(w, x, o, s);
     w.close();
@@ -743,6 +750,14 @@ fn frame_open(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
 fn frame_close(w: &mut Writer) {
     w.close();
     w.close();
+}
+
+/// The prefix and namespace a program must know to show an Office 2016 chart of this kind.
+fn chartex_choice(kind: ChartType) -> (&'static str, &'static str) {
+    match kind {
+        ChartType::Funnel => ("cx2", "http://schemas.microsoft.com/office/drawing/2015/10/21/chartex"),
+        _ => ("cx1", "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex"),
+    }
 }
 
 fn table(w: &mut Writer, x: &mut Exp, o: &mut Out, t: &Table) {
@@ -830,7 +845,7 @@ fn media(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &crate
     w.open("p:nvPicPr", &[]);
     cnvpr(w, x, o, id, s);
     w.open("p:cNvPicPr", &[]);
-    w.tag("a:picLocks").attr("noChangeAspect", "1").empty();
+    locks(w, "a:picLocks", s, true);
     w.close();
     w.open("p:nvPr", &[]);
     ph_tag(w, s);
@@ -908,6 +923,7 @@ fn kept_xml(
         })
         .collect::<Option<std::collections::HashMap<_, _>>>()?;
     x.sub_rels(parts);
+    x.old_diagram_rels(o, parts);
     set_rel_ids(&mut root, &ids, 0);
     let id = cx.id_for(s);
     if root.is(Local("AlternateContent")) {
@@ -986,10 +1002,16 @@ fn place_ink(root: &mut craft_xml::El, s: &Shape) {
     let Some(picture) = find(root, &["Fallback", "pic"]) else { return };
     let was = find(picture, &["spPr", "xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0);
     place(picture, s);
+    // A zoom.
+    for frame in root.elements_mut().filter(|c| c.is(Local("Choice"))).filter_map(|c| find(c, &["graphicFrame"])) {
+        place(frame, s);
+    }
     let was = was.filter(|x| x.w > 0.0 && x.h > 0.0);
+    // Only what `place` writes: the kept XML in `s` can be long.
+    let mut moved = Shape { name: s.name.clone(), descr: s.descr.clone(), title: s.title.clone(), hidden: s.hidden, ..Default::default() };
     // The file may have the ink in more than one form.
     for ink in root.elements_mut().filter(|c| c.is(Local("Choice"))).filter_map(|c| find(c, &["contentPart"])) {
-        let mut moved = Shape { xfrm: None, ..s.clone() };
+        moved.xfrm = None;
         if let (Some(was), Some(now)) = (was, s.xfrm)
             && was != now
             && let Some(at) = find(ink, &["xfrm"]).map(|x| craft_drawingml::read::xfrm(x).0)
@@ -1013,7 +1035,11 @@ fn follow(at: &Xfrm, was: &Xfrm, now: &Xfrm) -> Xfrm {
     let (from, to, ink) = (middle(was), middle(now), middle(at));
     let (x, y) = flip(turn((ink.0 - from.0, ink.1 - from.1), -was.rot), was);
     let (x, y) = turn(flip((x * sx, y * sy), now), now.rot);
-    let (w, h) = (at.w * sx, at.h * sy);
+    // Each side grows as a line in its direction does: at a right angle to the picture, the width of
+    // one is along the height of the other. In between, the slant the ink would also get is left out,
+    // as a shape can't have one.
+    let (sin, cos) = (at.rot - was.rot).to_radians().sin_cos();
+    let (w, h) = (at.w * (sx * cos).hypot(sy * sin), at.h * (sx * sin).hypot(sy * cos));
     // Its own turn counts the other way round once it is seen in a mirror.
     let mirrored = [was.flip_h, was.flip_v, now.flip_h, now.flip_v].iter().filter(|f| **f).count() % 2 == 1;
     let own = if mirrored { was.rot - at.rot } else { at.rot - was.rot };
@@ -1081,7 +1107,8 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
                 }
             } else {
                 let after = e.children.iter().position(|c| matches!(c, craft_xml::Node::El(c) if c.is(Local("off")))).map_or(0, |i| i + 1);
-                e.children.insert(after, craft_xml::Node::El(from.clone()));
+                // Its prefix is that of `new`, which may stand for something else here.
+                e.children.insert(after, craft_xml::Node::El(from.clone().with_attr("xmlns:a", super::NS_A)));
             }
         }
     };
@@ -1091,7 +1118,8 @@ fn place(root: &mut craft_xml::El, s: &Shape) {
         && !props.is_empty()
         && let Some(props) = find(root, props)
     {
-        props.children.insert(0, craft_xml::Node::El(craft_xml::El { name: "a:xfrm".into(), attrs: vec![], children: vec![] }));
+        let bare = craft_xml::El { name: "a:xfrm".into(), attrs: vec![], children: vec![] };
+        props.children.insert(0, craft_xml::Node::El(bare.with_attr("xmlns:a", super::NS_A)));
     }
     let Some(frame) = find(root, at) else { return };
     set(frame);
