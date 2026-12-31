@@ -22,8 +22,8 @@
       <li>Export to PDF or print, and recover your work if something goes wrong.</li>
       <li xml:lang="es">Exporta a PDF o imprime, y recupera tu trabajo si algo falla.</li>
     </ul>
-    <p>Petal is in alpha. Before saving over a file, it tells you if anything in it would be lost and offers to save a copy.</p>
-    <p xml:lang="es">Petal está en fase alfa. Antes de guardar sobre un archivo, te dice si perdería algo y te ofrece guardar una copia.</p>
+    <p>Petal is in beta. Keep copies of important presentations. Before saving over a file, it tells you if anything in it would be lost and offers to save a copy.</p>
+    <p xml:lang="es">Petal está en fase beta. Conserva copias de las presentaciones importantes. Antes de guardar sobre un archivo, te dice si perdería algo y te ofrece guardar una copia.</p>
     <p>Petal uses the DeckCraft engine. Its interface, tests and packaging are written with AI assistance.</p>
     <p xml:lang="es">Petal utiliza el motor DeckCraft. Su interfaz, sus pruebas y su empaquetado se escriben con asistencia de IA.</p>
   </description>
@@ -55,6 +55,22 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.1" date="2026-12-31" type="development">
+      <description>
+        <ul>
+          <li>First beta.</li>
+          <li xml:lang="es">Primera beta.</li>
+          <li>Tells you when another program has changed the open file, and asks before overwriting it.</li>
+          <li xml:lang="es">Avisa cuando otro programa ha cambiado el archivo abierto, y pregunta antes de sobrescribirlo.</li>
+          <li>Tables, charts and SmartArt keep their place and size after changing the layout of a slide, saving and reopening.</li>
+          <li xml:lang="es">Las tablas, los gráficos y los SmartArt conservan su sitio y su tamaño tras cambiar el diseño de una diapositiva, guardar y volver a abrir.</li>
+          <li>The Home panel shows your recent presentations, with a preview of each.</li>
+          <li xml:lang="es">El panel Inicio enseña tus presentaciones recientes, con una miniatura de cada una.</li>
+          <li>The slide list follows the slide you have just added.</li>
+          <li xml:lang="es">La lista de diapositivas sigue a la que acabas de añadir.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-alpha.5" date="2026-12-30" type="development">
       <description>
         <ul>
