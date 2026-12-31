@@ -58,8 +58,12 @@
     <release version="0.1.0-beta.1" date="2026-12-31" type="development">
       <description>
         <ul>
-          <li>First beta.</li>
-          <li xml:lang="es">Primera beta.</li>
+          <li>First beta, tried with more than 7,000 real presentations.</li>
+          <li xml:lang="es">Primera beta, probada con más de 7.000 presentaciones reales.</li>
+          <li>Presentations from PowerPoint 97 to 2003 look much closer to the original: shapes, arrows, callouts, colors and text. Their organization charts and diagrams are now shown.</li>
+          <li xml:lang="es">Las presentaciones de PowerPoint 97 a 2003 se parecen mucho más a las originales: formas, flechas, bocadillos, colores y textos. Ahora se ven sus organigramas y diagramas.</li>
+          <li>Saving keeps the original of retouched pictures, the colors of a single slide, zooms, and the animations and transitions of slide masters.</li>
+          <li xml:lang="es">Al guardar se conservan el original de las imágenes retocadas, los colores propios de una diapositiva, los zooms, y las animaciones y transiciones de los patrones.</li>
           <li>Tells you when another program has changed the open file, and asks before overwriting it.</li>
           <li xml:lang="es">Avisa cuando otro programa ha cambiado el archivo abierto, y pregunta antes de sobrescribirlo.</li>
           <li>Tables, charts and SmartArt keep their place and size after changing the layout of a slide, saving and reopening.</li>
