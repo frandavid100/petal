@@ -641,7 +641,6 @@ fn shape_index<'a>(shapes: &'a [Shape], depth: usize, out: &mut std::collections
     }
 }
 
-/// Write `p:timing` for a slide's animations.
 /// What plays on a slide, a layout or a master.
 #[derive(Clone, Copy)]
 pub struct Played<'a> {
@@ -650,6 +649,7 @@ pub struct Played<'a> {
     pub timing: Option<&'a KeptTiming>,
 }
 
+/// Write `p:timing` for them.
 pub fn timing(w: &mut Writer, x: &mut Exp, o: &mut Out, s: Played, idmap: &IdMap) {
     let Some(mut tree) = tree(x, o, s, idmap) else { return };
     let mut newer = vec![];
