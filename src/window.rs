@@ -533,8 +533,9 @@ impl Window {
         }
         if let Some(file) = self.read(path).await {
             let tab = self.place(file.opened.uid);
-            recent::remember(&file.path);
+            let path = file.path.clone();
             file.show(&tab);
+            recent::remember(&path, &tab);
         }
     }
 
@@ -681,7 +682,7 @@ impl Window {
                 // Mientras se guardaba se ha podido cambiar: eso queda por guardar.
                 tab.file_password.replace(password);
                 tab.set_original(None);
-                recent::remember(&path);
+                recent::remember(&path, tab);
                 Some(true)
             }
             Err(error) => {

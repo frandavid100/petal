@@ -1,4 +1,4 @@
-//! Lo que ofrece el panel en una pestaña sin tocar: copias de recuperación y plantillas.
+//! Lo que ofrece el panel en una pestaña sin tocar: copias de recuperación, plantillas y recientes.
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
 use gtk::{gdk, gio, glib, prelude::*};
@@ -10,6 +10,7 @@ use posy_ui::{
 use crate::{
     drawing, engine, files,
     passwords::{self, Error},
+    recent,
     recovery::{self, Copy},
     t,
     tab::Tab,
@@ -23,6 +24,15 @@ thread_local! {
     static PREVIEWS: RefCell<HashMap<(String, i64), gdk::Texture>> = RefCell::default();
 }
 
+/// Pone al día los recientes cuando cambian.
+pub fn watch() {
+    gtk::RecentManager::default().connect_changed(|_| {
+        for tab in Window::every_tab().iter().filter(|tab| tab.starting.get()) {
+            tab.panel.start.show_recent(recent::APP_NAME);
+        }
+    });
+}
+
 /// Pone al día las tarjetas de todas las pestañas que enseñan Inicio.
 pub fn refresh() {
     for tab in Window::every_tab() {
@@ -34,6 +44,7 @@ pub fn fill(tab: &Rc<Tab>) {
     if !tab.starting.get() {
         return;
     }
+    tab.panel.start.show_recent(recent::APP_NAME);
     let tab = Rc::downgrade(tab);
     glib::spawn_future_local(async move {
         let open = engine::session(|s| s.documents().iter().map(|d| d.uid).collect::<Vec<_>>());
@@ -96,6 +107,8 @@ async fn preview(kind: Kind, id: String, width: f64) -> Result<Option<gdk::Textu
     let doc = match kind {
         Kind::Recovery => recovery::load(id.parse().unwrap_or(0), None).await?,
         Kind::Template => files::load(id.into(), None).await?.doc,
+        // Las suyas ya están guardadas: Inicio no abre ningún archivo.
+        Kind::Recent => return Ok(None),
     };
     let image = gio::spawn_blocking(move || {
         (!doc.slides.is_empty()).then(|| drawing::thumbnail(&Arc::new(doc), 0, width))
@@ -149,6 +162,7 @@ pub fn choose(window: Rc<Window>, tab: Rc<Tab>, choice: Choice) {
                     None => {}
                 }
             }
+            Choice::Open(uri) => window.open(gio::File::for_uri(&uri).path().into_iter().collect()),
             Choice::TemplatesFolder => {
                 let Some(folder) = start::templates_folder() else {
                     tab.toast(t!("There is no Templates folder."));

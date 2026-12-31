@@ -21,6 +21,9 @@ for app in "$id" "$id.Devel"; do
     --method org.freedesktop.DBus.NameHasOwner "$app" | grep -q true || { echo "Sin nombre: $app"; exit 1; }
   test -d "$HOME/.var/app/$app/config"
 done
+# Los recientes y sus miniaturas son de cada una. La publicada ya ha abierto archivos antes.
+ls "$HOME/.var/app/$id/cache/petal/recent/"
+if ls "$HOME/.var/app/$id.Devel/cache/petal/recent/" 2>/dev/null; then echo "Comparten los recientes"; exit 1; fi
 [ "$(xdotool search --onlyvisible --class petal | wc -l)" -ge 2 ]
 if [ -n "${VER_CAPTURA:-}" ]; then
   import -window root /tmp/prueba.png

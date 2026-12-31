@@ -121,6 +121,7 @@ fn main() -> glib::ExitCode {
         gtk::Window::set_default_icon_name(app_id());
         theme::restore();
         recovery::start();
+        start::watch();
         let quit = gio::SimpleAction::new("quit", None);
         quit.connect_activate(|_, _| {
             glib::spawn_future_local(window::Window::quit());
