@@ -1,7 +1,8 @@
 target/
-flatpak-build/
+flatpak-build*/
 flatpak-repo/
 dist/
+dist-devel/
 common/
 ffmpeg-petal/
 __pycache__/
