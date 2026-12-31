@@ -125,6 +125,16 @@ fn main() -> glib::ExitCode {
             &css,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+        if graphics::without_card() {
+            let css = gtk::CssProvider::new();
+            css.load_from_string(graphics::STYLE);
+            // Por encima del de posy-ui, que se carga después.
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &css,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
         gtk::Window::set_default_icon_name(app_id());
         theme::restore();
         recovery::start();
