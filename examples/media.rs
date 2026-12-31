@@ -1,6 +1,9 @@
 //! Comprueba qué vídeos y sonidos se pueden reproducir aquí, con el mismo código que al presentar.
 //! Uso: `cargo run --example media ARCHIVO...`. Falla si alguno no se oye o no se ve.
 #[allow(dead_code)]
+#[path = "../src/graphics.rs"]
+mod graphics;
+#[allow(dead_code)]
 #[path = "../src/show/stream.rs"]
 mod stream;
 

@@ -1,4 +1,5 @@
 //! Dibujo de diapositivas fuera del hilo de la interfaz.
+use crate::graphics;
 use std::{
     sync::{
         Arc, OnceLock,
@@ -57,17 +58,23 @@ pub fn threads() -> u16 {
     thread::available_parallelism().map_or(1, |n| n.get().min(8) as u16)
 }
 
-pub fn texture(image: Image) -> Option<gdk::Texture> {
+pub fn texture(mut image: Image) -> Option<gdk::Texture> {
     use gtk::prelude::Cast;
     if image.width == 0 || image.height == 0 {
         return None;
     }
     let stride = image.width as usize * 4;
+    let format = if cfg!(target_endian = "little") && graphics::without_card() {
+        graphics::in_own_order(&mut image.pixels);
+        gdk::MemoryFormat::B8g8r8a8Premultiplied
+    } else {
+        gdk::MemoryFormat::R8g8b8a8Premultiplied
+    };
     Some(
         gdk::MemoryTexture::new(
             image.width as i32,
             image.height as i32,
-            gdk::MemoryFormat::R8g8b8a8Premultiplied,
+            format,
             &glib::Bytes::from_owned(image.pixels),
             stride,
         )

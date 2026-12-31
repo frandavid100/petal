@@ -6,6 +6,7 @@ use std::{
     sync::OnceLock,
 };
 
+use crate::graphics;
 use gstreamer as gst;
 use gstreamer::{ClockTime, MessageView, SeekFlags, State, prelude::*};
 use gstreamer_app::AppSink;
@@ -36,7 +37,11 @@ impl Stream {
             .ok()?;
         let sink = video.then(|| {
             let caps = VideoCapsBuilder::new()
-                .format(VideoFormat::Rgba)
+                .format(if graphics::without_card() {
+                    VideoFormat::Bgra
+                } else {
+                    VideoFormat::Rgba
+                })
                 .pixel_aspect_ratio(gst::Fraction::new(1, 1))
                 .build();
             // Si no se llega a tiempo de enseñar un fotograma, se salta.
@@ -162,11 +167,20 @@ impl Drop for Stream {
 fn texture(sample: &gst::Sample) -> Option<gdk::Texture> {
     let info = VideoInfo::from_caps(sample.caps()?).ok()?;
     let frame = VideoFrameRef::from_buffer_ref_readable(sample.buffer()?, &info).ok()?;
+    let data = frame.plane_data(0).ok()?;
+    let format = if frame.format() != VideoFormat::Bgra {
+        gdk::MemoryFormat::R8g8b8a8
+    } else if data.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+        // Sin transparencia es lo mismo, y GTK no tiene que convertirlo.
+        gdk::MemoryFormat::B8g8r8a8Premultiplied
+    } else {
+        gdk::MemoryFormat::B8g8r8a8
+    };
     let texture = gdk::MemoryTexture::new(
         frame.width() as i32,
         frame.height() as i32,
-        gdk::MemoryFormat::R8g8b8a8,
-        &glib::Bytes::from(frame.plane_data(0).ok()?),
+        format,
+        &glib::Bytes::from(data),
         *frame.plane_stride().first()? as usize,
     );
     Some(texture.upcast())
