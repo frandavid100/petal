@@ -465,7 +465,6 @@ fn clr_map_ovr(w: &mut Writer, map: Option<&[(String, String)]>) {
     w.close();
 }
 
-/// The twelve colour map attributes, each a theme slot (the default for anything else).
 /// Writes the colours `o` has instead of its theme's, in a part of their own.
 fn theme_override(x: &mut Exp, o: &mut Out, colors: Option<&craft_drawingml::color::ColorScheme>) {
     let Some(colors) = colors else { return };
@@ -475,6 +474,7 @@ fn theme_override(x: &mut Exp, o: &mut Out, colors: Option<&craft_drawingml::col
     o.rels.add("themeOverride", &craft_opc::relative(&o.name, &name), false);
 }
 
+/// The twelve colour map attributes, each a theme slot (the default for anything else).
 fn clr_map_attrs(map: &[(String, String)]) -> A {
     let mut a = A::new();
     for (k, d) in CLR_KEYS {

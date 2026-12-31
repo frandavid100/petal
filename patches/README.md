@@ -60,14 +60,14 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/text-shown-limit` | El texto que se dibuja: medio millón de letras por diapositiva como mucho, para que un archivo pequeño con un texto sin fin no bloquee la app. No cambia lo que se guarda | deckcraft |
 | por añadir a `fix/compare-pptx` | Comparar: los saltos de línea del XML de un gráfico no son un cambio | deckcraft |
 | ya en sus ramas: craft-libs 12933, 12938, 12957, 12958 y 12981; deckcraft 3365, 3381, 3395 y 3396 | Lo que pidieron los revisores el 31/12: números de las páginas de notas, tinta girada, aviso de un SmartArt cortado, bordes dobles, áreas sin valor y comparar por lo que apuntan los enlaces | craft-libs y deckcraft |
-| `fix/ppt-drawing` (varias) | Las presentaciones de PowerPoint 97 a 2003: rellenos y contornos que no tenían, tamaños y colores del texto, dibujos libres, bocadillos y flechas con su forma, WordArt, numeración, texto girado, enlaces, retoques de imágenes, pie y fondo del patrón | deckcraft |
+| 42 a 47: `fix/ppt-shape-outlines`, `fix/ppt-word-art`, `fix/ppt-links`, `fix/ppt-picture-corrections`, `fix/ppt-colours` y `fix/ppt-text` | Las presentaciones de PowerPoint 97 a 2003: rellenos y contornos que no tenían, tamaños y colores del texto, dibujos libres, bocadillos y flechas con su forma, WordArt, numeración, texto girado, enlaces, retoques de imágenes, pie y fondo del patrón | deckcraft |
 | `fix/pptx-legacy-diagrams` | Los organigramas y diagramas de PowerPoint 2003 dentro de un .pptx: salían en blanco y su dibujo se perdía al guardar | craft-libs |
 | `fix/theme-override` | Los colores propios de una diapositiva o un diseño (`themeOverride`), que ni se usaban ni se guardaban | craft-libs y deckcraft |
 | `fix/picture-layer` | Las imágenes retocadas en PowerPoint: el original y lo que se les hizo (nitidez, color, fondo quitado) | craft-libs y deckcraft |
 | `fix/master-behaviour` | Las animaciones, la transición y los ajustes de pie de los patrones y los diseños | craft-libs y deckcraft |
 | `fix/presentation-settings` | Los ajustes de la presentación que no se usan | craft-libs y deckcraft |
 | `fix/kept-objects` | Los enlaces que no se siguen, los SmartArt con enlaces a diapositivas, los zooms de sección y de diapositiva, los bloqueos de un objeto y los gráficos de embudo | craft-libs y deckcraft |
-| `fix/empty-theme-font` | La fuente sin nombre de un tema, que pasaba a ser Arial | craft-libs |
+| no se propone: los autores quieren Arial | La fuente sin nombre de un tema, que pasaba a ser Arial | craft-libs |
 | `fix/loose-placeholder` | Los marcadores que no están en su diseño: su sitio es el del patrón | deckcraft |
 | `fix/damaged-pictures` | Las imágenes PNG y JPEG dañadas que PowerPoint sí enseña | deckcraft |
 | `fix/frame-size` | Los objetos incrustados no giran ni se voltean, y las flechas no llevan texto: el archivo no puede guardarlo | deckcraft |
