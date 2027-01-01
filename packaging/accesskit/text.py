@@ -14,7 +14,7 @@ class Live(comtypes.COMObject):
     def HandleAutomationEvent(self, sender, event):
         try: said.append(sender.CurrentName)
         except Exception as e: said.append(f"error {e}")
-KEYS = {"HOME": 0x24, "END": 0x23, "LEFT": 0x25, "RIGHT": 0x27, "UP": 0x26, "DOWN": 0x28, "ENTER": 13, "TAB": 9, "F2": 0x71}
+KEYS = {"HOME": 0x24, "END": 0x23, "LEFT": 0x25, "RIGHT": 0x27, "UP": 0x26, "DOWN": 0x28, "ENTER": 13, "TAB": 9, "F2": 0x71, "ESC": 27}
 def key(vk, up=False):
     ext = 1 if vk in range(0x21, 0x29) else 0
     user32.keybd_event(vk, user32.MapVirtualKeyW(vk, 0), ext | (2 if up else 0), 0)
@@ -67,23 +67,28 @@ for _ in range(60):
     time.sleep(1); user32.EnumWindows(find, 0)
     if hwnd or app.poll() is not None: break
 time.sleep(8 if not doc else 25)
+def measure(what):
+    a = cpu(h)
+    for _ in range(15): press("x", .5)
+    time.sleep(1); b = cpu(h)
+    for _ in range(15): press("LEFT", .5)
+    time.sleep(1); c = cpu(h)
+    print(f"  TIEMPO {what}: por letra {(b-a)/15:.0f} ms, por flecha {(c-b)/15:.0f} ms")
+user32.SetForegroundWindow(hwnd); time.sleep(1); press("ESC", 2)
+for k in before.split(): press(k, 1)
+measure("sin lector")
 window = uia.ElementFromHandle(hwnd)
 print("  elementos:", window.FindAll(U.TreeScope_Descendants, uia.CreateTrueCondition()).Length); time.sleep(2)
 live = Live()
 uia.AddAutomationEventHandler(U.UIA_LiveRegionChangedEventId, window, U.TreeScope_Subtree, None, live)
 user32.SetForegroundWindow(hwnd); time.sleep(1)
 show("al abrir")
-for k in before.split(): press(k); show(k)
 if not doc:
     typed("Hello world"); press("ENTER"); typed("Second line"); time.sleep(.5); show("escribir")
     try: print("  TODO:", repr(pattern()[1].DocumentRange.GetText(-1)))
     except Exception as e: print("  TODO: error", e)
 for k in "^HOME RIGHT ^RIGHT DOWN HOME +RIGHT +END RIGHT ^B ^B".split(): press(k); show(k)
-a = cpu(h)
-for _ in range(15): press("x", .5); uia.GetFocusedElement().CurrentName
-time.sleep(2); b = cpu(h)
-for _ in range(15): press("LEFT", .5); uia.GetFocusedElement().CurrentName
-time.sleep(2); c = cpu(h)
+measure("con lector")
 m = Mem(); m.cb = ctypes.sizeof(m); ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.c_void_p(h), ctypes.byref(m), m.cb)
-print(f"  TIEMPO por letra {(b-a)/15:.0f} ms, por flecha {(c-b)/15:.0f} ms. MEMORIA {m.i/2**20:.0f} MB. CERRADA SOLA: {app.poll()}")
+print(f"  MEMORIA {m.i/2**20:.0f} MB. CERRADA SOLA: {app.poll()}")
 app.kill(); time.sleep(2)

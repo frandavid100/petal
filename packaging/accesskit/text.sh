@@ -1,8 +1,19 @@
 #!/bin/bash
 # El texto que lee VoiceOver en una app: text.sh APP.app "CÓDIGOS DE TECLA PREVIOS"
 exe=$(ls "$1"/Contents/MacOS/* | head -1)
-"$exe" ${3:+"$3"} > /tmp/app.log 2>&1 & pid=$!
-sleep 25
+LANG=en_US.UTF-8 "$exe" ${3:+"$3"} > /tmp/app.log 2>&1 & pid=$!
+sleep 30
+t() { ps -o cputime= -p $pid | awk -F'[:.]' '{print ($1*60+$2)*1000+$3*10}'; }
+measure() {
+  local a b c
+  a=$(t); osascript -e 'tell application "System Events" to repeat 15 times' -e 'keystroke "x"' -e 'delay 0.5' -e 'end repeat'; b=$(t)
+  osascript -e 'tell application "System Events" to repeat 15 times' -e 'key code 123' -e 'delay 0.5' -e 'end repeat'; c=$(t)
+  echo "TIEMPO $1: por letra $(( (b-a)/15 )) ms, por flecha $(( (c-b)/15 )) ms"
+}
+osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $pid) to true" -e 'delay 2' -e 'tell application "System Events" to key code 53'
+sleep 2
+for k in $2; do osascript -e "tell application \"System Events\" to key code $k"; sleep 1; done
+measure "sin lector"
 cat > /tmp/text.scpt <<'S'
 on show(p, k)
   tell application "System Events"
@@ -34,11 +45,6 @@ on run argv
     end try
     delay 3
     set out to out & my show(p, "al abrir")
-    set {x, y} to position of window 1 of p
-    set {w, h} to size of window 1 of p
-    do shell script "cliclick c:" & (x + w div 2) & "," & (y + h div 2)
-    delay 1
-    set out to out & my show(p, "pulsar en el centro")
     repeat with k in (rest of argv)
       key code (k as integer)
       delay 0.8
@@ -69,10 +75,7 @@ on run argv
   return out
 end run
 S
-perl -e 'alarm 240; exec @ARGV' osascript /tmp/text.scpt $pid $2
-t() { ps -o cputime= -p $pid | awk -F'[:.]' '{print ($1*60+$2)*1000+$3*10}'; }
-a=$(t); osascript -e 'tell application "System Events" to repeat 15 times' -e 'keystroke "x"' -e 'delay 0.5' -e 'end repeat'; b=$(t)
-osascript -e 'tell application "System Events" to repeat 15 times' -e 'key code 123' -e 'delay 0.5' -e 'end repeat'; c=$(t)
-echo "TIEMPO por letra $(( (b-a)/15 )) ms, por flecha $(( (c-b)/15 )) ms"
+perl -e 'alarm 240; exec @ARGV' osascript /tmp/text.scpt $pid
+measure "con lector"
 kill -0 $pid && echo "SIGUE ABIERTA" || { echo "SE HA CERRADO"; tail -5 /tmp/app.log; }
 kill -9 $pid
