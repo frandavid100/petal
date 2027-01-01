@@ -131,6 +131,7 @@ fn description(label: &str) -> &str {
         "Adjust Shape" => t!("Adjust Shape"),
         "Shape Fill" => t!("Fill"),
         "Shape Outline" => t!("Outline"),
+        "Link" => t!("Link"),
         "Alt Text" => t!("Alternative Text"),
         "Change Picture" => t!("Replace Image"),
         "Crop" => t!("Crop"),

@@ -31,6 +31,7 @@
 | `reader.rs` | Lo que lee un lector de pantalla en el lienzo |
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `crop.rs` | Recortar una imagen sobre la diapositiva. Con archivos reales: `PETAL_CROPS=<carpeta> cargo test crops_from_real -- --ignored` |
+| `links.rs` | Poner, cambiar y quitar enlaces en un texto o en un objeto |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |
 | `slide_size.rs` | Cambiar el tamaño de las diapositivas: el contenido se escala sin deformarse y los diseños se estiran. No usa `design.slideSize` del motor, que deja sin escalar letras, sangrías y grupos. Con archivos reales, también para `footers.rs`: `PETAL_DECKS=<carpeta> cargo test decks_from_disk -- --ignored` |

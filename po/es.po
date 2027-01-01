@@ -1274,3 +1274,39 @@ msgstr "También en la portada"
 
 msgid "Part of the slide design"
 msgstr "Forma parte del diseño"
+
+msgid "Link"
+msgstr "Enlace"
+
+msgid "Link…"
+msgstr "Enlace…"
+
+msgid "Link Text"
+msgstr "Texto del enlace"
+
+msgid "Leads To"
+msgstr "Lleva a"
+
+msgid "Web Page or Email"
+msgstr "Página web o correo"
+
+msgid "Another Slide"
+msgstr "Otra diapositiva"
+
+msgid "Web or email address"
+msgstr "Dirección web o de correo"
+
+msgid "Remove Link"
+msgstr "Quitar enlace"
+
+msgid "Part of the selection has another link. It will be replaced."
+msgstr "Parte de lo elegido tiene otro enlace. Se sustituirá."
+
+msgid "Clicking here already does something else, such as going to the next slide. A link will replace it."
+msgstr "Al pulsar aquí ya ocurre otra cosa, como pasar a la diapositiva siguiente. El enlace la sustituirá."
+
+msgid "The slide this link led to no longer exists."
+msgstr "La diapositiva a la que llevaba este enlace ya no existe."
+
+msgid "“{text}”"
+msgstr "«{text}»"
