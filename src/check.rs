@@ -225,8 +225,22 @@ async fn plays(doc: &Arc<Presentation>, name: &str) -> bool {
         }
         glib::timeout_future(Duration::from_millis(50)).await;
     }
-    println!("{name}: avanza {moves}, se ve {seen}");
-    seen && moves
+    // Y otra vez desde el principio.
+    player.seek(item.id, 0.0);
+    let (mut back, mut again) = (false, false);
+    for i in 300..600 {
+        player.tick(f64::from(i) * 0.05);
+        let status = player.status(item.id);
+        let at = |from: f64| status.as_ref().is_some_and(|s| s.at > from);
+        back |= !at(0.4);
+        again = back && at(0.5);
+        if again {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(50)).await;
+    }
+    println!("{name}: avanza {moves}, se ve {seen}, vuelve a empezar {again}");
+    seen && moves && again
 }
 
 /// La ventana, dibujada en un PNG.

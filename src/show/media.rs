@@ -2,7 +2,7 @@
 //! empieza cada uno lo dicen las animaciones del archivo. Lo que no se puede reproducir, porque
 //! falta el códec o el archivo enlazado, se queda en su imagen y no detiene nada.
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
@@ -15,12 +15,28 @@ use deckcraft_engine::{
     geom::Xfrm,
     model::{AnimClass, MediaClip, MediaId, Presentation, Shape, ShapeId, ShapeKind, find_shape},
 };
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, glib};
 
-use super::{loose::Loose, stream::Stream};
+use super::stream::{Origin, Stream};
 
 /// Lo que se espera a un vídeo o sonido que no avanza antes de seguir sin él, en segundos.
 const STALLED: f64 = 5.0;
+
+/// Borra lo que dejó un cierre a la fuerza de la beta 7 o anteriores, que en Windows y Mac ponían cada
+/// vídeo en un archivo. Lee el disco.
+#[cfg(not(target_os = "linux"))]
+pub fn clean() {
+    let files = std::fs::read_dir(gtk::glib::user_cache_dir());
+    for file in files.into_iter().flatten().flatten() {
+        if file
+            .file_name()
+            .to_string_lossy()
+            .starts_with("petal-media-")
+        {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
 
 /// Un vídeo o sonido de una diapositiva y dónde está, aunque sea dentro de un grupo.
 pub struct Item {
@@ -232,15 +248,6 @@ fn linked(link: &str, folder: Option<&Path>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-#[derive(Clone)]
-enum Source {
-    Loading,
-    /// Se conserva mientras dure la presentación: su ruta vale hasta que se suelta.
-    Open(Rc<Loose>),
-    Linked(PathBuf),
-    Missing,
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Owner {
     Shape(ShapeId),
@@ -251,8 +258,8 @@ enum Owner {
 struct Voice {
     owner: Owner,
     clip: MediaClip,
-    /// Nada hasta que está escrito su archivo.
-    stream: OnceCell<Stream>,
+    /// Nada si no está el archivo o aquí no se puede reproducir.
+    stream: Option<Stream>,
     /// Debe estar sonando.
     wanted: Cell<bool>,
     /// Está puesto en el principio, que no es el del archivo si está recortado.
@@ -262,7 +269,6 @@ struct Voice {
     running: Cell<bool>,
     /// Ha llegado al final: la próxima vez vuelve a empezar.
     over: Cell<bool>,
-    missing: Cell<bool>,
     volume: Cell<f64>,
     /// A dónde se ha llevado con los controles, desde el principio.
     target: Cell<Option<f64>>,
@@ -272,7 +278,7 @@ struct Voice {
 
 impl Voice {
     fn broken(&self) -> bool {
-        self.missing.get() || self.stream.get().is_some_and(Stream::broken)
+        self.stream.as_ref().is_none_or(Stream::broken)
     }
 
     fn first(&self) -> f64 {
@@ -292,7 +298,7 @@ impl Voice {
     }
 
     fn tick(&self, time: f64) {
-        let Some(stream) = self.stream.get() else {
+        let Some(stream) = self.stream.as_ref() else {
             return;
         };
         stream.tick();
@@ -351,7 +357,7 @@ impl Voice {
     }
 
     fn status(&self) -> Option<Status> {
-        let stream = self.stream.get().filter(|_| !self.broken())?;
+        let stream = self.stream.as_ref().filter(|_| !self.broken())?;
         let at = || Some(stream.position()?.nseconds() as f64 / 1e9 - self.first());
         let length = self.last(stream).map_or(0.0, |last| last - self.first());
         let at = self.target.get().or_else(at).unwrap_or(0.0);
@@ -363,7 +369,7 @@ impl Voice {
     }
 
     fn loudness(&self, gain: f64) {
-        if let Some(stream) = self.stream.get()
+        if let Some(stream) = self.stream.as_ref()
             && (gain - self.volume.replace(gain)).abs() > 1e-4
         {
             stream.volume(gain);
@@ -376,7 +382,7 @@ impl Voice {
 
     fn frame(&self) -> Option<gdk::Texture> {
         let shown = self.clip.video && self.begun.get() && !self.broken();
-        self.stream.get().filter(|_| shown)?.frame()
+        self.stream.as_ref().filter(|_| shown)?.frame()
     }
 }
 
@@ -415,7 +421,6 @@ pub struct Player {
     folder: Option<PathBuf>,
     // Antes que los archivos: Windows no borra uno que se está reproduciendo.
     voices: RefCell<Vec<Voice>>,
-    sources: RefCell<HashMap<MediaId, Source>>,
     slide: Cell<Option<usize>>,
 }
 
@@ -424,7 +429,6 @@ impl Player {
         Rc::new(Self {
             doc,
             folder,
-            sources: RefCell::default(),
             voices: RefCell::default(),
             slide: Cell::default(),
         })
@@ -432,7 +436,7 @@ impl Player {
 
     /// Al entrar en una diapositiva: calla lo de la anterior, salvo lo que sigue sonando en las
     /// siguientes, y deja abierto lo de esta para que empiece sin esperar.
-    pub fn enter(self: &Rc<Self>, slide: usize, backward: bool) {
+    pub fn enter(&self, slide: usize, backward: bool) {
         let transition = self
             .doc
             .slides
@@ -464,7 +468,7 @@ impl Player {
     }
 
     /// El sonido con el que entra la diapositiva.
-    pub fn arrive(self: &Rc<Self>, time: f64) {
+    pub fn arrive(&self, time: f64) {
         let slide = self.slide.get().and_then(|i| self.doc.slides.get(i));
         let transition = slide.and_then(|s| s.transition.as_ref());
         if let Some((media, looped)) = transition.and_then(|t| Some((t.sound?, t.sound_loop))) {
@@ -486,7 +490,7 @@ impl Player {
         }
     }
 
-    pub fn obey(self: &Rc<Self>, what: What, time: f64) {
+    pub fn obey(&self, what: What, time: f64) {
         match what {
             // Si ya suena, porque también empieza solo, no vuelve al principio.
             What::Play(id) => self.voice(id, |v| {
@@ -513,7 +517,7 @@ impl Player {
         };
     }
 
-    fn sound(self: &Rc<Self>, media: MediaId, looped: bool, time: f64) {
+    fn sound(&self, media: MediaId, looped: bool, time: f64) {
         self.voices.borrow_mut().retain(|v| v.owner != Owner::Sound);
         let clip = MediaClip {
             media,
@@ -532,80 +536,29 @@ impl Player {
         voices.iter().find(|v| v.owner == Owner::Shape(id)).map(run)
     }
 
-    fn open(self: &Rc<Self>, owner: Owner, clip: &MediaClip) {
-        self.voices.borrow_mut().push(Voice {
+    fn open(&self, owner: Owner, clip: &MediaClip) {
+        let origin = self.doc.media(clip.media).and_then(|item| {
+            if !item.data.is_empty() {
+                return Some(Origin::Memory(item.data.clone()));
+            }
+            let link = item.link.as_deref()?;
+            linked(link, self.folder.as_deref()).map(Origin::File)
+        });
+        let voice = Voice {
             owner,
             clip: clip.clone(),
-            stream: OnceCell::new(),
+            stream: origin.and_then(|origin| Stream::open(origin, clip.video)),
             wanted: Cell::new(false),
             cued: Cell::new(false),
             begun: Cell::new(false),
             running: Cell::new(false),
             over: Cell::new(false),
-            missing: Cell::new(false),
             volume: Cell::new(-1.0),
             target: Cell::new(None),
             seen: Cell::new((0.0, 0.0)),
-        });
-        self.fetch(clip.media);
-    }
-
-    /// Prepara el archivo y se lo da a quien lo espera.
-    fn fetch(self: &Rc<Self>, media: MediaId) {
-        let known = self.sources.borrow().get(&media).cloned();
-        if let Some(source) = known {
-            return self.give(media, &source);
-        }
-        let item = self.doc.media(media);
-        let source = match item {
-            Some(item) if !item.data.is_empty() => {
-                let (data, this) = (item.data.clone(), Rc::downgrade(self));
-                glib::spawn_future_local(async move {
-                    let file = gio::spawn_blocking(move || Loose::new(&data)).await;
-                    let Some(this) = this.upgrade() else { return };
-                    let source = match file {
-                        Ok(Ok(file)) => Source::Open(Rc::new(file)),
-                        Ok(Err(error)) => {
-                            eprintln!("petal: {error}");
-                            Source::Missing
-                        }
-                        Err(_) => Source::Missing,
-                    };
-                    this.sources.borrow_mut().insert(media, source.clone());
-                    this.give(media, &source);
-                });
-                Source::Loading
-            }
-            Some(item) => item
-                .link
-                .as_deref()
-                .and_then(|link| linked(link, self.folder.as_deref()))
-                .map_or(Source::Missing, Source::Linked),
-            None => Source::Missing,
         };
-        self.sources.borrow_mut().insert(media, source.clone());
-        self.give(media, &source);
-    }
-
-    fn give(&self, media: MediaId, source: &Source) {
-        let path = match source {
-            Source::Loading => return,
-            Source::Open(file) => Some(file.path()),
-            Source::Linked(path) => Some(path.clone()),
-            Source::Missing => None,
-        };
-        let voices = self.voices.borrow();
-        let waiting = voices.iter().filter(|v| v.clip.media == media);
-        for voice in waiting.filter(|v| v.stream.get().is_none()) {
-            let path: Option<&Path> = path.as_deref();
-            match path.and_then(|path| Stream::open(path, voice.clip.video)) {
-                Some(stream) => {
-                    let _ = voice.stream.set(stream);
-                    voice.loudness(gain(&voice.clip, 0.0, None));
-                }
-                None => voice.missing.set(true),
-            }
-        }
+        voice.loudness(gain(clip, 0.0, None));
+        self.voices.borrow_mut().push(voice);
     }
 
     pub fn tick(&self, time: f64) {

@@ -2,16 +2,73 @@
 //! plataforma de GNOME 50 cierra la aplicación al abrir algunos MP3 (una aserción de decodebin3).
 use std::{
     cell::{Cell, RefCell},
-    path::Path,
-    sync::OnceLock,
+    path::PathBuf,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
 };
 
 use crate::graphics;
 use gstreamer as gst;
 use gstreamer::{ClockTime, MessageView, SeekFlags, State, prelude::*};
-use gstreamer_app::AppSink;
+use gstreamer_app::{AppSink, AppSrc, AppSrcCallbacks, AppStreamType};
 use gstreamer_video::{VideoCapsBuilder, VideoFormat, VideoFrameRef, VideoInfo, prelude::*};
 use gtk::{gdk, glib};
+
+/// De dónde se lee.
+pub enum Origin {
+    /// Un archivo enlazado.
+    File(PathBuf),
+    /// Lo que está dentro de la presentación. No se copia ni pasa por el disco: puede ser de una con
+    /// contraseña.
+    Memory(Arc<Vec<u8>>),
+}
+
+/// Lo más que se entrega de una vez.
+const CHUNK: usize = 1 << 20;
+
+/// Da `data` a GStreamer según lo pide, desde el punto que pida.
+fn serve(source: &AppSrc, data: Arc<Vec<u8>>) {
+    struct Shared(Arc<Vec<u8>>);
+    impl AsRef<[u8]> for Shared {
+        fn as_ref(&self) -> &[u8] {
+            &self.0
+        }
+    }
+    let size = data.len();
+    source.set_format(gst::Format::Bytes);
+    source.set_stream_type(AppStreamType::RandomAccess);
+    source.set_size(size as i64);
+    let whole = gst::Buffer::from_slice(Shared(data));
+    let at = Arc::new(AtomicUsize::new(0));
+    let next = at.clone();
+    source.set_callbacks(
+        AppSrcCallbacks::builder()
+            .need_data(move |source, wanted| {
+                let start = at.load(Relaxed);
+                let end = size.min(start + (wanted as usize).clamp(4096, CHUNK));
+                if start >= end {
+                    let _ = source.end_of_stream();
+                    return;
+                }
+                // Un trozo del mismo bloque de memoria.
+                if let Ok(mut part) = whole.copy_region(gst::BufferCopyFlags::MEMORY, start..end) {
+                    if let Some(part) = part.get_mut() {
+                        part.set_offset(start as u64);
+                        part.set_offset_end(end as u64);
+                    }
+                    at.store(end, Relaxed);
+                    let _ = source.push_buffer(part);
+                }
+            })
+            .seek_data(move |_, to| {
+                next.store(usize::try_from(to).unwrap_or(size).min(size), Relaxed);
+                true
+            })
+            .build(),
+    );
+}
 
 pub struct Stream {
     playbin: gst::Element,
@@ -25,16 +82,27 @@ pub struct Stream {
 
 impl Stream {
     /// Lo abre parado en el principio. Nada si aquí no se puede reproducir ninguno.
-    pub fn open(path: &Path, video: bool) -> Option<Self> {
+    pub fn open(from: Origin, video: bool) -> Option<Self> {
         static STARTED: OnceLock<bool> = OnceLock::new();
         if !STARTED.get_or_init(|| gst::init().is_ok()) {
             return None;
         }
-        let uri = glib::filename_to_uri(path, None).ok()?;
+        let uri = match &from {
+            Origin::File(path) => glib::filename_to_uri(path, None).ok()?,
+            Origin::Memory(_) => "appsrc://".into(),
+        };
         let playbin = gst::ElementFactory::make("playbin")
             .property("uri", uri.as_str())
             .build()
             .ok()?;
+        if let Origin::Memory(data) = from {
+            playbin.connect("source-setup", false, move |values| {
+                if let Ok(source) = values[1].get::<AppSrc>() {
+                    serve(&source, data.clone());
+                }
+                None
+            });
+        }
         let sink = video.then(|| {
             let caps = VideoCapsBuilder::new()
                 .format(if graphics::without_card() {
