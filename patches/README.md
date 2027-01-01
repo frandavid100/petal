@@ -81,6 +81,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/closed-pictures` | Las imágenes de una presentación cerrada se quedaban en memoria hasta cerrar la app | deckcraft |
 | `fix/ppt-notes` | Las notas de un .ppt cuya página lleva el número de diapositiva copiado: se leía el número en su lugar, y al guardar como .pptx se perdían | deckcraft |
 | `fix/ppt-properties` | El título, el autor y las fechas de un .ppt, que no se leían: al guardar como .pptx se perdían | deckcraft |
+| `fix/ppt-comments` | Los comentarios de un .ppt: no se leían, y al guardar como .pptx se perdían | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
