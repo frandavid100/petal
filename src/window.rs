@@ -117,6 +117,25 @@ impl Window {
         for (action, keys) in SHORTCUTS {
             posy_ui::keys::set_accels(app, action, keys);
         }
+        // Con una ventana de diálogo abierta, las teclas del documento son de ella: si no, Ctrl+Z
+        // desharía lo que hay detrás y no lo que se escribe.
+        let keys = glib::clone!(
+            #[weak]
+            app,
+            move |window: &adw::ApplicationWindow| {
+                if !window.is_active() {
+                    return;
+                }
+                let free = window.visible_dialog().is_none();
+                for (action, keys) in SHORTCUTS {
+                    if action.starts_with("deck.") {
+                        posy_ui::keys::set_accels(&app, action, if free { keys } else { &[] });
+                    }
+                }
+            }
+        );
+        this.window.connect_visible_dialog_notify(keys.clone());
+        this.window.connect_is_active_notify(keys);
         this.tabs.connect_selected_page_notify(glib::clone!(
             #[weak]
             this,
