@@ -39,7 +39,7 @@ use presenter::Presenter;
 use crate::{
     drawing::{self, Lane},
     hits::{self, Pick, Triggers},
-    t,
+    memory, t,
 };
 
 /// Ancho de los fotogramas que hay que componer punto a punto (Transformación, giros).
@@ -449,6 +449,7 @@ pub fn start(
             app.uninhibit(*cookie);
         }
         done();
+        memory::used();
         glib::Propagation::Proceed
     });
     window.set_default_size(960, 540);
