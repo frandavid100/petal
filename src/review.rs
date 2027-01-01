@@ -12,7 +12,7 @@ use adw::prelude::*;
 use deckcraft_engine::{
     DocState, Session,
     compare::{self, Change, ChangeKey, ChangeKind, Compare},
-    model::{Presentation, SlideId},
+    model::{Comment, Presentation, Slide},
 };
 use gtk::{gio, glib};
 use posy_ui::{
@@ -167,21 +167,24 @@ impl Reviewer {
             let place = Place::Change(*key, change.slide);
             add(difference(change), place);
         }
+        let author = engine::with(tab.uid.get(), |s| s.prefs.author.clone());
         for (i, slide) in doc.slides.iter().enumerate() {
             for (index, comment) in slide.comments.iter().enumerate() {
-                let reply = |r: &deckcraft_engine::model::Comment| Reply {
+                let reply = |r: &Comment| Reply {
                     author: r.author.clone(),
                     date: files::iso_date(&r.date),
                     text: r.text.clone(),
+                    own: !author.is_empty() && r.author == author,
                 };
                 let head = reply(comment);
                 let card = Finding {
-                    id: card(slide.id, index),
+                    id: card(slide, index),
                     kind: COMMENT,
                     title: head.author,
                     text: head.text,
                     detail: slide_name(i),
                     date: head.date,
+                    own: head.own,
                     replies: comment.replies.iter().map(reply).collect(),
                     resolved: comment.resolved,
                     can_reply: true,
@@ -282,7 +285,8 @@ impl Reviewer {
         let uid = tab.uid.get();
         match (&act, &place) {
             (Act::Go(_), Place::Word(word)) => tab.go_to(&hit(word)),
-            (Act::Go(_), Place::Comment(at) | Place::Object(at)) if !at.is_null() => tab.show(at),
+            (Act::Go(_), Place::Comment(at)) => tab.show_beside(at),
+            (Act::Go(_), Place::Object(at)) if !at.is_null() => tab.show(at),
             (Act::Go(_), Place::Change(_, slide)) => tab.show(&json!({"slide": slide})),
             (Act::Reply(_, text), Place::Comment(at)) => {
                 let _ = engine::run(uid, "slide.go", json!({"index": at["slide"]}));
@@ -738,7 +742,38 @@ pub fn comment(tab: &Rc<Tab>) {
     dialog.present(Some(&tab.root));
 }
 
-/// La tarjeta de un comentario.
-pub fn card(slide: SlideId, index: usize) -> String {
-    format!("comment {}/{index}", slide.0)
+/// La tarjeta de un comentario. No depende de su número: al borrar otro, el que está abierto en el
+/// panel y lo que se le estaba respondiendo tienen que seguir siendo los suyos.
+pub fn card(slide: &Slide, index: usize) -> String {
+    let key = |c: &Comment| format!("{} {}: {}", c.date, c.author, c.text);
+    let own = key(&slide.comments[index]);
+    let same = slide.comments[..index].iter().filter(|c| key(c) == own);
+    format!("comment {}/{} {own}", slide.id.0, same.count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_comment_keeps_its_card() {
+        let comment = |text: &str| Comment {
+            author: "Marta".into(),
+            text: text.into(),
+            ..Default::default()
+        };
+        let mut slide = Slide {
+            comments: ["Uno", "Dos", "Dos"].map(comment).into(),
+            ..Default::default()
+        };
+        let cards = |slide: &Slide| -> Vec<String> {
+            (0..slide.comments.len()).map(|i| card(slide, i)).collect()
+        };
+        let before = cards(&slide);
+        assert_ne!(before[1], before[2], "dos iguales no comparten tarjeta");
+        slide.comments.remove(0);
+        slide.comments[0].resolved = true;
+        slide.comments[0].replies.push(comment("Vale"));
+        assert_eq!(cards(&slide), before[1..]);
+    }
 }

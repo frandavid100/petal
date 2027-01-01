@@ -1063,12 +1063,17 @@ impl Tab {
 
     /// Va a una diapositiva y elige uno de sus objetos: `{slide, shape?}`.
     pub fn show(self: &Rc<Self>, place: &Value) {
+        self.uncover();
+        self.show_beside(place);
+    }
+
+    /// Lo mismo, sin esconder el panel: ahí se lee y se contesta el comentario de ese sitio.
+    pub fn show_beside(self: &Rc<Self>, place: &Value) {
         let uid = self.uid.get();
         let _ = engine::run(uid, "slide.go", json!({"index": place["slide"]}));
         if !place["shape"].is_null() {
             let _ = engine::run(uid, "edit.select", json!({"ids": [place["shape"]]}));
         }
-        self.uncover();
         self.changed();
     }
 
