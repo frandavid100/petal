@@ -163,6 +163,16 @@ pub fn export_as(p: &Presentation, defaults: &dyn Defaults, ext: &str) -> Result
     write::export(p, defaults, ct)
 }
 
+/// Is it `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`?
+pub(crate) fn is_guid(s: &str) -> bool {
+    let Some(s) = s.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else { return false };
+    s.len() == 36 && s.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
+/// The extension of a `p:cSld` with its `p14:creationId`, which tells a slide, layout or master apart
+/// from any other, in any file. It is kept with those of the part itself (`raw_ext`).
+pub(crate) const CREATION_URI: &str = "{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}";
+
 /// Content type for a file name's extension.
 pub(crate) fn mime_for(name: &str) -> &'static str {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -173,6 +183,7 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
         "bmp" => "image/bmp",
         "tif" | "tiff" => "image/tiff",
         "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
         "emf" => "image/x-emf",
         "wmf" => "image/x-wmf",
         "webp" => "image/webp",
@@ -512,7 +523,8 @@ pub struct Shape {
     /// Add-in tags (`p:custDataLst` → `ppt/tags/tagN.xml`): name/value pairs kept for round trip.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<(String, String)>,
-    /// Unmodelled XML kept for round-trip (extension lists etc.).
+    /// What tells the object apart from any other, in any file (`a16:creationId`): a GUID. A copy
+    /// has the same one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_ext: Option<String>,
     /// On a SmartArt group: the diagram's text outline, from which its shapes are regenerated.
