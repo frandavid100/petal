@@ -5,6 +5,7 @@ mod animations;
 mod canvas;
 mod chart;
 mod check;
+mod clips;
 mod colors;
 mod drawing;
 mod engine;

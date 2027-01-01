@@ -62,7 +62,7 @@ pub fn fill(uid: u64, (id, frame): (ShapeId, Xfrm), new: ShapeId) {
     }
 }
 
-/// Una imagen cabe entera, menos en un marcador de imagen, que llena recortándola. Una tabla toma
+/// Una imagen o un vídeo caben enteros, menos una imagen en su marcador, que llena recortándola. Una tabla toma
 /// el ancho. Lo demás, todo el recuadro.
 fn fit(shape: &mut Shape, frame: Xfrm) {
     let crop = shape.ph_type() == Some(PhType::Picture);
@@ -79,6 +79,12 @@ fn fit(shape: &mut Shape, frame: Xfrm) {
                 new.x += (frame.w - new.w) / 2.0;
                 new.y += (frame.h - new.h) / 2.0;
             }
+        }
+        ShapeKind::Media(_) => {
+            let (x, y) = (frame.w / old.w, frame.h / old.h);
+            (new.w, new.h) = (old.w * x.min(y), old.h * x.min(y));
+            new.x += (frame.w - new.w) / 2.0;
+            new.y += (frame.h - new.h) / 2.0;
         }
         ShapeKind::Chart(_) => new = upright(frame),
         ShapeKind::Table(table) => {

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     animations::Animations,
     chart::{self, look::Kind},
-    colors, engine, preferences, sidebar, t, ui,
+    clips, colors, engine, preferences, sidebar, t, ui,
 };
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
@@ -128,6 +128,7 @@ pub struct Toolbar {
     pub banded: gio::SimpleAction,
     pub theme: gio::SimpleAction,
     pub chart: chart::Actions,
+    pub clip: clips::Actions,
     font: gtk::DropDown,
     fonts: gtk::StringList,
     size: gtk::SpinButton,
@@ -169,6 +170,7 @@ impl Toolbar {
                 &"".to_variant(),
             ),
             chart: chart::Actions::new(),
+            clip: clips::Actions::new(),
             font,
             fonts,
             size: gtk::SpinButton::with_range(1.0, 400.0, 1.0),
@@ -469,6 +471,9 @@ impl Toolbar {
                 &self.animations.menu,
                 None,
             ),
+            self.menu("clip", "video-x-generic-symbolic", &Self::clip_menu(), None)
+                .placed(Placement::More)
+                .of("clip"),
             Self::action("comment", icons::COMMENT, t!("Comment…"), "deck.comment")
                 .placed(Placement::More),
         ];
@@ -765,6 +770,19 @@ impl Toolbar {
         menu
     }
 
+    fn clip_menu() -> ElementMenu {
+        let menu = ElementMenu::new(t!("Video and Sound"));
+        let home = menu.home();
+        home.switch(t!("Play Automatically"), "deck.clip-auto");
+        home.switch(t!("Repeat"), "deck.clip-repeat");
+        home.switch(t!("Background Music"), "deck.clip-background");
+        home.command(t!("Cover Image…"), "deck.clip-cover");
+        home.command(t!("Alternative Text…"), "deck.clip-alt-text");
+        menu.insert().command(t!("Insert Video…"), "deck.video-add");
+        menu.insert().command(t!("Insert Sound…"), "deck.sound-add");
+        menu
+    }
+
     fn shape_menu(self: &Rc<Self>) -> ElementMenu {
         let menu = ElementMenu::new(t!("Shape"));
         let page = menu.submenu(t!("Fill"));
@@ -1035,6 +1053,7 @@ impl Toolbar {
                 Some((ShapeKind::Table(_), _)) => Some("table"),
                 Some((ShapeKind::Picture { .. }, _)) => Some("image"),
                 Some((ShapeKind::Chart(_), _)) => Some("chart"),
+                Some((ShapeKind::Media(_), _)) => Some("clip"),
                 Some((ShapeKind::Shape, false)) => Some("shape"),
                 _ => None,
             };
@@ -1050,10 +1069,10 @@ impl Toolbar {
         }) else {
             return;
         };
-        // El motor deja dar formato al texto de una imagen o de un gráfico, que no se ve.
+        // El motor deja dar formato al texto de una imagen, de un gráfico o de un vídeo, que no se ve.
         let enabled = |command: &str| {
             engine::enabled(uid, command)
-                && (!matches!(state.subject, Some("image" | "chart"))
+                && (!matches!(state.subject, Some("image" | "chart" | "clip"))
                     || !command.starts_with("format."))
         };
         let theme = engine::read(uid, colors::theme).flatten();
@@ -1079,6 +1098,7 @@ impl Toolbar {
         let name = engine::read(uid, colors::theme_name).flatten();
         self.theme.set_state(&name.unwrap_or_default().to_variant());
         self.chart.sync(uid);
+        self.clip.sync(uid);
         if let Some(bar) = self.bar.get() {
             bar.follow(state.subject);
         }

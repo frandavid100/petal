@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
-    engine, files,
+    clips, engine, files,
     history::{self, Repeat},
     losses,
     passwords::Password,
@@ -158,6 +158,7 @@ impl Tab {
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
             toolbar.chart.install(&weak, &group);
+            toolbar.clip.install(&weak, &group);
             // La misma acción, en gris cuando lo elegido no es un gráfico.
             group.add_action(&toolbar.chart.alt);
             group.add_action(&toolbar.animations.paragraphs);
@@ -1177,6 +1178,15 @@ fn connect_drop(tab: &std::rc::Weak<Tab>, canvas: &Canvas) {
         let (decks, images): (Vec<_>, Vec<_>) = paths
             .into_iter()
             .partition(|p| files::is_presentation(p) || files::is_open_document(p));
+        let (clips, images): (Vec<_>, Vec<_>) = images.into_iter().partition(|p| clips::is_clip(p));
+        if !clips.is_empty() {
+            let tab = tab.clone();
+            glib::spawn_future_local(async move {
+                for path in clips {
+                    clips::add(&tab, path).await;
+                }
+            });
+        }
         for path in images {
             tab.command("insert.picture", json!({"path": path.to_string_lossy()}));
         }
