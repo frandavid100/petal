@@ -63,7 +63,7 @@ jobs:
             Copy-Item $dll.FullName (Join-Path (Split-Path $exe) 'libgtk-4-1.dll') -Force
             "===== $($x[0])"
             if ($x[0] -ne 'stem') { python packaging/accesskit/text.py $exe $x[2] }
-            foreach ($s in 1,2,3) { python packaging/accesskit/dura.py $exe $s 150 $x[2] }
+            foreach ($s in 1,2,3,5,6,7) { python packaging/accesskit/dura.py $exe $s 150 $x[2] }
             python packaging/accesskit/dura.py $exe 4 150 $x[2] --sin
           }
           exit 0
