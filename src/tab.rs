@@ -294,6 +294,7 @@ impl Tab {
                 .menu_model(&ways)
                 .dropdown_tooltip(t!("Presenting Options"))
                 .build();
+            posy_ui::access::name_split(&present, t!("Present"), t!("Presenting Options"));
             header.pack_end(&present);
             let losses = LossesButton::new("win.save-as");
             header.pack_end(&losses.root);
@@ -591,7 +592,7 @@ impl Tab {
                     self.search.refresh();
                 }
             }
-            View::Start | View::Pages => {}
+            _ => {}
         }
     }
 
@@ -688,6 +689,18 @@ impl Tab {
                 .into_owned(),
             None => t!("New Presentation").into(),
         }
+    }
+
+    /// Por dónde pasa F6: en la diapositiva, Tab va de un objeto a otro y no sale de ella.
+    pub fn zones(&self) -> Vec<gtk::Widget> {
+        let mut zones = vec![
+            self.canvas.clone().upcast::<gtk::Widget>(),
+            self.notes_area.clone().upcast(),
+            self.panel.root.clone().upcast(),
+        ];
+        zones.extend(self.toolbar.root().map(|bar| bar.clone().upcast()));
+        zones.extend(self.title.ancestor(adw::HeaderBar::static_type()));
+        zones
     }
 
     pub fn window(&self) -> Option<Rc<Window>> {
@@ -1021,10 +1034,9 @@ impl Tab {
                 }
                 let text = copied["text"].as_str().unwrap_or_default();
                 parts.push(gdk::ContentProvider::for_value(&text.to_value()));
-                let _ = self
-                    .canvas
-                    .clipboard()
-                    .set_content(Some(&gdk::ContentProvider::new_union(&parts)));
+                let content = gdk::ContentProvider::new_union(&parts);
+                let _ = self.canvas.clipboard().set_content(Some(&content));
+                COPIED.replace(Some(content.downgrade()));
             }
             Err(error) => self.refuse(&error),
         }
@@ -1033,8 +1045,10 @@ impl Tab {
 
     fn paste(self: &Rc<Self>) {
         let clipboard = self.canvas.clipboard();
-        // Lo copiado en Petal lo guarda el motor entero, con objetos y formato.
-        if clipboard.is_local() {
+        // Lo copiado de una diapositiva lo guarda el motor entero, con objetos y formato. Lo
+        // copiado en las notas o en la búsqueda también es de Petal, pero es solo texto.
+        let copied = COPIED.with_borrow(|c| c.as_ref().and_then(|c| c.upgrade()));
+        if copied.is_some() && clipboard.content() == copied {
             self.command("edit.paste", json!({}));
             return;
         }
@@ -1146,6 +1160,11 @@ impl Tab {
         });
         popover.popup();
     }
+}
+
+thread_local! {
+    /// Lo último que se copió de una diapositiva, en cualquier ventana.
+    static COPIED: RefCell<Option<glib::WeakRef<gdk::ContentProvider>>> = const { RefCell::new(None) };
 }
 
 /// Copiar, cortar y pegar solo valen con el foco en el lienzo o en las diapositivas; en las

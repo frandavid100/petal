@@ -1,6 +1,6 @@
 # Compila, empaqueta y prueba Petal para Windows y Mac. No publica nada: eso es
-# publish-windows-mac.yml. Es ocasional, como en Leaf: se lanza a mano, y solo se repite solo en
-# las propuestas que cambian los paquetes.
+# publish-windows-mac.yml. Es ocasional, como en Leaf: se lanza a mano, también en las ramas que
+# cambian los paquetes.
 name: Petal para Windows y Mac
 on:
   workflow_dispatch:
@@ -9,21 +9,6 @@ on:
         description: Para qué sistema (a veces GitHub tarda en tener un Mac libre)
         type: choice
         options: [los dos, windows, mac]
-  pull_request:
-    paths:
-      - .github/workflows/windows-mac.yml
-      - packaging/appcast.py
-      - packaging/ffmpeg.sh
-      - packaging/hostile.tar.xz
-      - packaging/package.py
-      - packaging/test-finder.py
-      - packaging/test-keys.py
-      - packaging/test-package.py
-      - packaging/test-update.py
-      - packaging/windows/**
-      - src/check.rs
-      - src/platform.rs
-      - src/updates.rs
 permissions:
   contents: read
 concurrency:

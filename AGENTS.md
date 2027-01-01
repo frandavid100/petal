@@ -12,8 +12,8 @@
 - Para que alguien pruebe una compilación sin quitar la publicada, el artefacto `petal-prueba-*`: es el mismo ejecutable con el identificador acabado en `.Devel`, otro nombre y otro icono (`packaging/devel.py`).
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
-- Los Flatpak salen siempre para x86_64 y ARM (`aarch64`), probados los dos, y sobre una versión de GNOME con soporte: la misma en GitHub (`packaging/build-bundle.sh`) y en FlatPark. Es la política de Leaf, Stem y Petal.
-- Windows y Mac: versiones ocasionales y experimentales, como en Leaf. `windows-mac.yml` compila, empaqueta y prueba (a mano, o en las propuestas que tocan los paquetes); `publish-windows-mac.yml` publica una ejecución a mano de `main` que haya pasado. Si se repite para la misma versión, sube `SEQUENCE` en `packaging/package.py`.
+- Los Flatpak salen siempre para x86_64 y ARM (`aarch64`), probados los dos, y sobre una versión de GNOME con soporte: la misma en GitHub (`packaging/build-bundle.sh`) y en FlatPark. Es la política de Leaf, Stem y Petal. En las propuestas la CI solo compila x86_64; `main` compila los dos, y para probar ARM en tu rama se lanza `build.yml` a mano.
+- Windows y Mac: versiones ocasionales y experimentales, como en Leaf. `windows-mac.yml` compila, empaqueta y prueba (a mano; también en tu rama si tocas los paquetes, `check.rs`, `platform.rs` o `updates.rs`, una vez y al acabar); `publish-windows-mac.yml` publica una ejecución a mano de `main` que haya pasado. Si se repite para la misma versión, sube `SEQUENCE` en `packaging/package.py`.
 - Microsoft Store: `packaging/microsoft-store` envuelve el paquete de Windows y `microsoft-store.yml` lo prueba; la ficha y los pasos, en `docs/MICROSOFT_STORE.md`. Si Petal empieza a guardar o enviar algo más, actualiza `docs/PRIVACY.md`.
 
 | Archivo | Qué hace |
@@ -45,6 +45,7 @@
 | `files.rs` | Abrir, guardar, PDF |
 | `passwords.rs` | Abrir, proteger y desproteger archivos con contraseña. Solo está en memoria (`Tab::password`); las copias de recuperación de un archivo protegido se escriben ya cifradas |
 | `platform.rs` | Lo que en Windows y en Mac va con el programa: idioma, tipos de letra, diccionarios y GStreamer |
+| `memory.rs` | Cuándo devuelve glibc la memoria: al abrir y en reposo, no mientras se trabaja |
 | `graphics.rs` | Sin tarjeta gráfica, dibujar sin cargar OpenGL, y el estilo que eso pide |
 | `updates.rs` | Actualizar desde dentro en Mac, con Sparkle (pieza de posy-ui): órdenes y sección del menú. La lista de versiones la escribe `packaging/appcast.py` |
 | `check.rs` | `petal --check-package`: prueba un paquete abriendo, editando, guardando y reproduciendo |

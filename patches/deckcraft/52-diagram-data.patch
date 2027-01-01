@@ -1,0 +1,74 @@
+commit 90ac3439220d9796f7d0fb67404ee733e6c3d51c
+Author: Claude <noreply@anthropic.com>
+Date:   Fri Jan 1 11:20:52 2027 +0000
+
+    Los datos de un diagrama se guardan como estaban
+    
+    Un SmartArt con dibujo volvía a escribir sus datos solo con el texto. Diagram lleva ahora los
+    originales, y se dejan cuando una orden cambia el esquema o el aspecto.
+    
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+    Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+
+diff --git a/crates/engine/src/cmd/smartart/edit.rs b/crates/engine/src/cmd/smartart/edit.rs
+index 3cd4430..3d4a0dd 100644
+--- a/crates/engine/src/cmd/smartart/edit.rs
++++ b/crates/engine/src/cmd/smartart/edit.rs
+@@ -60,6 +60,7 @@ fn edit_diagram<T>(s: &mut Session, p: &Value, cmd: &str, f: impl FnOnce(&mut Di
+         let out = f(&mut d)?;
+         normalize(&mut d.nodes);
+         d.imported = false;
++        d.data.clear();
+         let kids = regenerate(cmd, doc, &d, child)?;
+         let shapes = crate::shapes_mut(doc, sel).ok_or_else(|| bad(cmd, "no slide"))?;
+         let sh = deckcraft_model::find_shape_mut(shapes, gid).ok_or_else(|| bad(cmd, "no such shape"))?;
+diff --git a/crates/engine/src/media_refs.rs b/crates/engine/src/media_refs.rs
+index eb4b4cc..385fc99 100644
+--- a/crates/engine/src/media_refs.rs
++++ b/crates/engine/src/media_refs.rs
+@@ -203,6 +203,9 @@ macro_rules! walkers {
+                         f(p);
+                     }
+                 }
++                for (_, _, id) in &$($m)? d.data {
++                    f(id);
++                }
+             }
+         }
+ 
+diff --git a/crates/model/src/lib.rs b/crates/model/src/lib.rs
+index d6e68bc..c1d189b 100644
+--- a/crates/model/src/lib.rs
++++ b/crates/model/src/lib.rs
+@@ -419,6 +419,11 @@ pub struct Diagram {
+     pub style_xml: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub colors_xml: Option<String>,
++    /// The file's own data model (the format of each text, sizes set by hand, links…) and the parts
++    /// it points to, as in `ShapeKind::Opaque::parts`: the first entry is the data. Written back
++    /// while the outline and the look are those of the file; empty once they change.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub data: Vec<(String, String, MediaId)>,
+ }
+ 
+ /// One line of the Text Pane: its text and outline level (0 = top level).
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index 5ac0072..f378597 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -1770,6 +1770,7 @@ fn diagram_to(d: &deckcraft_model::Diagram) -> cd_dgm::Diagram {
+         layout_xml: d.layout_xml.clone(),
+         style_xml: d.style_xml.clone(),
+         colors_xml: d.colors_xml.clone(),
++        data: d.data.iter().map(|(r, t, m)| (r.clone(), t.clone(), media_id_to(*m))).collect(),
+     }
+ }
+ 
+@@ -1794,6 +1795,7 @@ fn diagram_from(d: cd_dgm::Diagram) -> deckcraft_model::Diagram {
+         layout_xml: d.layout_xml,
+         style_xml: d.style_xml,
+         colors_xml: d.colors_xml,
++        data: d.data.into_iter().map(|(r, t, m)| (r, t, media_id_from(m))).collect(),
+     }
+ }
+ 

@@ -1298,3 +1298,6 @@ msgstr "Selección"
 
 msgid "Next slide after (s)"
 msgstr "Pasar sola a los (s)"
+
+msgid "Slide {number} of {count}"
+msgstr "Diapositiva {number} de {count}"
