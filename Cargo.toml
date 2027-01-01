@@ -1,6 +1,6 @@
 [package]
 name = "petal"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -10,10 +10,10 @@ description = "Presentaciones para GNOME, sobre el motor de DeckCraft"
 [dependencies]
 # La revisión 28d8cb94 de storytold/deckcraft, la estudiada con archivos reales, con nuestros
 # arreglos (rama petal de la copia): patches/README.md.
-deckcraft-engine = { git = "https://github.com/frandavid100/deckcraft", rev = "447a258d9938da3e1845a87154fc8941b26c7103" }
-deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "447a258d9938da3e1845a87154fc8941b26c7103" }
-deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "447a258d9938da3e1845a87154fc8941b26c7103" }
-deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "447a258d9938da3e1845a87154fc8941b26c7103" }
+deckcraft-engine = { git = "https://github.com/frandavid100/deckcraft", rev = "9720876a280ae6bebd0e8bfcef3176b9173c5414" }
+deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "9720876a280ae6bebd0e8bfcef3176b9173c5414" }
+deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "9720876a280ae6bebd0e8bfcef3176b9173c5414" }
+deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "9720876a280ae6bebd0e8bfcef3176b9173c5414" }
 # Las piezas comunes a Leaf, Stem y Petal.
 posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "cbde23cd75906fe06242ad41b2333da10edeb57a" }
 serde_json = "1"
@@ -59,6 +59,23 @@ craft-pptx = { path = "vendor/craft-pptx" }
 craft-drawingml = { path = "vendor/craft-drawingml" }
 
 # El motor dibuja en la CPU: sin optimizar sería inutilizable.
+# Las herramientas de `examples/` se piden aparte. Si no, `cargo test --release` las enlaza todas a la
+# vez, cada una con `lto = "fat"`, y agota la memoria de los equipos de GitHub. `media` la usa la CI.
+[features]
+herramientas = []
+
+[[example]]
+name = "commands"
+required-features = ["herramientas"]
+
+[[example]]
+name = "play"
+required-features = ["herramientas"]
+
+[[example]]
+name = "render"
+required-features = ["herramientas"]
+
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"

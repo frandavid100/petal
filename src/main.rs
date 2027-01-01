@@ -45,6 +45,7 @@ mod sidebar;
 mod slide_size;
 mod spacing;
 mod start;
+mod steady;
 mod structure;
 mod tab;
 mod tables;

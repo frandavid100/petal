@@ -90,12 +90,7 @@ impl Sidebar {
                     }
                     _ => return glib::Propagation::Proceed,
                 };
-                let result = engine::run(this.uid.get(), command, json!({}));
-                if let ("slide.new", Ok(new)) = (command, result) {
-                    footers::follow(this.uid.get(), &new);
-                }
-                (this.changed)();
-                this.focus_current();
+                this.run(command, json!({}));
                 glib::Propagation::Stop
             }
         ));
@@ -111,6 +106,25 @@ impl Sidebar {
     pub fn pictures(&self) -> HashMap<SlideId, gtk::Picture> {
         let rows = self.rows.borrow();
         rows.iter().map(|r| (r.id, r.picture.clone())).collect()
+    }
+
+    /// Hace algo con la diapositiva elegida sin que el teclado salga de la lista. Las filas se rehacen
+    /// ya, y sin el foco: si se quita la que lo tiene, GTK lo mueve después por su cuenta.
+    fn run(self: &Rc<Self>, command: &str, params: serde_json::Value) {
+        let result = engine::run(self.uid.get(), command, params);
+        if let ("slide.new", Ok(new)) = (command, result) {
+            footers::follow(self.uid.get(), &new);
+        }
+        // Sin diapositivas, que GTK lleve el foco a lo siguiente.
+        let empty = engine::read(self.uid.get(), |d| d.doc.slides.is_empty()).unwrap_or(true);
+        if let Some(window) = self.list.root().and_downcast::<gtk::Window>()
+            && !empty
+        {
+            gtk::prelude::GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
+        }
+        self.sync();
+        (self.changed)();
+        self.focus_current();
     }
 
     pub fn focus_current(&self) {
@@ -134,6 +148,8 @@ impl Sidebar {
         };
         if !same {
             let mut old = self.rows.take();
+            // Quitada de la lista, una fila elegida se sigue dando por elegida y no se deja elegir.
+            self.list.select_row(gtk::ListBoxRow::NONE);
             self.list.remove_all();
             let rows: Vec<Rc<Row>> = doc
                 .slides

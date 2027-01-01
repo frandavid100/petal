@@ -85,8 +85,10 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | espera a craft-libs 12957 | Editar los elementos de un SmartArt (`outline.rs`), y dibujarlo mejor: el estilo elegido a mano para una forma, la sangría de las viñetas, la flecha que rodea un ciclo y las casillas que se ensanchan para su texto | craft-libs |
 | `fix/closed-pictures` | Las imágenes de una presentación cerrada se quedaban en memoria hasta cerrar la app | deckcraft |
 | `fix/ppt-notes` | Las notas de un .ppt cuya página lleva el número de diapositiva copiado: se leía el número en su lugar, y al guardar como .pptx se perdían | deckcraft |
+| `fix/typing-format` | La negrita, el tamaño, el color o la letra elegidos sin seleccionar nada, junto a una palabra: no hacían nada, y ahora son para lo que se escriba a continuación | deckcraft |
 | `fix/pptx-stretched-diagram` | Lo que un SmartArt lleva girado se deformaba al guardar si se había estirado | craft-libs |
 | `fix/ungroup-stretched` | Lo mismo al desagrupar un grupo estirado | deckcraft |
+| `fix/typing-in-field` | Un número de diapositiva o una fecha son una sola pieza: escribir dentro los partía, y borrar una parte dejaba el resto | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
