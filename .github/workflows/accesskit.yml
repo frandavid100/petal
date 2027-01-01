@@ -46,18 +46,20 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          python -m pip install -q comtypes
           Start-Process narrator.exe; Start-Sleep 8
           $dll = Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll | Select-Object -First 1
           python packaging/accesskit/long.py "$env:RUNNER_TEMP/long.docx"
-          foreach ($x in @(@('leaf','v0.1.0-beta.3-windows.1',''), @('petal','v0.1.0-beta.3-windows.1','{TAB} {TAB} {F2}'))) {
+          foreach ($x in @(@('leaf','v0.1.0-beta.3-windows.1',''), @('petal','v0.1.0-beta.3-windows.1','TAB TAB F2'))) {
             gh release download $x[1] -R "frandavid100/$($x[0])" -p '*portable.zip' -D zips
             Expand-Archive (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName "$env:RUNNER_TEMP\$($x[0])"
             $exe = (Get-ChildItem "$env:RUNNER_TEMP\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
             Copy-Item $dll.FullName (Join-Path (Split-Path $exe) 'libgtk-4-1.dll') -Force
             "===== $($x[0])"
-            ./packaging/accesskit/text.ps1 $exe $x[2]
-            if ($x[0] -eq 'leaf') { "===== leaf, documento largo"; ./packaging/accesskit/text.ps1 $exe '' "$env:RUNNER_TEMP/long.docx" }
+            python packaging/accesskit/text.py $exe $x[2]
+            if ($x[0] -eq 'leaf') { "===== leaf, documento largo"; python packaging/accesskit/text.py $exe '' "$env:RUNNER_TEMP/long.docx" }
           }
+          exit 0
   mac:
     runs-on: macos-15
     timeout-minutes: 90
@@ -67,7 +69,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           brew update --quiet
-          brew install --quiet pkgconf gettext gtk4 meson ninja sassc
+          brew install --quiet pkgconf gettext gtk4 meson ninja sassc cliclick
           rustup toolchain install stable --profile minimal
           rustup default stable
       - uses: actions/cache@v4
@@ -93,4 +95,5 @@ jobs:
             python3 packaging/accesskit/swap.py "$app" "$lib" || continue
             echo "===== $name"
             bash packaging/accesskit/text.sh "$app" "$keys" || true
+            [ $name = leaf ] && { python3 packaging/accesskit/long.py /tmp/long.docx; echo "===== largo"; bash packaging/accesskit/text.sh "$app" "" /tmp/long.docx; } || true
           done

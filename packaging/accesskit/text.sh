@@ -1,7 +1,7 @@
 #!/bin/bash
 # El texto que lee VoiceOver en una app: text.sh APP.app "CÓDIGOS DE TECLA PREVIOS"
 exe=$(ls "$1"/Contents/MacOS/* | head -1)
-"$exe" > /tmp/app.log 2>&1 & pid=$!
+"$exe" ${3:+"$3"} > /tmp/app.log 2>&1 & pid=$!
 sleep 25
 cat > /tmp/text.scpt <<'S'
 on show(p, k)
@@ -33,16 +33,28 @@ on run argv
       set x to entire contents of window 1 of p
     end try
     delay 3
+    set out to out & my show(p, "al abrir")
+    set {x, y} to position of window 1 of p
+    set {w, h} to size of window 1 of p
+    do shell script "cliclick c:" & (x + w div 2) & "," & (y + h div 2)
+    delay 1
+    set out to out & my show(p, "pulsar en el centro")
     repeat with k in (rest of argv)
       key code (k as integer)
       delay 0.8
       set out to out & my show(p, "tecla " & k)
     end repeat
-    keystroke "Hello world"
+    repeat with c in characters of "Hello world"
+      keystroke c
+      delay 0.15
+    end repeat
     delay 0.8
     key code 36
     delay 0.8
-    keystroke "Second line"
+    repeat with c in characters of "Second line"
+      keystroke c
+      delay 0.15
+    end repeat
     delay 1.2
     set out to out & my show(p, "escribir")
     repeat with k in {126, 123, 124, 125}
@@ -57,6 +69,10 @@ on run argv
   return out
 end run
 S
-perl -e 'alarm 120; exec @ARGV' osascript /tmp/text.scpt $pid $2
+perl -e 'alarm 240; exec @ARGV' osascript /tmp/text.scpt $pid $2
+t() { ps -o cputime= -p $pid | awk -F'[:.]' '{print ($1*60+$2)*1000+$3*10}'; }
+a=$(t); osascript -e 'tell application "System Events" to repeat 15 times' -e 'keystroke "x"' -e 'delay 0.5' -e 'end repeat'; b=$(t)
+osascript -e 'tell application "System Events" to repeat 15 times' -e 'key code 123' -e 'delay 0.5' -e 'end repeat'; c=$(t)
+echo "TIEMPO por letra $(( (b-a)/15 )) ms, por flecha $(( (c-b)/15 )) ms"
 kill -0 $pid && echo "SIGUE ABIERTA" || { echo "SE HA CERRADO"; tail -5 /tmp/app.log; }
 kill -9 $pid
