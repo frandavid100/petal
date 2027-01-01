@@ -49,7 +49,7 @@ jobs:
           python -m pip install -q comtypes
           $dll = Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll | Select-Object -First 1
           python packaging/accesskit/long.py "$env:RUNNER_TEMP/long.docx"
-          foreach ($x in @(@('leaf','v0.1.0-beta.3-windows.1',''), @('petal','v0.1.0-beta.3-windows.1','TAB TAB F2'))) {
+          foreach ($x in @(@('leaf','v0.1.0-beta.4-windows.1',''), @('petal','v0.1.0-beta.4-windows.1','TAB TAB F2'))) {
             gh release download $x[1] -R "frandavid100/$($x[0])" -p '*portable.zip' -D zips
             Expand-Archive (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName "$env:RUNNER_TEMP\$($x[0])"
             $exe = (Get-ChildItem "$env:RUNNER_TEMP\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
@@ -58,43 +58,4 @@ jobs:
             python packaging/accesskit/text.py $exe $x[2]
             if ($x[0] -eq 'leaf') { "===== leaf, documento largo"; python packaging/accesskit/text.py $exe '' "$env:RUNNER_TEMP/long.docx" }
           }
-          '===== petal, con el Narrador'; Start-Process narrator.exe; Start-Sleep 8
-          python packaging/accesskit/text.py $exe 'TAB TAB F2'
           exit 0
-  mac:
-    runs-on: macos-15
-    timeout-minutes: 90
-    env:
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          brew update --quiet
-          brew install --quiet pkgconf gettext gtk4 meson ninja sassc cliclick
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-      - uses: actions/cache@v4
-        with:
-          path: gtk-accesskit
-          key: gtk-texto-mac-${{ hashFiles('packaging/accesskit/gtk.sh', 'packaging/accesskit/text.patch') }}
-      - name: GTK con AccessKit
-        run: |
-          l=$(pkg-config --variable=libdir gtk4)/libgtk-4.1.dylib
-          otool -l "$l" | grep -A4 LC_BUILD_VERSION
-          bash packaging/accesskit/gtk.sh gtk-accesskit
-          otool -l "$l" | grep -A4 LC_BUILD_VERSION
-          python3 -c "import ctypes,sys; l=ctypes.CDLL(sys.argv[1]); print('CARGA', l.gtk_get_minor_version())" "$l"
-      - name: Mirar las tres apps
-        if: ${{ !cancelled() }}
-        run: |
-          lib=$(find gtk-accesskit -name 'libgtk-4.1.dylib' | head -1)
-          for x in leaf:v0.1.0-beta.3-macos.1 petal:v0.1.0-beta.3-macos.1; do
-            name=${x%%:*}; keys=; [ $name = petal ] && keys="48 48 120"
-            gh release download "${x#*:}" -R "frandavid100/$name" -p '*arm64.zip' -D "zips/$name"
-            mkdir "$RUNNER_TEMP/$name"; ditto -x -k zips/$name/*.zip "$RUNNER_TEMP/$name"
-            app=$(find "$RUNNER_TEMP/$name" -maxdepth 2 -name '*.app' | head -1)
-            python3 packaging/accesskit/swap.py "$app" "$lib" || continue
-            echo "===== $name"
-            bash packaging/accesskit/text.sh "$app" "$keys" || true
-            [ $name = leaf ] && { python3 packaging/accesskit/long.py /tmp/long.docx; echo "===== largo"; bash packaging/accesskit/text.sh "$app" "" /tmp/long.docx; } || true
-          done

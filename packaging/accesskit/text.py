@@ -1,6 +1,7 @@
 """El texto que lee un lector de pantalla de Windows: text.py APP.EXE "TECLAS PREVIAS" [ARCHIVO]
 Usa la misma vía que NVDA y el Narrador (UI Automation por COM)."""
-import ctypes, faulthandler, subprocess, sys, time
+import ctypes, faulthandler, os, subprocess, sys, time
+sys.coinit_flags = 0  # sin esto, los avisos no llegan
 import comtypes, comtypes.client
 faulthandler.enable()
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
@@ -76,15 +77,17 @@ def measure(what):
     print(f"  TIEMPO {what}: por letra {(b-a)/15:.0f} ms, por flecha {(c-b)/15:.0f} ms")
 user32.SetForegroundWindow(hwnd); time.sleep(1); press("ESC", 2)
 for k in before.split(): press(k, 1)
+if not doc: typed("Hello world"); press("ENTER"); typed("Second line"); press("^HOME")
 measure("sin lector")
 window = uia.ElementFromHandle(hwnd)
 print("  elementos:", window.FindAll(U.TreeScope_Descendants, uia.CreateTrueCondition()).Length); time.sleep(2)
+measure("con el árbol")
 live = Live()
 uia.AddAutomationEventHandler(U.UIA_LiveRegionChangedEventId, window, U.TreeScope_Subtree, None, live)
 user32.SetForegroundWindow(hwnd); time.sleep(1)
+measure("con avisos")
 show("al abrir")
 if not doc:
-    typed("Hello world"); press("ENTER"); typed("Second line"); time.sleep(.5); show("escribir")
     try: print("  TODO:", repr(pattern()[1].DocumentRange.GetText(-1)))
     except Exception as e: print("  TODO: error", e)
 for k in "^HOME RIGHT ^RIGHT DOWN HOME +RIGHT +END RIGHT ^B ^B".split(): press(k); show(k)
