@@ -83,6 +83,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/ppt-properties` | El título, el autor y las fechas de un .ppt, que no se leían: al guardar como .pptx se perdían | deckcraft |
 | `fix/ppt-comments` | Los comentarios de un .ppt: no se leían, y al guardar como .pptx se perdían | deckcraft |
 | `fix/ppt-transitions` | Las transiciones de un .ppt y el paso automático de sus diapositivas, que no se leían | deckcraft |
+| `fix/ppt-connectors` | Las líneas de un .ppt siguen unidas a sus formas; se guardaban sueltas | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
