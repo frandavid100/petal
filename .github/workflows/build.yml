@@ -56,6 +56,13 @@ jobs:
         run: |
           flatpak --user install -y --noninteractive dist-devel/*.flatpak
           xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- bash packaging/test-devel.sh
+      - name: Usar el Flatpak con un lector de pantalla
+        run: |
+          # Después de los demás, que se prueban sin el servicio de accesibilidad.
+          sudo apt-get install -y --no-install-recommends at-spi2-core python3-gi
+          xvfb-run -a -s '-screen 0 1280x840x24' dbus-run-session -- /usr/bin/python3 packaging/test-reader.py \
+            "$HOME/lector.pptx" flatpak run --socket=x11 --nosocket=wayland --filesystem=home \
+            --env=LANGUAGE=es --env=GSK_RENDERER=cairo io.github.frandavid100.petal
       - name: Vídeos y sonidos en el Flatpak
         run: |
           bash packaging/samples.sh muestras
