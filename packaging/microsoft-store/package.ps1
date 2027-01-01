@@ -24,12 +24,8 @@ $stage = (Get-ChildItem "$work/unpacked" -Directory | Select-Object -First 1).Fu
 $build = Get-Content "$stage/BUILD.json" -Raw | ConvertFrom-Json
 $petal = $build.version
 
-# La tienda pide cuatro números que siempre suban, el primero distinto de 0 y el último 0.
-# 0.1.0-alpha.3-windows.1 es 1.0.31.0, y 0.1.0-beta.1-windows.1, 1.0.10011.0. Como en Leaf.
-if ($petal -notmatch '^0\.1\.0-(alpha|beta)\.(\d+)-windows\.(\d)$') { throw "Falta decidir la versión de tienda de $petal" }
-$number = [int]$Matches[2] * 10 + [int]$Matches[3]
-if ($Matches[1] -eq 'beta') { $number += 10000 }
-$version = "1.0.$number.0"
+$version = python "$PSScriptRoot/../versions.py" store $petal
+if ($LASTEXITCODE -ne 0) { throw 'Falta la versión de tienda' }
 
 $manifest = Get-Content "$PSScriptRoot/AppxManifest.xml.in" -Raw
 $values = @{ IDENTITY_NAME = $id.identityName; PUBLISHER = $id.publisher; VERSION = $version

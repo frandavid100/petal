@@ -1676,3 +1676,9 @@ msgstr "Lista"
 
 msgid "Slide {number} of {count}"
 msgstr "Diapositiva {number} de {count}"
+
+msgid "{name}: on"
+msgstr "{name}: sí"
+
+msgid "{name}: off"
+msgstr "{name}: no"
