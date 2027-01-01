@@ -8,7 +8,7 @@
 - El motor no se toca salvo en `vendor/`; cada arreglo se anota en `patches/README.md` y se propone a sus autores (la propuesta la abre David).
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
 - Una sola sesión del motor para todas las pestañas (`engine.rs`). Dibujo fuera del hilo de la interfaz (`drawing.rs`).
-- `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos; `--example play` da órdenes a un archivo y lo guarda.
+- `cargo run --features herramientas --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos; `--example play` da órdenes a un archivo y lo guarda. Todas menos `media` necesitan `--features herramientas`.
 - Para que alguien pruebe una compilación sin quitar la publicada, el artefacto `petal-prueba-*`: es el mismo ejecutable con el identificador acabado en `.Devel`, otro nombre y otro icono (`packaging/devel.py`).
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - Espacio, bordes, estilos y sombra con archivos reales: `PETAL_LOOKS=<carpeta> cargo test looks_from_real -- --ignored`.
