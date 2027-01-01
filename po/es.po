@@ -1655,3 +1655,6 @@ msgstr "Pegar diapositivas"
 
 msgid "With this change, items that were moved by hand will go back to their usual place."
 msgstr "Con este cambio, los elementos que se movieron a mano volverán a su sitio habitual."
+
+msgid "Slide {number} of {count}"
+msgstr "Diapositiva {number} de {count}"

@@ -338,6 +338,7 @@ impl Tab {
                 .menu_model(&ways)
                 .dropdown_tooltip(t!("Presenting Options"))
                 .build();
+            posy_ui::access::name_split(&present, t!("Present"), t!("Presenting Options"));
             header.pack_end(&present);
             let losses = LossesButton::new("win.save-as");
             header.pack_end(&losses.root);
@@ -643,7 +644,7 @@ impl Tab {
                     self.search.refresh();
                 }
             }
-            View::Start | View::Pages => {}
+            _ => {}
         }
     }
 
@@ -740,6 +741,18 @@ impl Tab {
                 .into_owned(),
             None => t!("New Presentation").into(),
         }
+    }
+
+    /// Por dónde pasa F6: en la diapositiva, Tab va de un objeto a otro y no sale de ella.
+    pub fn zones(&self) -> Vec<gtk::Widget> {
+        let mut zones = vec![
+            self.canvas.clone().upcast::<gtk::Widget>(),
+            self.notes_area.clone().upcast(),
+            self.panel.root.clone().upcast(),
+        ];
+        zones.extend(self.toolbar.root().map(|bar| bar.clone().upcast()));
+        zones.extend(self.title.ancestor(adw::HeaderBar::static_type()));
+        zones
     }
 
     pub fn window(&self) -> Option<Rc<Window>> {

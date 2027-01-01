@@ -2,6 +2,7 @@
 use crate::{
     graphics,
     layouts::{self, Place},
+    memory,
 };
 use std::{
     sync::{
@@ -54,7 +55,24 @@ pub async fn run<T: Send + 'static>(
             }
         }))
         .ok()?;
-    receiver.recv().await.ok()
+    let result = receiver.recv().await.ok();
+    memory::used();
+    result
+}
+
+/// Ejecuta `job` en cada hilo de dibujo, cuando acabe lo que tenga pendiente.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub async fn in_each_lane(job: fn()) {
+    for to in [Lane::Canvas, Lane::Thumbnails] {
+        let (sender, receiver) = async_channel::bounded(1);
+        let job = move || {
+            job();
+            let _ = sender.send_blocking(());
+        };
+        if lane(to).send(Box::new(job)).is_ok() {
+            let _ = receiver.recv().await;
+        }
+    }
 }
 
 pub fn threads() -> u16 {

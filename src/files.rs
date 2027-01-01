@@ -14,7 +14,7 @@ use gtk::{gio, glib, prelude::*};
 use serde_json::json;
 
 use crate::{
-    engine,
+    engine, memory,
     passwords::{self, Error, Password},
     t,
 };
@@ -58,6 +58,7 @@ pub async fn load(path: PathBuf, password: Option<Password>) -> Result<LoadedFil
 
 pub async fn open(path: PathBuf, password: Option<Password>) -> Result<Opened, Error> {
     let name = path.to_string_lossy().into_owned();
+    let _opening = memory::opening();
     let loaded = load(path, password).await?;
     let opened: Result<Opened, String> = engine::session(|s| {
         let token = s.stage_loaded(loaded);

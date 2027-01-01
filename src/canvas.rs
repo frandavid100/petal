@@ -385,6 +385,24 @@ impl Canvas {
         Affine::translate(Vec2::new(ox, oy)) * Affine::scale(self.imp().scale.get())
     }
 
+    /// El menú del botón secundario con la tecla Menú o Mayús+F10: en medio de lo elegido o, si no
+    /// hay nada, de la diapositiva.
+    fn menu_by_keyboard(&self) {
+        let at = engine::read(self.imp().uid.get(), |d| {
+            let chosen = d.selection.shapes.first().and_then(|id| d.shape(*id));
+            chosen.map(|shape| {
+                let frame = cmd::xfrm_of(&d.doc, &d.selection, shape);
+                self.to_widget() * frame.affine() * Point::new(frame.w / 2.0, frame.h / 2.0)
+            })
+        });
+        let (w, h) = (f64::from(self.width()), f64::from(self.height()));
+        let at = at.flatten().unwrap_or(Point::new(w / 2.0, h / 2.0));
+        let context = self.imp().context.borrow().clone();
+        if let Some(f) = context {
+            f(at.x.clamp(0.0, w), at.y.clamp(0.0, h));
+        }
+    }
+
     /// Pone al día las marcas de los comentarios.
     pub fn show_pins(&self) {
         let pins = engine::read(self.imp().uid.get(), pins::of).unwrap_or_default();
@@ -1254,6 +1272,11 @@ impl Canvas {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |controller, key, _, state| {
+                let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+                if key == gdk::Key::Menu || (key == gdk::Key::F10 && shift) {
+                    canvas.menu_by_keyboard();
+                    return glib::Propagation::Stop;
+                }
                 let typing = engine::read(canvas.imp().uid.get(), |d| {
                     d.selection.text.is_some() || d.selection.shapes.len() == 1
                 });

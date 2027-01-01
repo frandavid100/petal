@@ -163,7 +163,13 @@ impl Sidebar {
                     .hidden
                     .then_some(t!("Hidden: skipped when presenting")),
             );
-            let name = format!("{} {}", t!("Slide"), i + 1);
+            let number = (i + 1).to_string();
+            let mut name = t!("Slide {number}").replace("{number}", &number);
+            let title = slide.title();
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !title.is_empty() {
+                name = format!("{name}. {title}");
+            }
             row.row
                 .update_property(&[gtk::accessible::Property::Label(&name)]);
         }
