@@ -190,6 +190,7 @@ fn description(label: &str) -> &str {
         "Paste Formatting" => t!("Copy Formatting"),
         "Theme Colors" => t!("Colors"),
         "Theme Fonts" => t!("Fonts"),
+        "Reuse Slides…" => t!("Paste Slides"),
         "Themes" => t!("Theme"),
         "Slide Size" => t!("Slide Size"),
         "Header & Footer" => t!("Number, Date and Footer"),

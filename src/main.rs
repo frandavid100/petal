@@ -2,6 +2,7 @@
 // En Windows, sin una ventana de terminal detrás.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod animations;
+mod bring;
 mod canvas;
 mod chart;
 mod check;

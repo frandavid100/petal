@@ -1619,3 +1619,12 @@ msgstr "Escala de grises"
 
 msgid "Nocturne"
 msgstr "Nocturno"
+
+msgid "Pasted with the look of this presentation"
+msgstr "Pegado con el aspecto de esta presentación"
+
+msgid "Keep Original Look"
+msgstr "Conservar el original"
+
+msgid "Paste Slides"
+msgstr "Pegar diapositivas"
