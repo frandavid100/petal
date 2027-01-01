@@ -100,6 +100,10 @@ impl Reading {
         (start + ch).min(self.text.len()) as u32
     }
 
+    pub fn len(&self) -> usize {
+        self.text.len()
+    }
+
     pub fn contents(&self, range: Range<u32>) -> Option<String> {
         let end = (range.end as usize).min(self.text.len());
         Some(self.text.get(range.start as usize..end)?.iter().collect())
