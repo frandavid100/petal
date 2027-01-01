@@ -567,6 +567,15 @@ impl Toolbar {
         self.duration.set_digits(1);
         seconds(t!("Duration (s)"), &self.duration);
         seconds(t!("Next slide after (s)"), &self.wait);
+        // Sin tiempo se ve una raya, que no estorba al escribir un número a su lado.
+        self.wait.set_numeric(false);
+        self.wait.connect_input(|spin| {
+            let text = spin.text().replace(',', ".").replace('—', "");
+            Some(match text.trim() {
+                "" => Ok(0.0),
+                text => text.parse().map_err(|_| ()),
+            })
+        });
         self.wait.connect_output(|spin| {
             let on = spin.value() > 0.0;
             if !on {

@@ -110,7 +110,7 @@ impl Sidebar {
         rows.iter().map(|r| (r.id, r.picture.clone())).collect()
     }
 
-    fn focus_current(&self) {
+    pub fn focus_current(&self) {
         if let Some(row) = self.list.selected_row() {
             row.grab_focus();
         }

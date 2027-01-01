@@ -438,6 +438,7 @@ fn open(tab: &Rc<Tab>, index: Option<usize>) {
                 tab.refuse(&error);
             }
             tab.changed();
+            tab.canvas.grab_focus();
         }
     };
     if let Some(index) = index.filter(|_| old.is_some()) {

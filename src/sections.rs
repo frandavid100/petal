@@ -166,7 +166,8 @@ fn change(tab: &Rc<Tab>, label: &str, run: impl FnOnce(&mut Presentation, &mut S
     if let Err(error) = engine::change(tab.uid.get(), label, run) {
         tab.refuse(&error);
     }
-    tab.changed();
+    tab.update();
+    tab.sidebar.focus_current();
 }
 
 /// Las acciones de los menús. Las de una sección reciben su número.
@@ -250,7 +251,6 @@ pub fn heading(groups: &[Group], i: usize) -> gtk::MenuButton {
         .child(&content)
         .css_classes(["flat", "section-name"])
         .halign(gtk::Align::Start)
-        .tooltip_text(t!("Section"))
         .build();
     button.update_property(&[gtk::accessible::Property::Label(&format!(
         "{}: {}",
@@ -277,6 +277,10 @@ pub fn heading(groups: &[Group], i: usize) -> gtk::MenuButton {
         item(&end, t!("Remove Section"), "deck.section-remove", true);
         menu.append_section(None, &end);
         button.set_menu_model(Some(&menu));
+        if let Some(popover) = button.popover() {
+            popover.set_halign(gtk::Align::Start);
+            popover.set_has_arrow(false);
+        }
     });
     button
 }
