@@ -1,9 +1,15 @@
 //! La única sesión del motor, compartida por todas las pestañas para que se pueda
 //! copiar de una presentación a otra. El documento, el historial y la selección son suyos.
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
-use deckcraft_engine::{DocState, Session, UiRequest, model::ShapeKind};
+use deckcraft_engine::{
+    DocState, EngineError, HistoryEntry, Selection, Session, UiRequest,
+    model::{Presentation, ShapeKind},
+    undo_cost,
+};
 use serde_json::Value;
+
+use crate::{shadow, tables};
 
 thread_local! {
     static SESSION: RefCell<Session> = RefCell::new(new_session());
@@ -38,8 +44,42 @@ pub fn read<T>(uid: u64, f: impl FnOnce(&DocState) -> T) -> Option<T> {
     session(|s| s.documents().iter().find(|d| d.uid == uid).map(f))
 }
 
+/// Cambia el documento `uid` sin una orden del motor, como un paso que se puede deshacer.
+pub fn edit(uid: u64, label: &str, f: impl FnOnce(&mut Presentation, &Selection)) {
+    let result = with(uid, |s| {
+        let before = s.doc()?;
+        let (doc, selection) = (before.doc.clone(), before.selection.clone());
+        s.edit(|doc, selection| {
+            f(doc, selection);
+            Ok(())
+        })?;
+        let state = s.doc_mut()?;
+        let cost = undo_cost(&doc, &state.doc);
+        let history = &mut state.history;
+        history.costs.insert(Arc::as_ptr(&doc) as usize, cost);
+        history.redo.clear();
+        history.undo.push(HistoryEntry {
+            label: label.into(),
+            doc,
+            selection,
+            vertex_kind: None,
+        });
+        Ok::<_, EngineError>(())
+    });
+    if let Err(error) = result {
+        eprintln!("petal: {error}");
+    }
+}
+
 /// Ejecuta una orden sobre el documento `uid`.
 pub fn run(uid: u64, command: &str, params: Value) -> Result<Value, String> {
+    // Estas las hace Petal: las del motor cambian más de lo que se pide.
+    match command {
+        "table.borders" => return tables::set_borders(uid, &params).map(|()| Value::Null),
+        "table.style" => return tables::set_style(uid, &params).map(|()| Value::Null),
+        "shape.effects" => return shadow::set(uid, &params).map(|()| Value::Null),
+        _ => {}
+    }
     let (result, requests) = with(uid, |s| {
         let result = s.execute(command, &params).map_err(|e| e.to_string());
         (result, std::mem::take(&mut s.ui_requests))
@@ -68,6 +108,7 @@ pub fn enabled(uid: u64, command: &str) -> bool {
         match command.split('.').next() {
             Some("table") => kinds.any(|k| matches!(k, ShapeKind::Table(_))),
             Some("picture") => kinds.any(|k| matches!(k, ShapeKind::Picture { .. })),
+            _ if command == "shape.effects" => shadow::can(d),
             // No tienen relleno ni borde suyos: se verían en pantalla y no se guardarían.
             _ if matches!(command, "shape.fill" | "shape.line") => !kinds.any(holds_foreign),
             _ => true,

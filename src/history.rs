@@ -8,7 +8,7 @@ use crate::{engine, t};
 
 /// Las órdenes de formato, que valen para cualquier texto u objeto. En las que quitan lo que ya
 /// está puesto, dónde dice el motor cómo han quedado: repetir negrita la pone, no la alterna.
-const REPEATABLE: [(&str, Option<&str>); 21] = [
+const REPEATABLE: [(&str, Option<&str>); 25] = [
     ("format.bold", Some("bold")),
     ("format.italic", Some("italic")),
     ("format.underline", Some("underline")),
@@ -25,11 +25,15 @@ const REPEATABLE: [(&str, Option<&str>); 21] = [
     ("format.align", None),
     ("format.anchor", None),
     ("format.lineSpacing", None),
+    ("format.paragraph", None),
     ("format.indent", None),
     ("format.outdent", None),
     ("shape.fill", None),
     ("shape.line", None),
+    ("shape.effects", None),
     ("table.cellFill", None),
+    ("table.borders", None),
+    ("table.style", None),
 ];
 
 /// Más no se enseñan en la lista.
@@ -52,10 +56,18 @@ impl Repeat {
             params["on"] = (format[key] == true).into();
         }
         let mut orders = self.orders.borrow_mut();
-        // Al cambiar el tamaño paso a paso solo cuenta el último.
+        // Al cambiar un número paso a paso solo cuenta el último.
+        let steps = |last: &Value| match *command {
+            "format.size" => true,
+            "format.paragraph" => last
+                .as_object()
+                .zip(params.as_object())
+                .is_some_and(|(a, b)| a.keys().eq(b.keys())),
+            _ => false,
+        };
         if orders
             .last()
-            .is_some_and(|last| last.0 == *command && (last.1 == params || last.0 == "format.size"))
+            .is_some_and(|last| last.0 == *command && (last.1 == params || steps(&last.1)))
         {
             orders.pop();
         }
@@ -178,6 +190,11 @@ fn description(label: &str) -> &str {
         "Split Cells" => t!("Split Cell"),
         "Table Style Options" => t!("Table Design"),
         "Shading" => t!("Cell Fill"),
+        "Borders" => t!("Borders"),
+        "Table Styles" => t!("Table Style"),
+        "Clear Table" => t!("Clear Cell Formatting"),
+        "Shape Effects" => t!("Shadow"),
+        "Paragraph…" => t!("Paragraph Spacing"),
         "Replace" => t!("Replace"),
         "New Comment" => t!("New Comment"),
         "Delete Comment" => t!("Delete Comment"),

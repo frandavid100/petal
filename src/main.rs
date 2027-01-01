@@ -28,11 +28,14 @@ mod review;
 mod search;
 #[cfg(test)]
 mod sessions;
+mod shadow;
 mod show;
 mod sidebar;
+mod spacing;
 mod start;
 mod structure;
 mod tab;
+mod tables;
 mod theme;
 mod toolbar;
 mod ui;

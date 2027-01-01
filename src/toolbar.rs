@@ -20,6 +20,8 @@ use crate::{
     colors, engine, preferences, sidebar, t, ui,
 };
 
+mod looks;
+
 pub type Run = Rc<dyn Fn(&str, Value)>;
 
 const SHAPES: [&str; 16] = [
@@ -137,6 +139,8 @@ pub struct Toolbar {
     textbox: gtk::ToggleButton,
     /// Cada paleta con la orden que da: así se sabe qué color marcar.
     palettes: RefCell<Vec<(Palette, &'static str)>>,
+    /// Los submenús que se llenan la primera vez que se abre su menú.
+    late: RefCell<Vec<Rc<looks::Late>>>,
 }
 
 impl Toolbar {
@@ -177,6 +181,7 @@ impl Toolbar {
             spacings: RefCell::default(),
             textbox: ui::icon_toggle("petal-textbox-symbolic", t!("Text Box")),
             palettes: RefCell::default(),
+            late: RefCell::default(),
         });
         for (action, key) in [(&this.header, "headerRow"), (&this.banded, "bandedRows")] {
             action.connect_activate(glib::clone!(
@@ -424,7 +429,7 @@ impl Toolbar {
                 t!("Text Box"),
                 &self.textbox,
             ),
-            self.menu("image", icons::IMAGE, &Self::image_menu(), None)
+            self.menu("image", icons::IMAGE, &self.image_menu(), None)
                 .of("image"),
             Self::action(
                 "image-delete",
@@ -706,6 +711,7 @@ impl Toolbar {
             row.append(&button);
         }
         menu.home().widget(&row);
+        self.paragraph_spacing(&menu);
         menu
     }
 
@@ -755,11 +761,12 @@ impl Toolbar {
         menu
     }
 
-    fn image_menu() -> ElementMenu {
+    fn image_menu(self: &Rc<Self>) -> ElementMenu {
         let menu = ElementMenu::new(t!("Image"));
         let home = menu.home();
         home.command(t!("Replace…"), "deck.image-replace");
         home.command(t!("Alternative Text…"), "deck.alt-text");
+        self.shadow_page(&menu);
         home.command(t!("Restore Original"), "deck.image-reset");
         menu.insert().command(t!("Insert Image…"), "deck.image-add");
         menu
@@ -771,39 +778,10 @@ impl Toolbar {
         self.colors(&page, "shape.fill", Some(t!("No Fill")));
         let page = menu.submenu(t!("Outline"));
         self.colors(&page, "shape.line", Some(t!("No Outline")));
-        let widths = even_row();
-        for width in WIDTHS {
-            let area = gtk::DrawingArea::new();
-            area.set_content_width(28);
-            area.set_content_height(20);
-            area.set_draw_func(move |area, cr, w, h| {
-                let c = area.color();
-                cr.set_source_rgba(
-                    c.red().into(),
-                    c.green().into(),
-                    c.blue().into(),
-                    c.alpha().into(),
-                );
-                cr.set_line_width(width);
-                cr.move_to(2.0, f64::from(h) / 2.0);
-                cr.line_to(f64::from(w) - 2.0, f64::from(h) / 2.0);
-                let _ = cr.stroke();
-            });
-            let button = gtk::Button::new();
-            button.set_child(Some(&area));
-            button.add_css_class("flat");
-            let label = format!("{} pt", width.to_string().replace('.', decimal()));
-            button.set_tooltip_text(Some(&label));
-            button.update_property(&[gtk::accessible::Property::Label(&label)]);
-            button.connect_clicked(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |_| this.send("shape.line", json!({"width": width}))
-            ));
-            widths.append(&button);
-        }
+        let widths = self.widths(|this, width| this.send("shape.line", json!({"width": width})));
         page.widget(&widths);
         self.gate(&widths, "shape.line");
+        self.shadow_page(&menu);
         menu.insert().heading(t!("Insert Shape"));
         let grid = gtk::Grid::new();
         grid.set_halign(gtk::Align::Center);
@@ -847,6 +825,8 @@ impl Toolbar {
         }
         let page = menu.submenu(t!("Cell Color"));
         self.colors(&page, "table.cellFill", Some(t!("No Fill")));
+        self.borders_page(&menu);
+        self.styles_page(&menu);
         let home = menu.home();
         home.switch(t!("Header Row"), "deck.table-header");
         home.switch(t!("Alternating Rows"), "deck.table-banded");
@@ -1109,6 +1089,7 @@ impl Toolbar {
         self.textbox
             .set_active(engine::session(|s| s.tool.kind == ToolKind::TextBox));
         self.syncing.set(false);
+        self.sync_late();
         self.animations.sync();
     }
 }
