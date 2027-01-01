@@ -25,7 +25,7 @@ use deckcraft_anim::{
 };
 use deckcraft_engine::{
     geom::Point,
-    model::{Presentation, ShapeId},
+    model::{AnimClass, Presentation, ShapeId, Slide},
     render::{
         Image, ParaState, Placed, RenderOpts, ShapeState, SlidePart, SlideParts,
         composite_transition, place_slide, render_slide, render_slide_part, render_transition,
@@ -34,12 +34,13 @@ use deckcraft_engine::{
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 pub use media::Look;
 use media::{Cues, Player};
+use posy_ui::access::SpokenName;
 use presenter::Presenter;
 
 use crate::{
     drawing::{self, Lane},
     hits::{self, Pick, Triggers},
-    t,
+    memory, reader, t,
 };
 
 /// Ancho de los fotogramas que hay que componer punto a punto (Transformación, giros).
@@ -328,6 +329,9 @@ pub struct Show {
     step_start: Cell<f64>,
     idle_since: Cell<f64>,
     blank: Cell<bool>,
+    /// Lo que se ve, para decirlo con un lector de pantalla.
+    spoken: SpokenName,
+    told: Cell<Option<(usize, bool, bool)>>,
     last: Cell<Option<usize>>,
     moved: Cell<(f64, f64, f64)>,
     presenter: RefCell<Option<Rc<Presenter>>>,
@@ -355,6 +359,8 @@ pub fn start(
     }
     let stage = Stage::new(doc.slide_size.width / doc.slide_size.height.max(1.0));
     stage.set_focusable(true);
+    // Lo que se dice al pasar de diapositiva es su nombre, y sin papel propio no se leería.
+    stage.set_accessible_role(gtk::AccessibleRole::Img);
     let ending = gtk::Label::new(Some(t!("End of the presentation. Click to exit.")));
     ending.add_css_class("show-end");
     ending.set_valign(gtk::Align::Start);
@@ -395,6 +401,8 @@ pub fn start(
         step_start: Cell::new(0.0),
         idle_since: Cell::new(0.0),
         blank: Cell::new(false),
+        spoken: SpokenName::default(),
+        told: Cell::new(None),
         last: Cell::new(None),
         moved: Cell::new((0.0, 0.0, 0.0)),
         presenter: RefCell::default(),
@@ -449,10 +457,12 @@ pub fn start(
             app.uninhibit(*cookie);
         }
         done();
+        memory::used();
         glib::Propagation::Proceed
     });
     window.set_default_size(960, 540);
     show.arrange();
+    show.stage.grab_focus();
 }
 
 fn now() -> f64 {
@@ -775,6 +785,23 @@ impl Show {
         self.ending.set_visible(self.state.borrow().ended);
     }
 
+    /// Dice la diapositiva a la que se llega, o que la pantalla está en negro.
+    fn speak(&self) {
+        let state = self.state.borrow();
+        let seen = Some((state.slide, state.ended, self.blank.get()));
+        if self.told.replace(seen) == seen {
+            return;
+        }
+        let text = if state.ended {
+            t!("End of the presentation. Click to exit.").into()
+        } else if self.blank.get() {
+            t!("Black Screen").into()
+        } else {
+            reader::shown(&self.doc, state.slide)
+        };
+        self.spoken.set(&self.stage, &text);
+    }
+
     fn is_loading(&self) -> bool {
         self.loading.load(Relaxed) != LOADED
     }
@@ -816,7 +843,8 @@ impl Show {
         // La que se deja sin haberla llegado a ver no hace transición.
         let from = from.filter(|_| !self.is_loading());
         self.load(slide);
-        self.timeline.replace(ShowState::timeline(&self.doc, slide));
+        let animates = posy_ui::animates(&self.stage);
+        self.timeline.replace(timeline(&self.doc, slide, animates));
         self.entered.set(true);
         self.placed.replace(place_slide(&self.doc, slide));
         // Si se vuelve a ella, puede que ya no esté como se preparó.
@@ -836,10 +864,7 @@ impl Show {
                         && !matches!(t.kind.as_str(), "none" | "cut" | "")
                         && t.duration_ms > 0
                 })
-                .filter(|_| {
-                    !self.doc.show.without_animation
-                        && self.stage.settings().is_gtk_enable_animations()
-                })
+                .filter(|_| !self.doc.show.without_animation && animates)
                 .map(|t| Transition {
                     from,
                     kind: t.kind.clone(),
@@ -864,6 +889,7 @@ impl Show {
         if self.stage.width() < 2 {
             return;
         }
+        self.speak();
         // Al empezar, la ventana aún no tenía tamaño; después puede cambiar de pantalla.
         if self.width.get() != self.size() {
             let slide = self.state.borrow().slide;
@@ -1360,6 +1386,22 @@ fn entering(
     frame_with(doc, slide, &timeline, (step, 0.0), triggers, width, view)
 }
 
+/// Las animaciones de una diapositiva. Si no hay que moverse, son las mismas, con los mismos clics y
+/// esperas, pero cada objeto pasa de golpe a como queda. Los vídeos y los sonidos no cambian.
+fn timeline(doc: &Presentation, slide: usize, animates: bool) -> Timeline {
+    let Some(shown) = doc.slides.get(slide).filter(|_| !animates) else {
+        return ShowState::timeline(doc, slide);
+    };
+    let mut still = Slide::clone(shown);
+    for animation in &mut still.animations {
+        if animation.class != AnimClass::Media {
+            animation.duration_ms = 0;
+            animation.repeat = 0;
+        }
+    }
+    Timeline::new(&still, doc.slide_size.width, doc.slide_size.height)
+}
+
 /// La diapositiva a los `t` segundos del paso `step`, sin haber pulsado ningún objeto.
 fn frame(
     doc: &Presentation,
@@ -1424,5 +1466,50 @@ mod tests {
                 assert_eq!(a.source == Source::Old, b.source == Source::New);
             }
         }
+    }
+
+    /// Sin movimiento, cada objeto pasa de golpe a como queda, con los mismos pasos y las esperas.
+    #[test]
+    fn objects_jump_without_motion() {
+        use deckcraft_engine::model::{AnimStart, Animation};
+        let mut doc = Presentation::default();
+        let (entrance, path, exit) = (ShapeId(1), ShapeId(2), ShapeId(3));
+        let animation = |shape, class, effect: &str| Animation {
+            shape,
+            class,
+            effect: effect.into(),
+            duration_ms: 2000,
+            ..Animation::default()
+        };
+        let slide = Slide {
+            animations: vec![
+                animation(entrance, AnimClass::Entrance, "fly"),
+                Animation {
+                    start: AnimStart::AfterPrevious,
+                    delay_ms: 1000,
+                    repeat: u32::MAX,
+                    path: Some("M 0 0 L 0.5 0 E".into()),
+                    ..animation(path, AnimClass::Path, "custom")
+                },
+                animation(exit, AnimClass::Exit, "fade"),
+            ],
+            ..Slide::default()
+        };
+        doc.slides = vec![Arc::new(slide)];
+        let (moving, still) = (timeline(&doc, 0, true), timeline(&doc, 0, false));
+        assert_eq!((moving.steps(), still.steps()), (2, 2));
+        assert!(!still.state(entrance, None, 0, 0.0).visible);
+        let (half, whole) = (
+            moving.state(entrance, None, 0, 0.5),
+            still.state(entrance, None, 0, 0.01),
+        );
+        assert!((half.offset_x, half.offset_y) != (0.0, 0.0));
+        assert!(whole.visible && (whole.offset_x, whole.offset_y) == (0.0, 0.0));
+        assert_eq!(still.state(path, None, 0, 0.9).offset_x, 0.0);
+        let end = moving.state(path, None, 1, 0.0).offset_x;
+        assert!(end > 0.0 && still.state(path, None, 0, 1.01).offset_x == end);
+        assert!(!still.state(exit, None, 1, 0.01).visible);
+        // Nada se queda repitiéndose hasta el siguiente clic.
+        assert!(still.step_duration(0) < 1.1);
     }
 }

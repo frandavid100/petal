@@ -17,6 +17,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/theme-window-colour` | El blanco y el negro del sistema: no los de la última pantalla que guardó | craft-libs |
 | `fix/theme-system-colours` | Los colores del sistema del tema, sin fijarlos | deckcraft |
 | `fix/pptx-slide-ids` | El número interno de cada diapositiva, que se renumeraba al guardar | craft-libs |
+| `fix/connectors-stay` | Cambiar un color o un texto ya no recoloca los conectores que el archivo tiene en otro sitio | deckcraft |
 | `fix/spelling-suggestions` | Las sugerencias de ortografía: de un segundo por falta a milésimas | deckcraft |
 | `fix/compare-pptx` | Comparar con otro .pptx: empareja por contenido, no por números internos | deckcraft |
 | espera a craft-libs 4280 y 2890 | Las animaciones tal como estaban: sonidos, texto por letras, efectos sin nombre propio y ajustes de vídeo | craft-libs y deckcraft |
@@ -77,7 +78,9 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | no se propone: craft-libs 11044, de otra persona | Los identificadores de creación de diapositivas, diseños, patrones y objetos | craft-libs y deckcraft |
 | espera a craft-libs 12957 | Un SmartArt sin dibujo en el archivo se recoloca al cambiar de tamaño, en vez de verse estirado hasta volver a abrirlo | deckcraft |
 | `fix/pptx-diagram-data` | Los datos de un SmartArt con dibujo, que se escribían solo con el texto: formato, medidas puestas a mano y enlaces | craft-libs, y después deckcraft |
-| `fix/picture-emoji` | Los emojis en color cuando la letra del sistema los trae como imágenes (la de casi todo Linux y la de Mac): salían de un solo color. Solo se leen del disco los que aparecen | deckcraft |
+| `fix/picture-emoji` | Los emojis en color cuando la letra del sistema los trae como imágenes (la de casi todo Linux y la de Mac): salían de un solo color. Solo se leen del disco los que aparecen. En Mac, además, «✔» salía como un recuadro si antes había un emoji | deckcraft |
+| `fix/closed-pictures` | Las imágenes de una presentación cerrada se quedaban en memoria hasta cerrar la app | deckcraft |
+| `fix/ppt-notes` | Las notas de un .ppt cuya página lleva el número de diapositiva copiado: se leía el número en su lugar, y al guardar como .pptx se perdían | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
