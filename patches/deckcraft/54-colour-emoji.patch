@@ -1,6 +1,6 @@
 diff --git a/crates/fonts/src/bitmap.rs b/crates/fonts/src/bitmap.rs
 new file mode 100644
-index 00000000..e58a959f
+index 00000000..1ef167a6
 --- /dev/null
 +++ b/crates/fonts/src/bitmap.rs
 @@ -0,0 +1,403 @@
@@ -228,8 +228,8 @@ index 00000000..e58a959f
 +                let id = GlyphId::new(gid);
 +                let side = f64::from(metrics.left_side_bearing(id).unwrap_or_default());
 +                let bottom = f64::from(metrics.bounds(id).unwrap_or_default().y_min);
-+                // CoreText sets Apple's own font this much higher.
-+                let bottom = if apple && bottom == 0.0 { 100.0 } else { bottom };
++                // CoreText sets Apple's own font this much lower.
++                let bottom = if apple && bottom == 0.0 { -100.0 } else { bottom };
 +                let signed = |i: usize| be16(&data, i).map(|v| f64::from(v.cast_signed()));
 +                return Some(GlyphPicture {
 +                    left: side / em + signed(0)? / size,
@@ -421,7 +421,7 @@ index 168fa443..08c2f5f6 100644
              }
              if let Some(key) = cluster.iter().copied().find(|c| !ignorable(*c))
 diff --git a/crates/fonts/src/fontdb.rs b/crates/fonts/src/fontdb.rs
-index 321d13f9..238bc3b4 100644
+index 321d13f9..a3e6f994 100644
 --- a/crates/fonts/src/fontdb.rs
 +++ b/crates/fonts/src/fontdb.rs
 @@ -219,8 +219,15 @@ pub struct FontFace {
@@ -489,20 +489,21 @@ index 321d13f9..238bc3b4 100644
          v.extend(self.catalog.families().iter().cloned());
          v.sort_by_key(|a| a.to_lowercase());
          v.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-@@ -1024,6 +1055,12 @@ impl FontDb {
+@@ -1024,6 +1055,13 @@ impl FontDb {
      /// Load the files of the installed `family` (faces already loaded are kept). Returns whether
      /// it is loaded.
      fn load_cataloged(&self, family: &str) -> bool {
 +        // Apple Color Emoji (190 MB) is read a picture at a time ([`Self::load_emoji`]).
-+        let huge =
-+            |f: &craft::font_catalog::FaceInfo| f.family.eq_ignore_ascii_case(family) && f.file_bytes.is_some_and(|size| size > MAX_EMOJI_FILE);
-+        if family.to_ascii_lowercase().contains("emoji") && self.catalog.faces().iter().any(huge) {
++        #[cfg(not(target_arch = "wasm32"))]
++        if family.to_ascii_lowercase().contains("emoji")
++            && self.catalog.faces().iter().any(|f| f.family.eq_ignore_ascii_case(family) && f.file_bytes.is_some_and(|size| size > MAX_EMOJI_FILE))
++        {
 +            return false;
 +        }
          let loaded = self.catalog.load_family(family);
          for face in loaded.iter() {
              self.add_catalog_face(&face.info, &face.data);
-@@ -1154,6 +1191,7 @@ impl FontDb {
+@@ -1154,6 +1192,7 @@ impl FontDb {
      pub(crate) fn is_loaded(&self, family: &str) -> bool {
          self.read_faces()
              .iter()
@@ -510,7 +511,7 @@ index 321d13f9..238bc3b4 100644
              .any(|f| f.family.eq_ignore_ascii_case(family) || f.legacy.as_ref().is_some_and(|(lf, _)| lf.eq_ignore_ascii_case(family)))
      }
  
-@@ -1213,7 +1251,7 @@ impl FontDb {
+@@ -1213,7 +1252,7 @@ impl FontDb {
              return self.instance(family, style);
          }
          let faces = self.read_faces();
@@ -519,7 +520,7 @@ index 321d13f9..238bc3b4 100644
          let ns = norm(style);
          if cands.is_empty() {
              // A Windows family name ("Segoe UI Semibold", "Arial Black"): its faces, matched by
-@@ -1359,7 +1397,7 @@ impl FontDb {
+@@ -1359,7 +1398,7 @@ impl FontDb {
      pub(crate) fn color_face_for(&self, key: char, cluster: &[char]) -> Option<Arc<FontFace>> {
          let pick = |db: &FontDb| {
              let faces = db.read_faces();
@@ -528,7 +529,7 @@ index 321d13f9..238bc3b4 100644
              v.sort_by_key(|f| (f.italic, (f.weight - 400.0).abs() as i32));
              v.first().map(|f| (*f).clone())
          };
-@@ -1450,13 +1488,49 @@ impl FontDb {
+@@ -1450,13 +1489,49 @@ impl FontDb {
                  return false;
              }
          }
