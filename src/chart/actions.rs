@@ -167,6 +167,8 @@ fn edit_data(tab: &Rc<Tab>) {
         return;
     };
     let linked = editor::linked(&chart);
+    // Al cerrarse, el foco vuelve a donde estaba: que no sea un menú que ya no está.
+    tab.canvas.grab_focus();
     let weak = Rc::downgrade(tab);
     editor::open(&tab.root, table, linked, move |grid: Grid| {
         if let Some(tab) = weak.upgrade() {

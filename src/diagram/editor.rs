@@ -24,16 +24,20 @@ pub struct Editor {
     items: RefCell<Vec<Item>>,
     views: RefCell<Vec<gtk::TextView>>,
     at: Cell<usize>,
+    /// Los textos de muestra, que se eligen enteros para escribir encima.
+    samples: Vec<String>,
     /// Cuáles no caben en el diseño del diagrama.
     foresee: Foresee,
     notes: [gtk::Revealer; 2],
     buttons: [gtk::Button; 6],
 }
 
-/// Abre la ventana. `done` recibe los elementos si se aceptan.
+/// Abre la ventana. `done` recibe los elementos si se aceptan. Con `fresh`, sus textos son de
+/// muestra.
 pub fn open(
     parent: &impl IsA<gtk::Widget>,
     mut items: Vec<Item>,
+    fresh: bool,
     foresee: impl Fn(&[Item]) -> Outcome + 'static,
     done: impl Fn(Vec<Item>) + 'static,
 ) -> Rc<Editor> {
@@ -73,6 +77,11 @@ pub fn open(
             .margin_top(6)
             .margin_bottom(12)
             .build(),
+        samples: items
+            .iter()
+            .filter(|_| fresh)
+            .map(|i| i.text.clone())
+            .collect(),
         items: RefCell::new(items),
         views: RefCell::default(),
         at: Cell::new(0),
@@ -315,9 +324,17 @@ impl Editor {
         focus.connect_enter(glib::clone!(
             #[weak(rename_to = this)]
             self,
+            #[weak]
+            view,
             move |_| {
                 this.at.set(k);
                 this.sync();
+                let buffer = view.buffer();
+                let (start, end) = buffer.bounds();
+                let text = buffer.text(&start, &end, true);
+                if this.samples.iter().any(|s| *s == text) {
+                    buffer.select_range(&end, &start);
+                }
             }
         ));
         view.add_controller(focus);

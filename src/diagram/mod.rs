@@ -4,10 +4,12 @@
 //! se cambian los datos del archivo, que es de donde PowerPoint saca el dibujo, y se dibuja otra vez
 //! con el diseño que trae. Si solo cambia el texto, se conserva el dibujo que había.
 mod editor;
+mod new;
 mod text;
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
+use adw::prelude::*;
 use craft_pptx::outline;
 pub use craft_pptx::outline::{BREAK, Item};
 use deckcraft_engine::{
@@ -18,6 +20,8 @@ use deckcraft_engine::{
         find_shape, find_shape_mut, walk,
     },
 };
+
+pub use new::{Kind, insert};
 
 use crate::{engine, layouts, t, tab::Tab};
 
@@ -60,6 +64,10 @@ fn within(s: &Shape, id: ShapeId) -> Option<ShapeId> {
 
 /// Abre la ventana con los elementos del diagrama elegido.
 pub fn edit(tab: &Rc<Tab>) {
+    open(tab, false);
+}
+
+fn open(tab: &Rc<Tab>, fresh: bool) {
     let uid = tab.uid.get();
     let Some(id) = selected(uid) else {
         return;
@@ -71,10 +79,13 @@ pub fn edit(tab: &Rc<Tab>) {
         tab.toast(t!("This diagram can’t be edited here."));
         return;
     };
+    // Al cerrarse, el foco vuelve a donde estaba: que no sea un menú que ya no está.
+    tab.canvas.grab_focus();
     let weak = Rc::downgrade(tab);
     editor::open(
         &tab.root,
         all,
+        fresh,
         move |items| outcome(&doc, slide, id, items),
         move |items: Vec<Item>| {
             let Some(tab) = weak.upgrade() else { return };

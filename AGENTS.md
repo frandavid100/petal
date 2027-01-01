@@ -46,6 +46,7 @@
 | `layouts.rs` | Editar los diseños y lo que se repite en todas las diapositivas. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal layouts_from_disk -- --ignored` |
 | `looks.rs` | Otros colores u otras letras para toda la presentación. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal looks_from_disk -- --ignored` |
 | `diagram/` | Diagramas: `mod.rs` (cambiar los elementos y volver a dibujar), `text.rs` (conservar la letra y lo escrito en las formas), `editor.rs` (ventana de elementos) |
+| `diagram/` | Diagramas: `mod.rs` (cambiar los elementos y volver a dibujar), `text.rs` (conservar la letra y lo escrito en las formas), `editor.rs` (ventana de elementos), `new.rs` (insertar; sus diseños, escritos aquí y no copiados de Microsoft, en `data/diagrams/`) |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `clips.rs` | Añadir vídeos y sonidos: formatos, portada, menú y música de fondo |

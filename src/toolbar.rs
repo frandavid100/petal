@@ -979,6 +979,26 @@ impl Toolbar {
             grid.attach(&button, (i % 8) as i32, (i / 8) as i32, 1, 1);
         }
         menu.insert().widget(&grid);
+        menu.insert().heading(t!("Insert Diagram"));
+        let row = even_row();
+        for kind in diagram::Kind::ALL {
+            let button = gtk::Button::new();
+            button.set_child(Some(&diagram_icon(kind, 28)));
+            button.add_css_class("flat");
+            button.add_css_class("shape-cell");
+            let label = kind.label();
+            button.set_tooltip_text(Some(label));
+            button.update_property(&[gtk::accessible::Property::Label(label)]);
+            button.set_action_target_value(Some(&kind.id().to_variant()));
+            button.set_action_name(Some("deck.diagram-insert"));
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to = popover)]
+                menu.popover,
+                move |_| popover.popdown()
+            ));
+            row.append(&button);
+        }
+        menu.insert().widget(&row);
         menu
     }
 
@@ -1339,8 +1359,12 @@ fn kind_is(action: &gio::SimpleAction, kind: Kind) -> bool {
     action.state().and_then(|s| s.get::<String>()).as_deref() == Some(kind.id())
 }
 
-/// El dibujo de un tipo de gráfico.
-fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
+/// Un dibujo del color del texto, hecho en un cuadro de 16 × 16. `draw` recibe también cómo
+/// aclararlo.
+fn icon(
+    size: i32,
+    draw: impl Fn(&gtk::cairo::Context, &dyn Fn(f64)) + 'static,
+) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_content_width(size);
     area.set_content_height(size);
@@ -1356,7 +1380,6 @@ fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
                 f64::from(c.alpha()) * alpha,
             );
         };
-        // Todo se dibuja en un cuadro de 16 × 16.
         let scale = f64::from(size) / 16.0;
         cr.translate(
             (f64::from(w) - f64::from(size)) / 2.0,
@@ -1367,6 +1390,14 @@ fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
         cr.set_line_join(gtk::cairo::LineJoin::Round);
         cr.set_line_cap(gtk::cairo::LineCap::Round);
         ink(1.0);
+        draw(cr, &ink);
+    });
+    area
+}
+
+/// El dibujo de un tipo de gráfico.
+fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
+    icon(size, move |cr, ink| {
         let line = [(2.0, 11.0), (6.0, 6.0), (10.0, 9.0), (14.0, 3.0)];
         let tau = std::f64::consts::TAU;
         match kind {
@@ -1426,8 +1457,60 @@ fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
                 }
             }
         }
-    });
-    area
+    })
+}
+
+/// El dibujo de un tipo de diagrama, con el trazo de las formas.
+fn diagram_icon(kind: diagram::Kind, size: i32) -> gtk::DrawingArea {
+    use diagram::Kind::{Cycle, Hierarchy, List, Process};
+    icon(size, move |cr, _| {
+        cr.set_line_width(24.0 / f64::from(size));
+        let line = |points: &[(f64, f64)]| {
+            points.iter().for_each(|(x, y)| cr.line_to(*x, *y));
+            let _ = cr.stroke();
+        };
+        let boxes: &[[f64; 4]] = match kind {
+            List => &[
+                [1.5, 2.0, 13.0, 3.0],
+                [1.5, 6.5, 13.0, 3.0],
+                [1.5, 11.0, 13.0, 3.0],
+            ],
+            Process => &[[1.0, 4.5, 4.5, 7.0], [10.5, 4.5, 4.5, 7.0]],
+            Cycle => &[
+                [5.75, 1.25, 4.5, 3.5],
+                [10.5, 10.5, 4.5, 3.5],
+                [1.0, 10.5, 4.5, 3.5],
+            ],
+            Hierarchy => &[
+                [5.5, 2.0, 5.0, 4.0],
+                [1.0, 10.5, 5.0, 3.5],
+                [10.0, 10.5, 5.0, 3.5],
+            ],
+        };
+        for [x, y, w, h] in boxes {
+            cr.rectangle(*x, *y, *w, *h);
+            let _ = cr.stroke();
+        }
+        match kind {
+            List => {}
+            Process => {
+                line(&[(6.9, 8.0), (9.1, 8.0)]);
+                line(&[(8.1, 7.0), (9.1, 8.0), (8.1, 9.0)]);
+            }
+            Cycle => {
+                let tau = std::f64::consts::TAU;
+                for third in 0..3 {
+                    let from = tau * (f64::from(third) / 3.0 - 0.25);
+                    cr.arc(8.0, 8.8, 5.6, from + 0.62, from + tau / 3.0 - 0.62);
+                    let _ = cr.stroke();
+                }
+            }
+            Hierarchy => {
+                line(&[(8.0, 6.0), (8.0, 8.25)]);
+                line(&[(3.5, 10.5), (3.5, 8.25), (12.5, 8.25), (12.5, 10.5)]);
+            }
+        }
+    })
 }
 
 /// El dibujo de una forma, con el mismo trazado que usará el motor.
