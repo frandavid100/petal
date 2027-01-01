@@ -42,6 +42,7 @@ jobs:
         run: |
           desktop-file-validate data/*.desktop
           appstreamcli validate --no-net data/*.metainfo.xml
+          python3 packaging/versions.py
       - name: Flatpak
         run: bash packaging/build-bundle.sh target/release/petal
       - name: Usar el Flatpak
