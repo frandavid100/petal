@@ -4,18 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <channel>
 <title>Petal</title>
 <item>
-<title>0.1.0-beta.3</title>
-<pubDate>Fri, 01 Jan 2027 11:10:57 -0000</pubDate>
-<sparkle:version>10020301</sparkle:version>
-<sparkle:shortVersionString>0.1.0-beta.3</sparkle:shortVersionString>
+<title>0.1.0-beta.4</title>
+<pubDate>Fri, 01 Jan 2027 15:38:05 -0000</pubDate>
+<sparkle:version>10020401</sparkle:version>
+<sparkle:shortVersionString>0.1.0-beta.4</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
 <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-<description xml:lang="en"><![CDATA[<ul><li>Fixes a crash, a few seconds after starting to use Petal with a screen reader. It affected all earlier versions.</li><li>Pictures pasted in PowerPoint for Mac keep their PDF copy when you save.</li><li>SmartArt is no longer stretched after changing its size or layout.</li></ul>]]></description>
-<description xml:lang="es"><![CDATA[<ul><li>Corrige un cierre inesperado a los pocos segundos de usar Petal con un lector de pantalla. Afectaba a todas las versiones anteriores.</li><li>Al guardar, las imágenes pegadas en PowerPoint para Mac conservan su copia en PDF.</li><li>Los SmartArt ya no se ven estirados al cambiarles el tamaño o el diseño.</li></ul>]]></description>
-<enclosure url="https://github.com/frandavid100/petal/releases/download/v0.1.0-beta.3-macos.1/Petal-0.1.0-beta.3-macos.1-arm64.zip" length="52281131" type="application/octet-stream" sparkle:edSignature="goe7/BobSPlZtTv11c/thgKGgELRAO/6CM9X3Wdgms9nl5U5Wg7ofjr8popT5kUKJmtq15+l9EyTRgFWhsTTDw=="></enclosure>
+<description xml:lang="en"><![CDATA[<ul><li>Fixes a loss when saving: some SmartArt diagrams lost part of their data.</li><li>Text copied from the notes or the search box is pasted into the slide. Petal used to paste what had been copied before from a slide.</li><li>Connectors stay where they were when you edit something else.</li><li>Uses less memory after opening, presenting and closing presentations.</li><li>With a screen reader, each slide is read out while presenting, and controls have clearer names. F6 leaves the slide, and the Menu key or Shift+F10 opens its menu.</li></ul>]]></description>
+<description xml:lang="es"><![CDATA[<ul><li>Corrige una pérdida al guardar: algunos SmartArt perdían parte de sus datos.</li><li>El texto copiado en las notas o en la búsqueda se pega en la diapositiva. Antes se pegaba lo último copiado de una diapositiva.</li><li>Los conectores ya no se mueven al editar otra cosa.</li><li>Ocupa menos memoria después de abrir, presentar y cerrar presentaciones.</li><li>Con un lector de pantalla, al presentar se lee cada diapositiva y los controles tienen nombres más claros. F6 sale de la diapositiva, y la tecla Menú o Mayús+F10 abre su menú.</li></ul>]]></description>
+<enclosure url="https://github.com/frandavid100/petal/releases/download/v0.1.0-beta.4-macos.1/Petal-0.1.0-beta.4-macos.1-arm64.zip" length="52314746" type="application/octet-stream" sparkle:edSignature="aMvitBBvkcNbHAu2hDRaiowzS6XX3OLrieMNatwCDDCrjzZffhULKBpoUQzu0C0O5hkhLHHVoioprDItRLiWAw=="></enclosure>
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: P6XkifhWtpqCIh3GZdbCLYNaRXJcclMNdEIHgELsEFujWglp+y7PcRyw18AqfW/o83ouRye+dt8JUb4pNTY+DA==
-length: 1794
+edSignature: 8mnA4ne/sjNYu6ehnfD69kezxS2Edqq1j32Y2dMOLOJFIvtJ9vxHNCJckHgLJceoCuGSluwK7iDA2SvpdyezBg==
+length: 2297
 -->
