@@ -15,7 +15,7 @@ class Live(comtypes.COMObject):
     def HandleAutomationEvent(self, sender, event):
         try: said.append(sender.CurrentName)
         except Exception as e: said.append(f"error {e}")
-KEYS = {"HOME": 0x24, "END": 0x23, "LEFT": 0x25, "RIGHT": 0x27, "UP": 0x26, "DOWN": 0x28, "ENTER": 13, "TAB": 9, "F2": 0x71, "ESC": 27}
+KEYS = {"HOME": 0x24, "END": 0x23, "LEFT": 0x25, "RIGHT": 0x27, "UP": 0x26, "DOWN": 0x28, "ENTER": 13, "TAB": 9, "F2": 0x71, "ESC": 27, "NEXT": 0x22, "PRIOR": 0x21}
 def key(vk, up=False):
     ext = 1 if vk in range(0x21, 0x29) else 0
     user32.keybd_event(vk, user32.MapVirtualKeyW(vk, 0), ext | (2 if up else 0), 0)
@@ -81,16 +81,14 @@ if not doc: typed("Hello world"); press("ENTER"); typed("Second line"); press("^
 measure("sin lector")
 window = uia.ElementFromHandle(hwnd)
 print("  elementos:", window.FindAll(U.TreeScope_Descendants, uia.CreateTrueCondition()).Length); time.sleep(2)
-measure("con el árbol")
 live = Live()
 uia.AddAutomationEventHandler(U.UIA_LiveRegionChangedEventId, window, U.TreeScope_Subtree, None, live)
 user32.SetForegroundWindow(hwnd); time.sleep(1)
-measure("con avisos")
 show("al abrir")
 if not doc:
     try: print("  TODO:", repr(pattern()[1].DocumentRange.GetText(-1)))
     except Exception as e: print("  TODO: error", e)
-for k in "^HOME RIGHT ^RIGHT DOWN HOME +RIGHT +END RIGHT ^B ^B".split(): press(k); show(k)
+for k in "^HOME RIGHT ^RIGHT DOWN HOME +RIGHT +END RIGHT ^B ^B ESC ESC NEXT PRIOR".split(): press(k); show(k)
 measure("con lector")
 m = Mem(); m.cb = ctypes.sizeof(m); ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.c_void_p(h), ctypes.byref(m), m.cb)
 print(f"  MEMORIA {m.i/2**20:.0f} MB. CERRADA SOLA: {app.poll()}")

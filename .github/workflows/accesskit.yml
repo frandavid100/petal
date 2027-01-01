@@ -49,7 +49,7 @@ jobs:
           python -m pip install -q comtypes
           $dll = Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll | Select-Object -First 1
           python packaging/accesskit/long.py "$env:RUNNER_TEMP/long.docx"
-          foreach ($x in @(@('leaf','v0.1.0-beta.4-windows.1',''), @('petal','v0.1.0-beta.4-windows.1','TAB TAB F2'))) {
+          foreach ($x in @(,@('petal','v0.1.0-beta.5-windows.1','TAB TAB F2'))) {
             gh release download $x[1] -R "frandavid100/$($x[0])" -p '*portable.zip' -D zips
             Expand-Archive (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName "$env:RUNNER_TEMP\$($x[0])"
             $exe = (Get-ChildItem "$env:RUNNER_TEMP\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
