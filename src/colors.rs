@@ -63,7 +63,7 @@ pub fn parse(name: &str) -> Option<ColorRef> {
     Some(ColorRef::scheme(slot))
 }
 
-fn master(doc: &DocState) -> Option<&Master> {
+pub fn master(doc: &DocState) -> Option<&Master> {
     if let Some(place) = layouts::place(doc.selection.target) {
         return doc.doc.masters.get(place.master).map(|m| &**m);
     }

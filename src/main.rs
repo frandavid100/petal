@@ -18,6 +18,7 @@ mod hits;
 mod i18n;
 mod layouts;
 mod links;
+mod looks;
 mod losses;
 mod motion;
 mod passwords;

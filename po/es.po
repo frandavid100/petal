@@ -1577,3 +1577,45 @@ msgstr "Haz clic para añadir una tabla"
 
 msgid "Click to add a chart"
 msgstr "Haz clic para añadir un gráfico"
+
+msgid "Colors and Fonts"
+msgstr "Colores y letras"
+
+msgid "Colors"
+msgstr "Colores"
+
+msgid "Fonts"
+msgstr "Letras"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Slate"
+msgstr "Pizarra"
+
+msgid "Ocean"
+msgstr "Océano"
+
+msgid "Harbor"
+msgstr "Puerto"
+
+msgid "Meadow"
+msgstr "Pradera"
+
+msgid "Ember"
+msgstr "Brasa"
+
+msgid "Sunset"
+msgstr "Atardecer"
+
+msgid "Coral Reef"
+msgstr "Arrecife de coral"
+
+msgid "Berry"
+msgstr "Frutos rojos"
+
+msgid "Grayscale"
+msgstr "Escala de grises"
+
+msgid "Nocturne"
+msgstr "Nocturno"

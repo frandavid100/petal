@@ -42,6 +42,7 @@
 | `sections.rs` | Secciones: el reparto de las diapositivas, sus cambios y su nombre encima de las miniaturas |
 | `shows.rs` | Qué se presenta (todas o una selección con nombre) y si se repite |
 | `layouts.rs` | Editar los diseños y lo que se repite en todas las diapositivas. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal layouts_from_disk -- --ignored` |
+| `looks.rs` | Otros colores u otras letras para toda la presentación. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal looks_from_disk -- --ignored` |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `clips.rs` | Añadir vídeos y sonidos: formatos, portada, menú y música de fondo |
