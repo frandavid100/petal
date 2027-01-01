@@ -472,8 +472,12 @@ mod tests {
                     let name = format!("petal-todas-{}-{worker}", std::process::id());
                     let folder = std::env::temp_dir().join(name);
                     while let Some(path) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let Ok(loaded) = files::read(path, None) else {
-                            continue;
+                        let loaded = match files::read(path, None) {
+                            Ok(loaded) => loaded,
+                            Err(error) => {
+                                println!("no se abre: {} {error:?}", path.display());
+                                continue;
+                            }
                         };
                         let mut session = Session::new();
                         session.add_document(DocState::new(loaded.doc, None, String::new()));
