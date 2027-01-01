@@ -898,19 +898,16 @@ mod tests {
                 for (index, before) in &expected {
                     let shapes = d.doc.slides[*index].shapes.iter();
                     // El número del objeto puede cambiar al guardar: se busca por su sitio.
-                    let found = shapes.filter_map(|s| of(d, s)).any(|after| {
-                        still(before, &after)
-                            && near(
-                                Rect::from_origin_size(
-                                    (before.frame.x, before.frame.y),
-                                    (before.frame.w, before.frame.h),
-                                ),
-                                Rect::from_origin_size(
-                                    (after.frame.x, after.frame.y),
-                                    (after.frame.w, after.frame.h),
-                                ),
-                            )
-                    });
+                    let same = |after: &Picture| {
+                        let crops = fill(before).crop.into_iter().zip(fill(after).crop);
+                        let side = |p: &Picture| {
+                            let (x, y) = (p.frame.x, p.frame.y);
+                            Rect::from_origin_size((x, y), (p.frame.w, p.frame.h))
+                        };
+                        near(side(before), side(after))
+                            && crops.into_iter().all(|(a, b)| (a - b).abs() < 1.1e-5)
+                    };
+                    let found = shapes.filter_map(|s| of(d, s)).any(|p| same(&p));
                     if !found {
                         bad.push(format!(
                             "{} {index} {}: no vuelve igual",
