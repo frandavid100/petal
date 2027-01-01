@@ -643,6 +643,18 @@ impl Window {
             .flatten()
             .map(PathBuf::from)
             .filter(|path| files::is_writable(path));
+        // Un formato que Petal no escribe va a otro archivo: se dice qué no llegará a él.
+        let elsewhere = original.as_ref().filter(|path| !files::is_writable(path));
+        if elsewhere.is_some() && !choose {
+            let lost = tab.lost().await;
+            if !lost.is_empty() {
+                let reason = losses::reason();
+                match dialogs::ask_losses(&self.window, reason, &lost, false).await {
+                    Losses::Cancel => return Some(false),
+                    Losses::Copy | Losses::Overwrite => {}
+                }
+            }
+        }
         let mut choose = choose || current.is_none();
         if original.is_some() && !choose {
             let lost = tab.lost().await;

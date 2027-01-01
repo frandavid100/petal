@@ -1206,6 +1206,15 @@ msgstr "Macros"
 msgid "Digital signature"
 msgstr "Firma digital"
 
+msgid "Automatic slide timings"
+msgstr "Paso automático de las diapositivas"
+
+msgid "Lines attached to other objects"
+msgstr "Líneas enganchadas a otros objetos"
+
+msgid "Title and author"
+msgstr "Título y autor"
+
 msgid "Details of some objects"
 msgstr "Detalles de algunos objetos"
 

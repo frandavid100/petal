@@ -23,6 +23,7 @@
 | `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
 | `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
+| `losses/old.rs` | Lo que tiene un `.ppt`, leído sin el motor, para avisar también de lo que el motor no lee |
 | `recent.rs`, `theme.rs`, `preferences.rs` | Presentaciones recientes, tema claro u oscuro y lo que se recuerda |
 | `start.rs`, `recovery.rs` | Inicio: plantillas y copias de recuperación, que se guardan cada 30 segundos |
 | `structure.rs` | Estructura: secciones, títulos, tablas, imágenes y gráficos |
