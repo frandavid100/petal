@@ -135,6 +135,17 @@ fn a_new_item_looks_like_the_others() {
 }
 
 #[test]
+fn what_was_moved_by_hand_goes_back() {
+    let data = String::from_utf8(plain()).unwrap();
+    assert!(unmoved(data.as_bytes()).is_none());
+    let hand = data.replace(r#"presName="box""#, r#"presName="box" custLinFactNeighborX="5000" custScaleX="90000""#);
+    let hand = hand.replace(r#"presName="arrow""#, r#"presName="arrow" custAng="5400000""#);
+    assert!(hand.contains("custLin") && hand.contains("custAng"));
+    let back = String::from_utf8(unmoved(hand.as_bytes()).unwrap()).unwrap();
+    assert!(!back.contains("custLin") && !back.contains("custAng") && back.contains("custScaleX"), "{back}");
+}
+
+#[test]
 fn a_new_text_keeps_the_format_of_what_stays() {
     let first = r#"<a:p><a:pPr algn="l"/><a:r><a:rPr b="1"/><a:t>Bold</a:t></a:r><a:r><a:rPr i="1"/><a:t> and slanted</a:t></a:r><a:br/><a:r><a:rPr/><a:t>end</a:t></a:r><a:endParaRPr lang="es"/></a:p>"#;
     let write = |text: &str| {

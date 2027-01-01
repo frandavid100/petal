@@ -265,6 +265,34 @@ pub fn fit(was: &Drawn, before: &Shape, after: &mut Shape, boxes: &[Vec<String>]
     }
 }
 
+/// Cuánto se pisan las casillas de un dibujo entre sí o se salen de él, respecto a lo que ocupan.
+pub fn mess(drawing: &Shape) -> f64 {
+    let ShapeKind::Group { children, child } = &drawing.kind else {
+        return 0.0;
+    };
+    let mut all = vec![];
+    writings(children, &mut all);
+    let boxes: Vec<[f64; 4]> = all
+        .iter()
+        .filter(|s| s.text.as_ref().is_some_and(|t| !t.is_empty()))
+        .filter_map(|s| s.xfrm.as_ref())
+        .map(|x| [x.x, x.y, x.x + x.w, x.y + x.h])
+        .collect();
+    let common = |a: &[f64; 4], b: &[f64; 4]| {
+        (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0)
+    };
+    let frame = [child.x, child.y, child.x + child.w, child.y + child.h];
+    let mut bad = 0.0;
+    let mut whole = 0.0;
+    for (k, a) in boxes.iter().enumerate() {
+        let size = common(a, a);
+        whole += size;
+        bad += size - common(a, &frame);
+        bad += boxes[..k].iter().map(|b| common(a, b)).sum::<f64>();
+    }
+    bad / whole.max(1.0)
+}
+
 /// Lo que ocupa la palabra más larga de una forma: sus letras por el tamaño, entre el ancho.
 fn tight(s: &Shape) -> f64 {
     let runs = s

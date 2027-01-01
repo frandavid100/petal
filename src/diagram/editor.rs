@@ -9,14 +9,14 @@ use std::{
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use super::{BREAK, Item};
+use super::{BREAK, Item, Outcome};
 use crate::t;
 
 /// En la ventana, el salto dentro de un párrafo se ve como tal con este carácter.
 const LINE: char = '\u{2028}';
 const INDENT: i32 = 24;
 
-type Unseen = Box<dyn Fn(&[Item]) -> Vec<bool>>;
+type Foresee = Box<dyn Fn(&[Item]) -> Outcome>;
 
 pub struct Editor {
     dialog: adw::Dialog,
@@ -25,8 +25,8 @@ pub struct Editor {
     views: RefCell<Vec<gtk::TextView>>,
     at: Cell<usize>,
     /// Cuáles no caben en el diseño del diagrama.
-    unseen: Unseen,
-    note: gtk::Revealer,
+    foresee: Foresee,
+    notes: [gtk::Revealer; 2],
     buttons: [gtk::Button; 6],
 }
 
@@ -34,7 +34,7 @@ pub struct Editor {
 pub fn open(
     parent: &impl IsA<gtk::Widget>,
     mut items: Vec<Item>,
-    unseen: impl Fn(&[Item]) -> Vec<bool> + 'static,
+    foresee: impl Fn(&[Item]) -> Outcome + 'static,
     done: impl Fn(Vec<Item>) + 'static,
 ) -> Rc<Editor> {
     if items.is_empty() {
@@ -48,18 +48,19 @@ pub fn open(
         button.set_focus_on_click(false);
         button
     };
-    let hint = gtk::Label::builder()
-        .label(t!(
-            "Dimmed items don’t fit in this kind of diagram and won’t be shown."
-        ))
-        .wrap(true)
-        .xalign(0.0)
-        .css_classes(["dim-label", "caption"])
-        .margin_top(6)
-        .margin_bottom(6)
-        .margin_start(12)
-        .margin_end(12)
-        .build();
+    let hint = |text: &str| {
+        let label = gtk::Label::builder()
+            .label(text)
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["dim-label", "caption"])
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        gtk::Revealer::builder().child(&label).build()
+    };
     let this = Rc::new(Editor {
         dialog: adw::Dialog::builder()
             .title(t!("Diagram Items"))
@@ -75,8 +76,15 @@ pub fn open(
         items: RefCell::new(items),
         views: RefCell::default(),
         at: Cell::new(0),
-        unseen: Box::new(unseen),
-        note: gtk::Revealer::builder().child(&hint).build(),
+        foresee: Box::new(foresee),
+        notes: [
+            hint(t!(
+                "Dimmed items don’t fit in this kind of diagram and won’t be shown."
+            )),
+            hint(t!(
+                "With this change, items that were moved by hand will go back to their usual place."
+            )),
+        ],
         buttons: [
             button("list-add-symbolic", t!("Add Item")),
             button("list-remove-symbolic", t!("Delete Item")),
@@ -121,7 +129,9 @@ pub fn open(
     let body = adw::ToolbarView::new();
     body.add_top_bar(&header);
     body.set_content(Some(&scroll));
-    body.add_bottom_bar(&this.note);
+    for note in &this.notes {
+        body.add_bottom_bar(note);
+    }
     body.add_bottom_bar(&bar);
     this.dialog.set_child(Some(&body));
 
@@ -240,8 +250,12 @@ impl Editor {
     /// Pone las líneas como están los elementos. Las que ya hay se aprovechan.
     fn fill(self: &Rc<Self>) {
         let items = self.items.borrow().clone();
-        let hidden = (self.unseen)(&items);
-        self.note.set_reveal_child(hidden.contains(&true));
+        let Outcome {
+            unseen: hidden,
+            resets,
+        } = (self.foresee)(&items);
+        self.notes[0].set_reveal_child(hidden.contains(&true));
+        self.notes[1].set_reveal_child(resets);
         while self.views.borrow().len() > items.len() {
             let view = self.views.borrow_mut().pop();
             if let Some(row) = view.and_then(|v| v.ancestor(gtk::ListBoxRow::static_type())) {

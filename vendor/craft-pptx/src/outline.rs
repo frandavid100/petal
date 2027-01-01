@@ -70,7 +70,38 @@ pub fn set_outline(data: &[u8], layout: &[u8], items: &[Item]) -> Option<Vec<u8>
     if changed {
         draw(&mut root, &layout, &p, &mut ids)?;
     }
-    Some(format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n{}", root.to_xml()).into_bytes())
+    Some(written(&root))
+}
+
+/// What an author's hand leaves on a drawing point whose shape was moved.
+const MOVES: [&str; 6] = ["custLinFactX", "custLinFactY", "custLinFactNeighborX", "custLinFactNeighborY", "custRadScaleRad", "custRadScaleInc"];
+
+const TURNS: [&str; 5] = ["custAng", "custFlipHor", "custFlipVert", "custScaleX", "custScaleY"];
+
+/// The data part with every shape where the layout puts it; `None` if none was moved by hand.
+pub fn unmoved(data: &[u8]) -> Option<Vec<u8>> {
+    let mut root = parse(data).ok()?.root;
+    let points = root.child_mut(Local("ptLst"))?;
+    let links: HashSet<String> = points
+        .elements()
+        .filter(|p| matches!(kind(p), "parTrans" | "sibTrans"))
+        .filter_map(|p| p.attr_local("modelId"))
+        .map(str::to_string)
+        .collect();
+    let mut moved = false;
+    for pt in points.elements_mut() {
+        let Some(set) = pt.child_mut(Local("prSet")) else { continue };
+        // An arrow was turned and stretched for the place it had.
+        let arrow = set.attr_local("presAssocID").is_some_and(|d| links.contains(d));
+        let had = set.attrs.len();
+        set.attrs.retain(|a| !(MOVES.contains(&a.0.as_str()) || arrow && TURNS.contains(&a.0.as_str())));
+        moved |= set.attrs.len() != had;
+    }
+    moved.then(|| written(&root))
+}
+
+fn written(root: &El) -> Vec<u8> {
+    format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n{}", root.to_xml()).into_bytes()
 }
 
 /// The items whose text each box of the drawing shows, in the order of the drawing: an item can be

@@ -200,6 +200,9 @@ fn diagrams_from_real() {
                         fail("no se puede cambiar");
                         continue;
                     }
+                    if outcome(&doc, n, id, &want).resets {
+                        println!("SITIO {name} {n} {k}: {step}");
+                    }
                     draw(&new, step);
                     let bytes = deckcraft_pptx::export(&new).unwrap();
                     let back = deckcraft_pptx::import(&bytes).unwrap();

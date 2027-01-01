@@ -71,7 +71,7 @@ pub fn edit(tab: &Rc<Tab>) {
     editor::open(
         &tab.root,
         all,
-        move |items| unseen(&doc, slide, id, items),
+        move |items| outcome(&doc, slide, id, items),
         move |items: Vec<Item>| {
             let Some(tab) = weak.upgrade() else { return };
             let mut done = false;
@@ -298,21 +298,73 @@ pub fn items(doc: &Presentation, slide: usize, id: ShapeId) -> Option<Vec<Item>>
     outline::outline(&data)
 }
 
-/// Cuáles de estos elementos no caben en el diseño: PowerPoint los guarda, pero no los dibuja.
-pub fn unseen(doc: &Presentation, slide: usize, id: ShapeId, items: &[Item]) -> Vec<bool> {
+/// Qué pasará con estos elementos al dibujarlos.
+#[derive(Default)]
+pub struct Outcome {
+    /// Cuáles no caben en el diseño: PowerPoint los guarda, pero no los dibuja.
+    pub unseen: Vec<bool>,
+    /// Lo que el autor movió a mano vuelve a su sitio.
+    pub resets: bool,
+}
+
+pub fn outcome(doc: &Presentation, slide: usize, id: ShapeId, items: &[Item]) -> Outcome {
     let seen = || {
         let shapes = &doc.slides.get(slide)?.shapes;
-        let (data, layout) = parts(shapes, id)?.bytes(doc)?;
-        let data = outline::set_outline(&data, &layout, items)?;
-        let boxes = outline::boxes(&data, &layout)?;
-        let all = outline::outline(&data)?;
-        Some(
-            all.iter()
-                .map(|i| !boxes.iter().flatten().any(|b| *b == i.id))
-                .collect(),
-        )
+        let parts = parts(shapes, id)?;
+        let (data, layout) = parts.bytes(doc)?;
+        let old = outline::outline(&data)?;
+        let new = outline::set_outline(&data, &layout, items)?;
+        let resets = !same(&old, items)
+            && place(
+                &parts,
+                &mut doc.clone(),
+                find_shape(shapes, id)?,
+                &data,
+                &new,
+            )?
+            .2;
+        let boxes = outline::boxes(&new, &layout)?;
+        let unseen = outline::outline(&new)?
+            .iter()
+            .map(|i| !boxes.iter().flatten().any(|b| *b == i.id))
+            .collect();
+        Some(Outcome { unseen, resets })
     };
-    seen().unwrap_or_else(|| vec![false; items.len()])
+    seen().unwrap_or_default()
+}
+
+/// ¿Son los mismos elementos, aunque cambie su texto?
+fn same(old: &[Item], new: &[Item]) -> bool {
+    old.len() == new.len()
+        && old
+            .iter()
+            .zip(new)
+            .all(|(a, b)| a.id == b.id && a.level == b.level)
+}
+
+/// Los datos de un diagrama que cambia de elementos y su dibujo. Lo que el autor movió a mano sigue
+/// movido, salvo que entonces unas casillas acaben encima de otras o fuera: la respuesta es si ha
+/// habido que devolverlo a su sitio.
+fn place(
+    parts: &Parts,
+    doc: &mut Presentation,
+    shape: &Shape,
+    data: &[u8],
+    new: &[u8],
+) -> Option<(Vec<u8>, Shape, bool)> {
+    let moved = parts.draw(doc, new)?;
+    let Some(tidy) = outline::unmoved(new) else {
+        return Some((new.to_vec(), moved, false));
+    };
+    let before = match &shape.kind {
+        ShapeKind::Group { .. } => text::mess(shape),
+        _ => text::mess(&parts.draw(doc, data)?),
+    };
+    let still = parts.draw(doc, &tidy)?;
+    if text::mess(&moved) > before.max(text::mess(&still)) + 0.02 {
+        return Some((tidy, still, true));
+    }
+    Some((new.to_vec(), moved, false))
 }
 
 /// Deja el diagrama `id` con estos elementos. `false` si no se puede: entonces no cambia nada.
@@ -330,12 +382,14 @@ fn change(doc: &mut Presentation, slide: usize, id: ShapeId, items: &[Item]) -> 
         return Some(());
     }
     let new_data = outline::set_outline(&data, &layout, items)?;
-    let same = old.len() == items.len()
-        && old
-            .iter()
-            .zip(items)
-            .all(|(a, b)| a.id == b.id && a.level == b.level);
-    let mut drawing = parts.draw(doc, &new_data)?;
+    let same = same(&old, items);
+    let (new_data, mut drawing) = if same {
+        let drawing = parts.draw(doc, &new_data)?;
+        (new_data, drawing)
+    } else {
+        let (data, drawing, _) = place(&parts, doc, shape, &data, &new_data)?;
+        (data, drawing)
+    };
     let mut kept = None;
     if let ShapeKind::Group { children, .. } = &shape.kind {
         // Lo que nuestro diseño daba antes dice en qué se aparta del dibujo de PowerPoint.

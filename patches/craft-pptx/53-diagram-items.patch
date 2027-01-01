@@ -12,10 +12,10 @@ index befb4b8..82d9af7 100644
  mod read;
 diff --git a/crates/pptx/src/outline.rs b/crates/pptx/src/outline.rs
 new file mode 100644
-index 0000000..6acfd0d
+index 0000000..6ecab12
 --- /dev/null
 +++ b/crates/pptx/src/outline.rs
-@@ -0,0 +1,606 @@
+@@ -0,0 +1,637 @@
 +//! The outline of a diagram (the list of items its author writes), read from its data part and
 +//! changed there: what its author gave each item stays, and so does everything the change doesn't
 +//! touch. The points that say how it is drawn are made again as the layout definition has them.
@@ -88,7 +88,38 @@ index 0000000..6acfd0d
 +    if changed {
 +        draw(&mut root, &layout, &p, &mut ids)?;
 +    }
-+    Some(format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n{}", root.to_xml()).into_bytes())
++    Some(written(&root))
++}
++
++/// What an author's hand leaves on a drawing point whose shape was moved.
++const MOVES: [&str; 6] = ["custLinFactX", "custLinFactY", "custLinFactNeighborX", "custLinFactNeighborY", "custRadScaleRad", "custRadScaleInc"];
++
++const TURNS: [&str; 5] = ["custAng", "custFlipHor", "custFlipVert", "custScaleX", "custScaleY"];
++
++/// The data part with every shape where the layout puts it; `None` if none was moved by hand.
++pub fn unmoved(data: &[u8]) -> Option<Vec<u8>> {
++    let mut root = parse(data).ok()?.root;
++    let points = root.child_mut(Local("ptLst"))?;
++    let links: HashSet<String> = points
++        .elements()
++        .filter(|p| matches!(kind(p), "parTrans" | "sibTrans"))
++        .filter_map(|p| p.attr_local("modelId"))
++        .map(str::to_string)
++        .collect();
++    let mut moved = false;
++    for pt in points.elements_mut() {
++        let Some(set) = pt.child_mut(Local("prSet")) else { continue };
++        // An arrow was turned and stretched for the place it had.
++        let arrow = set.attr_local("presAssocID").is_some_and(|d| links.contains(d));
++        let had = set.attrs.len();
++        set.attrs.retain(|a| !(MOVES.contains(&a.0.as_str()) || arrow && TURNS.contains(&a.0.as_str())));
++        moved |= set.attrs.len() != had;
++    }
++    moved.then(|| written(&root))
++}
++
++fn written(root: &El) -> Vec<u8> {
++    format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n{}", root.to_xml()).into_bytes()
 +}
 +
 +/// The items whose text each box of the drawing shows, in the order of the drawing: an item can be
@@ -624,10 +655,10 @@ index 0000000..6acfd0d
 +mod tests;
 diff --git a/crates/pptx/src/outline/tests.rs b/crates/pptx/src/outline/tests.rs
 new file mode 100644
-index 0000000..de98aba
+index 0000000..680089c
 --- /dev/null
 +++ b/crates/pptx/src/outline/tests.rs
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,169 @@
 +use super::*;
 +
 +const NS: &str =
@@ -762,6 +793,17 @@ index 0000000..de98aba
 +    items.push(new(1, "Under it"));
 +    let data = String::from_utf8(set_outline(data.as_bytes(), layout().as_bytes(), &items).unwrap()).unwrap();
 +    assert_eq!(data.matches("00FF00").count(), 3, "{data}");
++}
++
++#[test]
++fn what_was_moved_by_hand_goes_back() {
++    let data = String::from_utf8(plain()).unwrap();
++    assert!(unmoved(data.as_bytes()).is_none());
++    let hand = data.replace(r#"presName="box""#, r#"presName="box" custLinFactNeighborX="5000" custScaleX="90000""#);
++    let hand = hand.replace(r#"presName="arrow""#, r#"presName="arrow" custAng="5400000""#);
++    assert!(hand.contains("custLin") && hand.contains("custAng"));
++    let back = String::from_utf8(unmoved(hand.as_bytes()).unwrap()).unwrap();
++    assert!(!back.contains("custLin") && !back.contains("custAng") && back.contains("custScaleX"), "{back}");
 +}
 +
 +#[test]
