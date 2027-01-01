@@ -207,12 +207,37 @@ impl<'a> Layout<'a> {
         (height, word)
     }
 
+    /// How much wider than the layout says node `i` has to be for its text at `font` points, as far
+    /// as rule `r` lets it; `None` if it already is that wide. `rw` is what it has for text.
+    fn room_to_widen(&self, i: usize, r: &El, font: f64, rw: f64) -> Option<f64> {
+        let n = self.nodes.get(i)?;
+        let most = number(r, "fact").filter(|f| f.is_finite())?;
+        // The rule takes the place of the constraint that gives the width.
+        let c = n.constraints.iter().rev().find(|c| c.attr_local("type") == Some("w") && matches!(c.attr_local("for"), None | Some("self")))?;
+        let (now, all) = (n.w(), self.nodes.first()?.w());
+        let most = (most / number(c, "fact").unwrap_or(1.0)).min(all * n.widen / now.max(1e-6));
+        if most <= n.widen * 1.005 {
+            return None;
+        }
+        let high = self.room(i).1;
+        let steps = (0..=40).map(|k| n.widen + (most - n.widen) * f64::from(k) / 40.0);
+        steps
+            .skip(1)
+            .find(|to| {
+                let wide = rw + now * (to / n.widen - 1.0);
+                let (need, word) = self.needs(i, font, wide);
+                need <= high && word <= wide
+            })
+            .or(Some(most))
+    }
+
     /// Make the text of every node fit, once: smaller text, or a taller node where the layout says so.
     pub(super) fn fit_text(&mut self) -> bool {
         let mut changed = false;
         let squeeze = std::mem::take(&mut self.squeeze);
         let mut sizes: HashMap<(usize, usize), f64> = HashMap::new();
         let mut fits_in = sizes.clone();
+        let mut widths: Vec<(usize, f64)> = vec![];
         for i in 0..self.nodes.len() {
             if !self.holds_text(i) {
                 continue;
@@ -278,6 +303,14 @@ impl<'a> Layout<'a> {
                         // No word is broken, however high the box.
                         done = need <= most + 0.01 && word <= rw + 0.01;
                     }
+                    Some("w") if own => {
+                        let Some(to) = self.room_to_widen(i, r, size, rw) else { continue };
+                        // Once the text has this size; then it is tried again.
+                        if size >= font {
+                            widths.push((i, to));
+                        }
+                        done = true;
+                    }
                     _ => {}
                 }
             }
@@ -291,6 +324,14 @@ impl<'a> Layout<'a> {
                 && let Some(n) = self.nodes.get_mut(i)
             {
                 n.grow = to;
+                changed = true;
+            }
+        }
+        for (i, to) in widths {
+            let Some((parent, def)) = self.nodes.get(i).map(|n| (n.parent, std::ptr::from_ref(n.def))) else { continue };
+            // Those of a kind stay as wide as each other.
+            for n in self.nodes.iter_mut().filter(|n| n.parent == parent && std::ptr::eq(n.def, def) && n.widen < to) {
+                n.widen = to;
                 changed = true;
             }
         }

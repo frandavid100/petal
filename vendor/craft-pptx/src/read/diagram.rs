@@ -166,6 +166,8 @@ struct Node<'a> {
     cut: f64,
     /// How much its text needs the height to grow.
     grow: f64,
+    /// How much its text needs the width to grow.
+    widen: f64,
     /// Its box already has the size its author scaled it to.
     scaled: (bool, bool),
     /// Its height before its text made it grow.
@@ -203,6 +205,7 @@ impl<'a> Node<'a> {
             fonts: (0, i),
             cut: 1.0,
             grow: 1.0,
+            widen: 1.0,
             scaled: (false, false),
             raw: f64::NAN,
             base: None,

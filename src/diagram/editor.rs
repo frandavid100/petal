@@ -67,6 +67,8 @@ pub fn open(
         list: gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["diagram-items"])
+            .margin_top(6)
+            .margin_bottom(12)
             .build(),
         items: RefCell::new(items),
         views: RefCell::default(),
@@ -233,69 +235,105 @@ impl Editor {
         }
     }
 
-    /// Escribe de nuevo las líneas.
+    /// Pone las líneas como están los elementos. Las que ya hay se aprovechan.
     fn fill(self: &Rc<Self>) {
-        self.views.borrow_mut().clear();
-        self.list.remove_all();
         let items = self.items.borrow().clone();
         let hidden = (self.unseen)(&items);
         self.note.set_reveal_child(hidden.contains(&true));
-        for (k, item) in items.iter().enumerate() {
-            let view = gtk::TextView::builder()
-                .accepts_tab(false)
-                .wrap_mode(gtk::WrapMode::WordChar)
-                .hexpand(true)
-                .build();
-            view.update_property(&[
-                gtk::accessible::Property::Label(t!("Item")),
-                gtk::accessible::Property::Level(item.level as i32 + 1),
-            ]);
-            view.buffer()
-                .set_text(&item.text.replace(BREAK, "\u{2028}"));
-            view.buffer().place_cursor(&view.buffer().end_iter());
-            view.buffer().connect_changed(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |buffer| {
-                    let (start, end) = buffer.bounds();
-                    let text = buffer.text(&start, &end, true);
-                    this.items.borrow_mut()[k].text = text.replace(LINE, "\u{b}");
-                }
-            ));
-            let focus = gtk::EventControllerFocus::new();
-            focus.connect_enter(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |_| {
-                    this.at.set(k);
-                    this.sync();
-                }
-            ));
-            view.add_controller(focus);
-            view.add_controller(self.keys(k, &view));
-            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            line.set_margin_start(12 + INDENT * item.level.min(8) as i32);
-            line.set_margin_end(12);
-            let dot = gtk::Label::builder()
-                .label(if item.level == 0 { "•" } else { "–" })
-                .valign(gtk::Align::Start)
-                .accessible_role(gtk::AccessibleRole::Presentation)
-                .css_classes(["dim-label"])
-                .build();
-            line.append(&dot);
-            line.append(&view);
-            if hidden.get(k) == Some(&true) {
-                line.add_css_class("dim-label");
+        while self.views.borrow().len() > items.len() {
+            let view = self.views.borrow_mut().pop();
+            if let Some(row) = view.and_then(|v| v.ancestor(gtk::ListBoxRow::static_type())) {
+                self.list.remove(&row);
             }
-            let row = gtk::ListBoxRow::builder()
-                .child(&line)
-                .activatable(false)
-                .focusable(false)
-                .build();
-            self.list.append(&row);
+        }
+        let had = self.views.borrow().len();
+        for k in had..items.len() {
+            let view = self.line(k);
             self.views.borrow_mut().push(view);
         }
+        let views = self.views.borrow().clone();
+        for (k, (item, view)) in items.iter().zip(views).enumerate() {
+            view.update_property(&[gtk::accessible::Property::Level(item.level as i32 + 1)]);
+            let text = item.text.replace(BREAK, &LINE.to_string());
+            let buffer = view.buffer();
+            let (start, end) = buffer.bounds();
+            if buffer.text(&start, &end, true) != text {
+                buffer.set_text(&text);
+                buffer.place_cursor(&buffer.end_iter());
+            }
+            let line = view.parent().and_downcast::<gtk::Box>();
+            if let Some(line) = line {
+                line.set_margin_start(12 + INDENT * item.level.min(8) as i32);
+                if let Some(dot) = line.first_child().and_downcast::<gtk::Label>() {
+                    dot.set_label(if item.level == 0 { "•" } else { "–" });
+                }
+                if hidden.get(k) == Some(&true) {
+                    line.add_css_class("dim-label");
+                } else {
+                    line.remove_css_class("dim-label");
+                }
+            }
+        }
         self.sync();
+    }
+
+    /// Añade al final una línea vacía para el elemento `k`.
+    fn line(self: &Rc<Self>, k: usize) -> gtk::TextView {
+        let view = gtk::TextView::builder()
+            .accepts_tab(false)
+            .hexpand(true)
+            .build();
+        view.update_property(&[gtk::accessible::Property::Label(t!("Item"))]);
+        view.buffer().connect_changed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |buffer| {
+                let (start, end) = buffer.bounds();
+                let text = buffer.text(&start, &end, true);
+                if let Some(item) = this.items.borrow_mut().get_mut(k) {
+                    item.text = text.replace(LINE, &BREAK.to_string());
+                }
+            }
+        ));
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_enter(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| {
+                this.at.set(k);
+                this.sync();
+            }
+        ));
+        view.add_controller(focus);
+        view.add_controller(self.keys(k, &view));
+        let line = gtk::Box::builder()
+            .spacing(8)
+            .margin_end(12)
+            .margin_top(4)
+            .margin_bottom(4)
+            .build();
+        let dot = gtk::Label::builder()
+            .valign(gtk::Align::Start)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .css_classes(["dim-label"])
+            .build();
+        line.append(&dot);
+        line.append(&view);
+        let row = gtk::ListBoxRow::builder()
+            .child(&line)
+            .activatable(false)
+            .focusable(false)
+            .build();
+        self.list.append(&row);
+        // Hasta tener su ancho, una línea que se parte mediría de alto una letra por renglón.
+        view.add_tick_callback(|view, _| {
+            if view.width() <= 1 {
+                return glib::ControlFlow::Continue;
+            }
+            view.set_wrap_mode(gtk::WrapMode::WordChar);
+            glib::ControlFlow::Break
+        });
+        view
     }
 
     /// Los botones que no se pueden usar con este elemento, en gris.
@@ -324,7 +362,7 @@ impl Editor {
                 let what = match key {
                     gdk::Key::Return | gdk::Key::KP_Enter if shift => {
                         buffer.delete_selection(true, true);
-                        buffer.insert_at_cursor("\u{2028}");
+                        buffer.insert_at_cursor(&LINE.to_string());
                         return glib::Propagation::Stop;
                     }
                     gdk::Key::Return | gdk::Key::KP_Enter => 0,

@@ -1,4 +1,6 @@
 //! El texto de las formas de un diagrama: cuál es de cada elemento, y cambiarlo sin tocar lo demás.
+use std::collections::HashMap;
+
 use deckcraft_engine::model::{
     Shape, ShapeKind,
     text::{Paragraph, Run, RunKind, TextBody},
@@ -188,7 +190,7 @@ pub fn keep(was: &Drawn, before: &Shape, after: &Shape, new: &[Item]) -> Option<
         if changed(ids) {
             rewrite(body, &lines(ids, new));
         }
-        rescale(body, scale);
+        rescale(body, scale, f64::round);
     }
     Some(shapes)
 }
@@ -216,7 +218,7 @@ pub fn fit(was: &Drawn, before: &Shape, after: &mut Shape, boxes: &[Vec<String>]
     let ShapeKind::Group { children, .. } = &mut after.kind else {
         return;
     };
-    for (ids, at) in boxes.iter().zip(now) {
+    for (ids, at) in boxes.iter().zip(&now) {
         let Some(at) = at else { continue };
         let own = was
             .boxes
@@ -224,9 +226,57 @@ pub fn fit(was: &Drawn, before: &Shape, after: &mut Shape, boxes: &[Vec<String>]
             .position(|b| b.iter().any(|i| ids.contains(i)))
             .and_then(|k| scales[k]);
         if let Some(body) = nth(children, &mut at.clone()).and_then(|s| s.text.as_mut()) {
-            rescale(body, own.or(usual(level(ids, items))).unwrap_or(1.0));
+            rescale(
+                body,
+                own.or(usual(level(ids, items))).unwrap_or(1.0),
+                f64::round,
+            );
         }
     }
+    // Si una palabra queda más justa que las que había, las casillas de su nivel se achican con ella.
+    let mut had = vec![];
+    writings(was.shapes, &mut had);
+    let most = had.iter().map(|s| tight(s)).fold(1.2, f64::max);
+    let mut ours = vec![];
+    writings(self::children(before), &mut ours);
+    let (theirs, ours_at) = (
+        pair(was.shapes, was.boxes, was.items),
+        pair(self::children(before), was.boxes, was.items),
+    );
+    let mut worst: HashMap<Option<usize>, f64> = HashMap::new();
+    for (ids, at) in boxes.iter().zip(&now) {
+        let shape = at.and_then(|at| nth(children, &mut at.clone()));
+        let Some(shape) = shape else { continue };
+        // El archivo y nuestro dibujo no siempre miden igual la misma casilla: un texto girado va
+        // aparte en uno de ellos.
+        let same = was.boxes.iter().position(|b| b.first() == ids.first());
+        let by = same.and_then(|k| {
+            let (a, b) = (tight(had[theirs[k]?]), tight(ours[ours_at[k]?]));
+            (b > 0.0).then(|| a / (b * scales[k].unwrap_or(1.0)))
+        });
+        let much = worst.entry(level(ids, items)).or_insert(most);
+        *much = much.max(tight(shape) * by.unwrap_or(1.0));
+    }
+    for (ids, at) in boxes.iter().zip(&now) {
+        let shape = at.and_then(|at| nth(children, &mut at.clone()));
+        if let Some(body) = shape.and_then(|s| s.text.as_mut()) {
+            rescale(body, most / worst[&level(ids, items)], f64::floor);
+        }
+    }
+}
+
+/// Lo que ocupa la palabra más larga de una forma: sus letras por el tamaño, entre el ancho.
+fn tight(s: &Shape) -> f64 {
+    let runs = s
+        .text
+        .iter()
+        .flat_map(|t| &t.paragraphs)
+        .flat_map(|p| &p.runs);
+    let words = runs.filter_map(|r| {
+        let long = r.text.split_whitespace().map(|w| w.chars().count()).max()?;
+        Some(long as f64 * r.props.size?)
+    });
+    words.fold(0.0, f64::max) / s.xfrm.as_ref().map_or(1.0, |x| x.w.max(1.0))
 }
 
 fn nth<'a>(shapes: &'a mut [Shape], at: &mut usize) -> Option<&'a mut Shape> {
@@ -246,7 +296,7 @@ fn nth<'a>(shapes: &'a mut [Shape], at: &mut usize) -> Option<&'a mut Shape> {
     })
 }
 
-fn rescale(body: &mut TextBody, by: f64) {
+fn rescale(body: &mut TextBody, by: f64, round: fn(f64) -> f64) {
     if (by - 1.0).abs() < 0.01 {
         return;
     }
@@ -260,7 +310,7 @@ fn rescale(body: &mut TextBody, by: f64) {
             .chain([&mut p.end_props, &mut p.def_props])
             .filter_map(|p| p.size.as_mut())
         {
-            *size = (*size * by).round().max(5.0);
+            *size = round(*size * by).max(5.0);
         }
     }
 }
