@@ -34,6 +34,7 @@ mod sessions;
 mod show;
 mod sidebar;
 mod start;
+mod steady;
 mod structure;
 mod tab;
 mod theme;
