@@ -8,34 +8,89 @@ permissions:
 env:
   GH_TOKEN: ${{ github.token }}
 jobs:
-  memoria:
+  windows:
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
+      - uses: msys2/setup-msys2@v2
         with:
-          path: gtk-accesskit
-          key: gtk-accesskit-windows-559ef0e6c98e
-          fail-on-cache-miss: true
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            patch diffutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-sassc
+            mingw-w64-ucrt-x86_64-shaderc
+            mingw-w64-ucrt-x86_64-vulkan-headers
       - shell: pwsh
         run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+      - uses: actions/cache@v4
+        with:
+          path: gtk-accesskit
+          key: gtk-texto-windows-${{ hashFiles('packaging/accesskit/gtk.sh', 'packaging/accesskit/text.patch') }}
+      - name: GTK con AccessKit
+        shell: msys2 {0}
+        run: |
+          bash packaging/accesskit/gtk.sh gtk-accesskit
+      - name: Mirar las tres apps
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          $dll = (Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll)[0].FullName
-          $apps = @(@('petal','v0.1.0-beta.3-windows.1'), @('stem','v0.1.0-beta.1-windows.1'), @('leaf','v0.1.0-beta.3-windows.1'))
-          foreach ($x in $apps) {
+          Start-Process narrator.exe; Start-Sleep 8
+          $dll = Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll | Select-Object -First 1
+          python packaging/accesskit/long.py "$env:RUNNER_TEMP/long.docx"
+          foreach ($x in @(@('leaf','v0.1.0-beta.3-windows.1',''), @('petal','v0.1.0-beta.3-windows.1','{TAB} {TAB} {F2}'))) {
             gh release download $x[1] -R "frandavid100/$($x[0])" -p '*portable.zip' -D zips
-            $zip = (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName
-            foreach ($v in 'sin','con') { Expand-Archive $zip "$env:RUNNER_TEMP\$v\$($x[0])" }
-            $exe = @{}
-            foreach ($v in 'sin','con') { $exe[$v] = (Get-ChildItem "$env:RUNNER_TEMP\$v\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName }
-            Copy-Item $dll (Join-Path (Split-Path $exe['con']) 'libgtk-4-1.dll') -Force
-            $null = ./packaging/accesskit/memory.ps1 $exe['sin']
-            $null = ./packaging/accesskit/memory.ps1 $exe['con']
-            foreach ($i in 1..3) { foreach ($v in 'sin','con') { "MEM $($x[0]) $v lector apagado: $(./packaging/accesskit/memory.ps1 $exe[$v])" } }
+            Expand-Archive (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName "$env:RUNNER_TEMP\$($x[0])"
+            $exe = (Get-ChildItem "$env:RUNNER_TEMP\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
+            Copy-Item $dll.FullName (Join-Path (Split-Path $exe) 'libgtk-4-1.dll') -Force
+            "===== $($x[0])"
+            ./packaging/accesskit/text.ps1 $exe $x[2]
+            if ($x[0] -eq 'leaf') { "===== leaf, documento largo"; ./packaging/accesskit/text.ps1 $exe '' "$env:RUNNER_TEMP/long.docx" }
           }
-          Start-Process narrator.exe; Start-Sleep 10
-          foreach ($x in $apps) { foreach ($i in 1..2) { foreach ($v in 'sin','con') {
-            $e = (Get-ChildItem "$env:RUNNER_TEMP\$v\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
-            "MEM $($x[0]) $v lector encendido: $(./packaging/accesskit/memory.ps1 $e)"
-          } } }
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew update --quiet
+          brew install --quiet pkgconf gettext gtk4 meson ninja sassc
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: gtk-accesskit
+          key: gtk-texto-mac-${{ hashFiles('packaging/accesskit/gtk.sh', 'packaging/accesskit/text.patch') }}
+      - name: GTK con AccessKit
+        run: |
+          l=$(pkg-config --variable=libdir gtk4)/libgtk-4.1.dylib
+          otool -l "$l" | grep -A4 LC_BUILD_VERSION
+          bash packaging/accesskit/gtk.sh gtk-accesskit
+          otool -l "$l" | grep -A4 LC_BUILD_VERSION
+          python3 -c "import ctypes,sys; l=ctypes.CDLL(sys.argv[1]); print('CARGA', l.gtk_get_minor_version())" "$l"
+      - name: Mirar las tres apps
+        if: ${{ !cancelled() }}
+        run: |
+          lib=$(find gtk-accesskit -name 'libgtk-4.1.dylib' | head -1)
+          for x in leaf:v0.1.0-beta.3-macos.1 petal:v0.1.0-beta.3-macos.1; do
+            name=${x%%:*}; keys=; [ $name = petal ] && keys="48 48 120"
+            gh release download "${x#*:}" -R "frandavid100/$name" -p '*arm64.zip' -D "zips/$name"
+            mkdir "$RUNNER_TEMP/$name"; ditto -x -k zips/$name/*.zip "$RUNNER_TEMP/$name"
+            app=$(find "$RUNNER_TEMP/$name" -maxdepth 2 -name '*.app' | head -1)
+            python3 packaging/accesskit/swap.py "$app" "$lib" || continue
+            echo "===== $name"
+            bash packaging/accesskit/text.sh "$app" "$keys" || true
+          done

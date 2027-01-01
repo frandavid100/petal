@@ -5,14 +5,19 @@
 # Windows y de Mac no ven nada de lo que hay en la ventana. Se usa en la misma versión y con las
 # mismas opciones, antes de empaquetar; la app no hay que compilarla de otra manera.
 #
-# Uso: gtk.sh CARPETA    (en ella queda la biblioteca hecha, para guardarla de una vez para otra)
+# Necesita curl, patch, meson, ninja, sassc y Rust; en MSYS2, también shaderc y vulkan-headers.
+#
+# Uso: gtk-accesskit.sh CARPETA   (en ella queda la biblioteca hecha: guardarla con actions/cache)
 set -euo pipefail
+patch=$(cd "$(dirname "$0")" && pwd)/text.patch
 out=$1
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 version=$(pkg-config --modversion gtk4)
 case $(uname -s) in
 Darwin)
+    # Como los paquetes de Homebrew: que sirva desde la primera versión de este macOS.
+    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-$(sw_vers -productVersion | cut -d. -f1).0}
     installed=$(pkg-config --variable=libdir gtk4)/libgtk-4.1.dylib
     options=(-Dmacos-backend=true -Dx11-backend=false -Dmedia-gstreamer=disabled -Dvulkan=disabled) ;;
 *)
@@ -34,6 +39,7 @@ if [[ ! -f $made ]]; then
         # El mismo arreglo de las letras que lleva el de MSYS2.
         curl -fsSL --retry 3 https://raw.githubusercontent.com/msys2/MINGW-packages/master/mingw-w64-gtk4/001-fix-font-rendering.patch | patch -Np1
     fi
+    patch -Np1 < "$patch"
     meson setup build --buildtype=release --wrap-mode=nofallback --force-fallback-for=accesskit-c \
         -Daccesskit=enabled -Daccesskit-c:default_library=static \
         -Dbuild-examples=false -Dbuild-tests=false -Dbuild-testsuite=false -Dbuild-demos=false \
@@ -41,7 +47,7 @@ if [[ ! -f $made ]]; then
     time ninja -C build "gtk/$name"
     mkdir -p "$out/$version"
     cp "build/gtk/$name" "$made"
-    strip -x "$made"
+    if [[ $(uname -s) == Darwin ]]; then strip -x "$made"; else strip "$made"; fi
 fi
 ls -lL "$installed" "$made"
 chmod u+w "$installed"
