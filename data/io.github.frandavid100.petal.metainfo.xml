@@ -55,6 +55,28 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.2" date="2027-01-04" type="development">
+      <description>
+        <ul>
+          <li>Fixes lines with text that lost it, without warning, when they were attached to a shape and the presentation was saved.</li>
+          <li xml:lang="es">Corrige las líneas con texto que lo perdían sin aviso al engancharlas a una forma y guardar.</li>
+          <li>Uses much less memory on computers without a graphics card, and less processor while presenting.</li>
+          <li xml:lang="es">Gasta mucha menos memoria en los equipos sin tarjeta gráfica, y menos procesador al presentar.</li>
+          <li>After moving slides, their numbers are saved up to date, also in the notes.</li>
+          <li xml:lang="es">Al mover diapositivas, sus números se guardan al día, también en las notas.</li>
+          <li>PowerPoint 97 to 2003 presentations: fixes missing circles, indents, rotated text and contrast.</li>
+          <li xml:lang="es">Presentaciones de PowerPoint 97 a 2003: corrige círculos que no salían, sangrías, textos girados y contraste.</li>
+          <li>In the bar, tables now come before charts. If you customized yours, it stays as it is.</li>
+          <li xml:lang="es">En la barra, las tablas van ahora antes que los gráficos. Si has personalizado la tuya, se queda como está.</li>
+          <li>The icon is larger, like those of other GNOME apps.</li>
+          <li xml:lang="es">El icono es más grande, como los de otras aplicaciones de GNOME.</li>
+          <li>Says that it cannot open OpenDocument presentations (.odp) yet, instead of calling them damaged.</li>
+          <li xml:lang="es">Dice que aún no puede abrir presentaciones de OpenDocument (.odp), en vez de darlas por dañadas.</li>
+          <li>On Windows, Petal appears in “Open with”. On a Mac, the question about saving gets the keyboard when you quit from the Dock.</li>
+          <li xml:lang="es">En Windows, Petal aparece en «Abrir con». En Mac, la pregunta de guardar recibe el teclado al salir desde el Dock.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-beta.1" date="2026-12-31" type="development">
       <description>
         <ul>
