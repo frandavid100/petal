@@ -1,0 +1,402 @@
+//! La ventana con los elementos de un diagrama: una línea por elemento, con sangría los que dependen
+//! de otro. Intro añade uno, como en el panel de texto de PowerPoint.
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
+
+use adw::prelude::*;
+use gtk::{gdk, glib};
+
+use super::{BREAK, Item};
+use crate::t;
+
+/// En la ventana, el salto dentro de un párrafo se ve como tal con este carácter.
+const LINE: char = '\u{2028}';
+const INDENT: i32 = 24;
+
+pub struct Editor {
+    dialog: adw::Dialog,
+    list: gtk::ListBox,
+    items: RefCell<Vec<Item>>,
+    views: RefCell<Vec<gtk::TextView>>,
+    at: Cell<usize>,
+    /// Cuáles no caben en el diseño del diagrama.
+    unseen: Box<dyn Fn(&[Item]) -> Vec<bool>>,
+    note: gtk::Revealer,
+    buttons: [gtk::Button; 6],
+}
+
+/// Abre la ventana. `done` recibe los elementos si se aceptan.
+pub fn open(
+    parent: &impl IsA<gtk::Widget>,
+    mut items: Vec<Item>,
+    unseen: impl Fn(&[Item]) -> Vec<bool> + 'static,
+    done: impl Fn(Vec<Item>) + 'static,
+) -> Rc<Editor> {
+    if items.is_empty() {
+        items.push(Item::default());
+    }
+    let button = |icon: &str, label: &str| {
+        let button = gtk::Button::from_icon_name(icon);
+        button.set_tooltip_text(Some(label));
+        button.update_property(&[gtk::accessible::Property::Label(label)]);
+        button.add_css_class("flat");
+        button.set_focus_on_click(false);
+        button
+    };
+    let hint = gtk::Label::builder()
+        .label(t!(
+            "Dimmed items don’t fit in this kind of diagram and won’t be shown."
+        ))
+        .wrap(true)
+        .xalign(0.0)
+        .css_classes(["dim-label", "caption"])
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    let this = Rc::new(Editor {
+        dialog: adw::Dialog::builder()
+            .title(t!("Diagram Items"))
+            .content_width(520)
+            .content_height(480)
+            .build(),
+        list: gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["diagram-items"])
+            .build(),
+        items: RefCell::new(items),
+        views: RefCell::default(),
+        at: Cell::new(0),
+        unseen: Box::new(unseen),
+        note: gtk::Revealer::builder().child(&hint).build(),
+        buttons: [
+            button("list-add-symbolic", t!("Add Item")),
+            button("list-remove-symbolic", t!("Delete Item")),
+            button("format-indent-less-symbolic", t!("Decrease Indent")),
+            button("format-indent-more-symbolic", t!("Increase Indent")),
+            button("go-up-symbolic", t!("Move Up")),
+            button("go-down-symbolic", t!("Move Down")),
+        ],
+    });
+
+    let cancel = gtk::Button::with_label(t!("Cancel"));
+    let apply = gtk::Button::builder()
+        .label(t!("Apply"))
+        .css_classes(["suggested-action"])
+        .build();
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    header.pack_start(&cancel);
+    header.pack_end(&apply);
+    let bar = gtk::ActionBar::new();
+    for (k, button) in this.buttons.iter().enumerate() {
+        if k < 4 {
+            bar.pack_start(button);
+        } else {
+            // Se van poniendo desde el final.
+            bar.pack_end(&this.buttons[9 - k]);
+        }
+        button.connect_clicked(glib::clone!(
+            #[weak]
+            this,
+            move |_| this.act(k)
+        ));
+    }
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&this.list)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .css_classes(["view"])
+        .build();
+    let body = adw::ToolbarView::new();
+    body.add_top_bar(&header);
+    body.set_content(Some(&scroll));
+    body.add_bottom_bar(&this.note);
+    body.add_bottom_bar(&bar);
+    this.dialog.set_child(Some(&body));
+
+    cancel.connect_clicked(glib::clone!(
+        #[weak]
+        this,
+        move |_| {
+            this.dialog.close();
+        }
+    ));
+    apply.connect_clicked(glib::clone!(
+        #[weak]
+        this,
+        move |_| {
+            this.dialog.close();
+            done(this.items.borrow().clone());
+        }
+    ));
+    this.fill();
+    // La ventana vive mientras esté abierta.
+    this.dialog.connect_closed({
+        let keep = RefCell::new(Some(this.clone()));
+        move |_| {
+            keep.take();
+        }
+    });
+    this.dialog.present(Some(parent));
+    this.focus(0);
+    this
+}
+
+/// Los que dependen de `at`, con él.
+fn branch(items: &[Item], at: usize) -> Range<usize> {
+    let level = items[at].level;
+    let more = items[at + 1..].iter().take_while(|i| i.level > level);
+    at..at + 1 + more.count()
+}
+
+/// El hermano de antes de `at`, si lo tiene.
+fn sibling_before(items: &[Item], at: usize) -> Option<usize> {
+    let level = items[at].level;
+    (0..at)
+        .rev()
+        .find(|k| items[*k].level <= level)
+        .filter(|k| items[*k].level == level)
+}
+
+/// Lo que hace cada botón de abajo con el elemento `at`; da el que queda elegido, o `None` si no se
+/// puede.
+fn act(items: &mut Vec<Item>, at: usize, what: usize) -> Option<usize> {
+    let all = branch(items, at);
+    match what {
+        0 => {
+            let new = Item {
+                level: items[at].level,
+                ..Default::default()
+            };
+            items.insert(all.end, new);
+            Some(all.end)
+        }
+        1 if items.len() > 1 => {
+            // Los que dependían de él suben un nivel, como en PowerPoint.
+            for item in &mut items[all.start + 1..all.end] {
+                item.level -= 1;
+            }
+            items.remove(at);
+            Some(at.min(items.len() - 1))
+        }
+        2 if items[at].level > 0 => {
+            for item in &mut items[all] {
+                item.level -= 1;
+            }
+            Some(at)
+        }
+        3 => {
+            sibling_before(items, at)?;
+            for item in &mut items[all] {
+                item.level += 1;
+            }
+            Some(at)
+        }
+        4 => {
+            let before = sibling_before(items, at)?;
+            items[before..all.end].rotate_left(at - before);
+            Some(before)
+        }
+        5 => {
+            let next = items.get(all.end)?;
+            if next.level != items[at].level {
+                return None;
+            }
+            let end = branch(items, all.end).end;
+            items[at..end].rotate_left(all.len());
+            Some(at + end - all.end)
+        }
+        _ => None,
+    }
+}
+
+impl Editor {
+    fn act(self: &Rc<Self>, what: usize) {
+        let at = act(&mut self.items.borrow_mut(), self.at.get(), what);
+        if let Some(at) = at {
+            self.fill();
+            self.focus(at);
+        }
+    }
+
+    fn focus(&self, at: usize) {
+        let view = self.views.borrow().get(at).cloned();
+        if let Some(view) = view {
+            view.grab_focus();
+        }
+    }
+
+    /// Escribe de nuevo las líneas.
+    fn fill(self: &Rc<Self>) {
+        self.views.borrow_mut().clear();
+        self.list.remove_all();
+        let items = self.items.borrow().clone();
+        let hidden = (self.unseen)(&items);
+        self.note.set_reveal_child(hidden.contains(&true));
+        for (k, item) in items.iter().enumerate() {
+            let view = gtk::TextView::builder()
+                .accepts_tab(false)
+                .wrap_mode(gtk::WrapMode::WordChar)
+                .hexpand(true)
+                .build();
+            view.update_property(&[
+                gtk::accessible::Property::Label(t!("Item")),
+                gtk::accessible::Property::Level(item.level as i32 + 1),
+            ]);
+            view.buffer()
+                .set_text(&item.text.replace(BREAK, "\u{2028}"));
+            view.buffer().place_cursor(&view.buffer().end_iter());
+            view.buffer().connect_changed(glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |buffer| {
+                    let (start, end) = buffer.bounds();
+                    let text = buffer.text(&start, &end, true);
+                    this.items.borrow_mut()[k].text = text.replace(LINE, "\u{b}");
+                }
+            ));
+            let focus = gtk::EventControllerFocus::new();
+            focus.connect_enter(glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_| {
+                    this.at.set(k);
+                    this.sync();
+                }
+            ));
+            view.add_controller(focus);
+            view.add_controller(self.keys(k, &view));
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            line.set_margin_start(12 + INDENT * item.level.min(8) as i32);
+            line.set_margin_end(12);
+            let dot = gtk::Label::builder()
+                .label(if item.level == 0 { "•" } else { "–" })
+                .valign(gtk::Align::Start)
+                .accessible_role(gtk::AccessibleRole::Presentation)
+                .css_classes(["dim-label"])
+                .build();
+            line.append(&dot);
+            line.append(&view);
+            if hidden.get(k) == Some(&true) {
+                line.add_css_class("dim-label");
+            }
+            let row = gtk::ListBoxRow::builder()
+                .child(&line)
+                .activatable(false)
+                .focusable(false)
+                .build();
+            self.list.append(&row);
+            self.views.borrow_mut().push(view);
+        }
+        self.sync();
+    }
+
+    /// Los botones que no se pueden usar con este elemento, en gris.
+    fn sync(&self) {
+        let items = self.items.borrow();
+        for (k, button) in self.buttons.iter().enumerate() {
+            button.set_sensitive(act(&mut items.clone(), self.at.get(), k).is_some());
+        }
+    }
+
+    fn keys(self: &Rc<Self>, k: usize, view: &gtk::TextView) -> gtk::EventControllerKey {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak]
+            view,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, state| {
+                let buffer = view.buffer();
+                let caret = buffer.iter_at_mark(&buffer.get_insert());
+                let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+                let alt = state.contains(gdk::ModifierType::ALT_MASK);
+                let what = match key {
+                    gdk::Key::Return | gdk::Key::KP_Enter if shift => {
+                        buffer.delete_selection(true, true);
+                        buffer.insert_at_cursor("\u{2028}");
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter => 0,
+                    gdk::Key::BackSpace if buffer.char_count() == 0 => {
+                        this.act(1);
+                        if k > 0 {
+                            this.focus(k - 1);
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::Left if alt && shift => 2,
+                    gdk::Key::Right if alt && shift => 3,
+                    gdk::Key::Up if alt && shift => 4,
+                    gdk::Key::Down if alt && shift => 5,
+                    // En la primera y la última línea del texto se pasa al elemento de al lado.
+                    gdk::Key::Up if !shift && !alt => {
+                        if k > 0 && !view.backward_display_line(&mut caret.clone()) {
+                            this.focus(k - 1);
+                            return glib::Propagation::Stop;
+                        }
+                        return glib::Propagation::Proceed;
+                    }
+                    gdk::Key::Down if !shift && !alt => {
+                        if !view.forward_display_line(&mut caret.clone()) || caret.is_end() {
+                            this.focus(k + 1);
+                            return glib::Propagation::Stop;
+                        }
+                        return glib::Propagation::Proceed;
+                    }
+                    _ => return glib::Propagation::Proceed,
+                };
+                this.act(what);
+                glib::Propagation::Stop
+            }
+        ));
+        keys
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(text: &str) -> Vec<Item> {
+        text.split(' ')
+            .map(|w| Item {
+                level: w.chars().filter(|c| *c == '-').count(),
+                text: w.trim_start_matches('-').into(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    fn after(text: &str, at: usize, what: usize) -> Option<(String, usize)> {
+        let mut all = items(text);
+        let at = act(&mut all, at, what)?;
+        let lines = all.iter().map(|i| "-".repeat(i.level) + &i.text);
+        Some((lines.collect::<Vec<_>>().join(" "), at))
+    }
+
+    #[test]
+    fn the_buttons_move_an_item_with_what_hangs_from_it() {
+        let some = |text: &str, at| Some((text.to_owned(), at));
+        assert_eq!(after("a -b c", 0, 0), some("a -b  c", 2));
+        assert_eq!(after("a -b --c d", 0, 1), some("b -c d", 0));
+        assert_eq!(after("a", 0, 1), None);
+        assert_eq!(after("a -b --c", 1, 2), some("a b -c", 1));
+        assert_eq!(after("a b -c", 1, 3), some("a -b --c", 1));
+        // No se puede dejar un nivel vacío entre medias.
+        assert_eq!(after("a -b", 1, 3), None);
+        assert_eq!(after("a -b c -d", 2, 4), some("c -d a -b", 0));
+        assert_eq!(after("a -b c -d", 0, 5), some("c -d a -b", 2));
+        assert_eq!(after("a -b c", 1, 5), None);
+    }
+}

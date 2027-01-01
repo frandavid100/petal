@@ -98,6 +98,24 @@ fn colours_run_along_a_diagram_as_its_colour_part_says() {
     assert_eq!(tints("repeat"), [0, 60_000, 0, 60_000]);
 }
 
+/// The styles picked by hand for a shape are in the properties of its point.
+#[test]
+fn a_shape_wears_the_style_picked_for_it() {
+    let lo = layout(&format!(r#"<dgm:alg type="lin"/><dgm:shape/>{BOX}"#));
+    let mut d = data(&["One", "Two"], &ROW);
+    let own = parse(&format!(r#"<dgm:style {D}><a:lnRef idx="2"/><a:fillRef idx="1"><a:schemeClr val="accent6"/></a:fillRef></dgm:style>"#));
+    let list = d.elements_mut().find(|e| e.local() == "ptLst").unwrap();
+    let point = list.elements_mut().find(|p| p.attr_local("modelId") == Some("n0")).unwrap();
+    if point.child(Local("prSet")).is_none() {
+        point.push(El::new("dgm:prSet"));
+    }
+    point.child_mut(Local("prSet")).unwrap().push(own);
+    let got = draw(&d, &lo, 250.0, 200.0);
+    let xml = |k: usize| shape::shape(&got[k], None, None).to_xml();
+    assert!(xml(0).contains("accent6"), "{}", xml(0));
+    assert!(!xml(1).contains("accent6"), "{}", xml(1));
+}
+
 /// The author's own fill, outline and form are kept on the point of the document, not on the one
 /// that shows it.
 #[test]
