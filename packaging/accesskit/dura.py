@@ -71,7 +71,7 @@ K = "ENTER BACK DEL LEFT RIGHT UP DOWN HOME END ^HOME ^END +LEFT +RIGHT +UP +DOW
 M = "TAB +TAB F6 F10 ESC ESC SPACE DOWN UP TAB".split()
 def launch():
     global hwnd
-    app = subprocess.Popen([exe]); hwnd = 0
+    app = subprocess.Popen([exe], stdout=open('salida.txt', 'a'), stderr=subprocess.STDOUT, env={**__import__('os').environ, 'RUST_BACKTRACE': 'full'}); hwnd = 0
     def find(w, _):
         global hwnd
         pid = ctypes.c_uint32(); user32.GetWindowThreadProcessId(w, ctypes.byref(pid))
@@ -84,7 +84,7 @@ def launch():
     time.sleep(6); user32.SetForegroundWindow(hwnd); time.sleep(1); press("ESC", 1)
     for k in before.split(): press(k, 1)
     return app
-app = launch(); reopened = 0; log = []; worst = 0
+app = launch(); reopened = 0; log = []; worst = 0; focus_was = None; open("salida.txt", "w").close()
 if reader:
     for n in range(2): threading.Thread(target=ask, args=(n,), daemon=True).start()
 result = "AGUANTA"
@@ -95,6 +95,7 @@ for i in range(steps):
     elif r < .46: log.append("pestaña"); press("^n", .6); typed("x😀"); press("^w", .6); press("TAB", .2); press("ENTER" if R.random() < .5 else "ESC", .2)
     elif r < .55: k = [R.choice(M) for _ in range(R.randint(1, 5))]; log.append(k); [press(x) for x in k]; press("ESC"); press("ESC")
     else: k = [R.choice(K) for _ in range(R.randint(1, 4))]; log.append(k); [press(x) for x in k]
+    focus_was = dict(list(asked.items())[-3:])
     a = time.time(); ok = user32.SendMessageTimeoutW(ctypes.c_void_p(hwnd), 0, 0, 0, 2, 20000, None); worst = max(worst, time.time() - a)
     if app.poll() is not None:
         if app.returncode == 0 and reopened < 5: reopened += 1; log.append("reabrir"); app = launch(); continue
@@ -106,3 +107,5 @@ if reader:
     good = {k: v for k, v in asked.items() if ":" not in k}; bad = sorted(((v, k) for k, v in asked.items() if ":" in k), reverse=True)
     print("   preguntas", good); print("   errores", bad[:6])
 app.kill(); time.sleep(2)
+if not result.startswith("AGUANTA"):
+    print("   FOCO ", focus_was); print(open("salida.txt", encoding="utf-8", errors="replace").read()[-9000:])
