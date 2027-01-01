@@ -194,7 +194,8 @@ fn open(bytes: &[u8]) -> Option<Presentation> {
     Some(file::loaded_file("a.pptx", bytes).ok()?.doc)
 }
 
-/// Lo que cambia al guardar y volver a abrir.
+/// Lo que cambia al guardar y volver a abrir. De lo que se guarda como vino cambian los nombres de
+/// sus archivos y la copia de su sitio, que no cuentan.
 fn lost(doc: &Presentation) -> Vec<String> {
     let Ok(bytes) = file::save_bytes(doc, "pptx") else {
         return vec!["no se guarda".into()];
@@ -203,11 +204,23 @@ fn lost(doc: &Presentation) -> Vec<String> {
         return vec!["no se abre".into()];
     };
     compare::align(doc, &mut again);
+    let kept: std::collections::HashSet<String> = doc
+        .slides
+        .iter()
+        .flat_map(|s| &s.shapes)
+        .filter(|s| matches!(s.kind, ShapeKind::Opaque { .. } | ShapeKind::Chart(_)))
+        .map(|s| format!("{}: properties", s.name))
+        .collect();
     let differences = compare::diff(doc, &again, true, &Default::default());
-    differences.iter().map(|d| format!("{d:?}")).collect()
+    differences
+        .iter()
+        .filter(|d| !d.details.iter().all(|detail| kept.contains(detail)))
+        .map(|d| format!("{d:?}"))
+        .collect()
 }
 
 /// Con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal decks_from_disk -- --ignored --nocapture`.
+/// Con `PETAL_OUT=<carpeta>` deja ahí lo que se guardaría, para mirarlo.
 /// Cada tamaño, y el número, la fecha y el pie, tienen que volver igual del archivo.
 #[test]
 #[ignore]
@@ -241,7 +254,14 @@ fn check(path: &std::path::Path) -> Vec<String> {
     };
     let mut out = vec![];
     let usual: std::collections::HashSet<String> = lost(&doc).into_iter().collect();
+    let folder = std::env::var("PETAL_OUT").ok();
     let mut report = |what: &str, doc: &Presentation| {
+        if let Some(folder) = &folder {
+            let name = path.file_stem().unwrap().display();
+            let what = what.replace([':', ' '], "-");
+            let bytes = file::save_bytes(doc, "pptx").unwrap();
+            std::fs::write(format!("{folder}/{name}_{what}.pptx"), bytes).unwrap();
+        }
         let new: Vec<String> = lost(doc)
             .into_iter()
             .filter(|l| !usual.contains(l))
@@ -267,7 +287,10 @@ fn check(path: &std::path::Path) -> Vec<String> {
             .filter(|(b, a)| *b * k > 1.0 && (*a - *b * k).abs() > 0.02)
             .count();
         if bad > 0 {
-            wrong.push(format!("{name}: {bad} letras de {} sin escalar", before.len()));
+            wrong.push(format!(
+                "{name}: {bad} letras de {} sin escalar",
+                before.len()
+            ));
         }
         report(name, &new);
     }

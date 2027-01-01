@@ -99,10 +99,10 @@ impl Change {
         let (center_x, center_y) = (left + w / 2.0, top + h / 2.0);
         let (w, h) = if Self::swaps(x) { (h, w) } else { (w, h) };
         Xfrm {
-            x: center_x - w / 2.0,
-            y: center_y - h / 2.0,
-            w,
-            h,
+            x: whole(center_x - w / 2.0),
+            y: whole(center_y - h / 2.0),
+            w: whole(w),
+            h: whole(h),
             ..*x
         }
     }
@@ -188,10 +188,15 @@ impl Change {
         };
         (crop[0], crop[2]) = cut(left, right, w);
         (crop[1], crop[3]) = cut(top, bottom, h);
+        // En los archivos va en milésimas de tanto por ciento.
+        for side in crop {
+            *side = (*side * 100_000.0).round() / 100_000.0;
+        }
     }
 }
 
 pub fn resize(doc: &mut Presentation, new: Size) {
+    fix_equations(doc);
     let old = doc.slide_size;
     let (x, y) = (
         new.width / old.width.max(1.0),
@@ -223,15 +228,21 @@ pub fn resize(doc: &mut Presentation, new: Size) {
     }
     for slide in &mut doc.slides {
         let slide = Arc::make_mut(slide);
-        if let Some(Background::Fill { fill: Fill::Picture(fill) }) = &mut slide.background
+        if let Some(Background::Fill {
+            fill: Fill::Picture(fill),
+        }) = &mut slide.background
             && matches!(fill.mode, PictureMode::Stretch { .. })
         {
             change.cover(&mut fill.crop);
         }
         let backdrop = backdrop(&slide.shapes, change);
         for (i, shape) in slide.shapes.iter_mut().enumerate() {
-            let follows = followers.get(&slide.id).is_some_and(|f| f.contains(&shape.id));
-            content(shape, change, follows, backdrop == Some(i));
+            let follows = followers
+                .get(&slide.id)
+                .is_some_and(|f| f.contains(&shape.id));
+            keep_equation(shape, |shape| {
+                content(shape, change, follows, backdrop == Some(i));
+            });
         }
         if x != y {
             let (x, y) = (k / x, k / y);
@@ -245,12 +256,16 @@ pub fn resize(doc: &mut Presentation, new: Size) {
             }
         }
         if let Some(page) = &mut slide.notes_page {
-            page.shapes.iter_mut().for_each(|s| preview(s, doc.notes_size, new));
+            page.shapes
+                .iter_mut()
+                .for_each(|s| preview(s, doc.notes_size, new));
         }
     }
     for master in doc.notes_master.iter_mut() {
         let shapes = &mut Arc::make_mut(master).shapes;
-        shapes.iter_mut().for_each(|s| preview(s, doc.notes_size, new));
+        shapes
+            .iter_mut()
+            .for_each(|s| preview(s, doc.notes_size, new));
     }
     for guide in &mut doc.guides {
         guide.pos = if guide.vertical {
@@ -260,6 +275,32 @@ pub fn resize(doc: &mut Presentation, new: Size) {
         };
     }
     doc.slide_size = new;
+}
+
+/// Las ecuaciones que toman el sitio de su diseño pasan a decir el suyo: la imagen que llevan se
+/// deformaría si el diseño se estira.
+fn fix_equations(doc: &mut Presentation) {
+    for at in 0..doc.slides.len() {
+        let slide = &doc.slides[at];
+        let Some(ctx) = Ctx::for_slide(doc, slide) else {
+            continue;
+        };
+        let loose = |s: &&Shape| s.xfrm.is_none() && s.equation_picture().is_some();
+        let places: HashMap<ShapeId, Xfrm> = slide
+            .shapes
+            .iter()
+            .filter(loose)
+            .map(|s| (s.id, resolve::xfrm(&ctx, s)))
+            .collect();
+        if places.is_empty() {
+            continue;
+        }
+        for shape in &mut Arc::make_mut(&mut doc.slides[at]).shapes {
+            if let Some(place) = places.get(&shape.id) {
+                keep_equation(shape, |shape| shape.xfrm = Some(*place));
+            }
+        }
+    }
 }
 
 /// Los marcadores de texto que están donde los pone su diseño aunque lo digan ellos mismos, como
@@ -274,6 +315,9 @@ fn followers(doc: &Presentation) -> HashMap<deckcraft_engine::model::SlideId, Ve
             let (Some(x), Some(_), ShapeKind::Shape) = (shape.xfrm, &shape.ph, &shape.kind) else {
                 return false;
             };
+            if shape.equation_picture().is_some() {
+                return false;
+            }
             if shape.ph_type().is_some_and(PhType::is_footer_kind) {
                 return true;
             }
@@ -297,15 +341,30 @@ fn followers(doc: &Presentation) -> HashMap<deckcraft_engine::model::SlideId, Ve
     all
 }
 
-/// Una imagen que llena la diapositiva detrás de un texto: es un fondo. Si no tiene nada delante,
-/// lo que importa es verla entera.
+/// Una imagen que llena la diapositiva detrás de un texto: es un fondo, y lo sigue siendo aunque
+/// haya que recortarla. Si no tiene nada escrito delante, o lleva encima flechas o recuadros, como
+/// las capturas de pantalla, lo que importa es verla entera y que cada cosa señale lo mismo.
 fn backdrop(shapes: &[Shape], change: Change) -> Option<usize> {
     let first = shapes.iter().position(|s| !s.hidden)?;
     let shape = &shapes[first];
     let full = matches!(shape.kind, ShapeKind::Picture { .. })
-        && shape.xfrm.is_some_and(|x| change.bleeds(&x) == (true, true));
+        && shape
+            .xfrm
+            .is_some_and(|x| change.bleeds(&x) == (true, true));
+    let front = &shapes[first + 1..];
     let written = |s: &Shape| s.text.as_ref().is_some_and(|t| !t.is_empty());
-    (full && shapes[first + 1..].iter().any(written)).then_some(first)
+    let bare = |s: &Shape| {
+        let nothing = matches!(s.fill, None | Some(Fill::None))
+            && s.line
+                .as_ref()
+                .is_none_or(|line| line.fill.is_none() || line.fill == Some(Fill::None));
+        match s.kind {
+            ShapeKind::Shape => nothing && (s.text_box || s.ph.is_some() || s.style.is_none()),
+            ShapeKind::Picture { .. } => true,
+            _ => false,
+        }
+    };
+    (full && front.iter().any(written) && front.iter().all(bare)).then_some(first)
 }
 
 /// Un objeto de un patrón o de un diseño.
@@ -369,15 +428,15 @@ fn content(shape: &mut Shape, change: Change, follows: bool, backdrop: bool) {
 fn inside(shape: &mut Shape, change: Change, own: bool) {
     let k = change.k;
     if let ShapeKind::Table(table) = &mut shape.kind {
-        table.cols.iter_mut().for_each(|w| *w *= k);
+        table.cols.iter_mut().for_each(|w| *w = whole(*w * k));
         for row in &mut table.rows {
-            row.height *= k;
+            row.height = whole(row.height * k);
             if k == 1.0 {
                 continue;
             }
             for cell in &mut row.cells {
                 let margins = cell.margins.unwrap_or([7.2, 7.2, 3.6, 3.6]);
-                cell.margins = Some(margins.map(|m| m * k));
+                cell.margins = Some(margins.map(|m| whole(m * k)));
                 text(&mut cell.text, k, false);
             }
         }
@@ -388,26 +447,101 @@ fn inside(shape: &mut Shape, change: Change, own: bool) {
     if let Some(body) = &mut shape.text {
         text(body, k, own);
     }
+    // El dibujo de un SmartArt, o el que lleva encima un gráfico, mide lo mismo que su marco.
+    if shape.diagram.is_some() {
+        shrink(&mut shape.kind, k);
+    }
     match &mut shape.kind {
         // El grupo encoge lo que lleva dentro, menos la letra.
         ShapeKind::Group { children, .. } => children.iter_mut().for_each(|s| letters(s, k)),
         ShapeKind::Chart(chart) => chart_letters(chart, k),
         _ => {}
     }
-    if let Some(drawing) = &mut shape.drawing {
-        letters(drawing, k);
+    drawing(shape, k);
+}
+
+/// La imagen de una ecuación vale mientras su objeto tenga la letra y el tamaño que enseña, y sin
+/// ella otros programas, y Petal, no sabrían dibujarla.
+fn keep_equation(shape: &mut Shape, change: impl FnOnce(&mut Shape)) {
+    let pictured = shape.equation_picture().is_some();
+    change(shape);
+    if pictured && let Some(drawing) = &mut shape.drawing {
+        drawing.text.clone_from(&shape.text);
+        drawing.xfrm = shape.xfrm;
     }
 }
 
-fn letters(shape: &mut Shape, k: f64) {
+/// El dibujo de un SmartArt que no lo traía, o lo que un gráfico lleva encima.
+fn drawing(shape: &mut Shape, k: f64) {
+    if let Some(drawing) = &mut shape.drawing
+        && !matches!(shape.kind, ShapeKind::Shape)
+    {
+        // La letra de un SmartArt sale de sus datos, que no cambian.
+        if matches!(shape.kind, ShapeKind::Chart(_)) {
+            chart_sizes(drawing, k);
+        }
+        drawing.xfrm = shape.xfrm;
+        shrink(&mut drawing.kind, k);
+    }
+}
+
+fn scaled(x: &Xfrm, k: f64) -> Xfrm {
+    Xfrm {
+        x: whole(x.x * k),
+        y: whole(x.y * k),
+        w: whole(x.w * k),
+        h: whole(x.h * k),
+        ..*x
+    }
+}
+
+fn chart_sizes(shape: &mut Shape, k: f64) {
     if let Some(body) = &mut shape.text {
-        text(body, k, true);
+        let levels = body.list_style.levels.iter_mut().flatten();
+        levels.for_each(|level| size(&mut level.run, k));
+        for paragraph in &mut body.paragraphs {
+            size(&mut paragraph.def_props, k);
+            size(&mut paragraph.end_props, k);
+            paragraph
+                .runs
+                .iter_mut()
+                .for_each(|r| size(&mut r.props, k));
+        }
     }
-    match &mut shape.kind {
-        ShapeKind::Group { children, .. } => children.iter_mut().for_each(|s| letters(s, k)),
-        ShapeKind::Chart(chart) => chart_letters(chart, k),
-        _ => {}
+    if let ShapeKind::Group { children, .. } = &mut shape.kind {
+        children.iter_mut().for_each(|s| chart_sizes(s, k));
     }
+}
+
+/// Las medidas de lo que hay dentro de un grupo, con las del propio grupo.
+fn shrink(kind: &mut ShapeKind, k: f64) {
+    let ShapeKind::Group { children, child } = kind else {
+        return;
+    };
+    *child = scaled(child, k);
+    for shape in children {
+        shape.xfrm = shape.xfrm.as_ref().map(|x| scaled(x, k));
+        shrink(&mut shape.kind, k);
+    }
+}
+
+/// La letra de lo que va en un grupo.
+fn letters(shape: &mut Shape, k: f64) {
+    keep_equation(shape, |shape| {
+        if let Some(body) = &mut shape.text {
+            text(body, k, true);
+        }
+        match &mut shape.kind {
+            ShapeKind::Group { children, .. } => children.iter_mut().for_each(|s| letters(s, k)),
+            ShapeKind::Chart(chart) => {
+                chart_letters(chart, k);
+                if let Some(drawing) = &mut shape.drawing {
+                    chart_sizes(drawing, k);
+                }
+            }
+            _ => {}
+        }
+    });
 }
 
 fn text(body: &mut TextBody, k: f64, own: bool) {
@@ -419,7 +553,7 @@ fn text(body: &mut TextBody, k: f64, own: bool) {
         (&mut props.inset_b, 3.6),
     ] {
         if own || inset.is_some() {
-            *inset = Some(inset.unwrap_or(usual) * k);
+            *inset = Some(whole(inset.unwrap_or(usual) * k));
         }
     }
     scale(&mut props.col_spacing, k);
@@ -428,7 +562,10 @@ fn text(body: &mut TextBody, k: f64, own: bool) {
         spaces(&mut paragraph.props, k);
         size(&mut paragraph.def_props, k);
         size(&mut paragraph.end_props, k);
-        paragraph.runs.iter_mut().for_each(|r| size(&mut r.props, k));
+        paragraph
+            .runs
+            .iter_mut()
+            .for_each(|r| size(&mut r.props, k));
     }
 }
 
@@ -449,7 +586,7 @@ fn styles(list: &mut ListStyle, k: f64, usual: Option<&[f64; 9]>) {
 
 fn scale(value: &mut Option<f64>, k: f64) {
     if let Some(value) = value {
-        *value *= k;
+        *value = whole(*value * k);
     }
 }
 
@@ -458,10 +595,12 @@ fn spaces(para: &mut ParaProps, k: f64) {
         &mut para.margin_left,
         &mut para.margin_right,
         &mut para.indent,
-        &mut para.bullet_size_points,
         &mut para.default_tab,
     ] {
         scale(value, k);
+    }
+    if let Some(points) = &mut para.bullet_size_points {
+        *points = hundredths(*points * k);
     }
     for space in [
         &mut para.line_spacing,
@@ -473,7 +612,7 @@ fn spaces(para: &mut ParaProps, k: f64) {
         }
     }
     for tab in para.tabs.iter_mut().flatten() {
-        tab.pos *= k;
+        tab.pos = whole(tab.pos * k);
     }
 }
 
@@ -486,6 +625,11 @@ fn size(run: &mut RunProps, k: f64) {
     }
 }
 
+/// Los archivos guardan las medidas en unidades enteras, 12.700 por punto.
+fn whole(points: f64) -> f64 {
+    (points * 12_700.0).round() / 12_700.0
+}
+
 /// Los archivos guardan la letra en centésimas de punto.
 fn hundredths(points: f64) -> f64 {
     (points * 100.0).round() / 100.0
@@ -493,14 +637,25 @@ fn hundredths(points: f64) -> f64 {
 
 /// La letra de un gráfico está en su XML.
 fn chart_letters(chart: &mut deckcraft_engine::model::Chart, k: f64) {
+    let smaller = |xml: &str| {
+        numbers(xml, " sz=\"", |size| {
+            let size: f64 = size.parse().ok()?;
+            Some((size * k).round().max(100.0).to_string())
+        })
+    };
     let Some(raw) = &chart.raw else { return };
-    let new = numbers(raw, " sz=\"", |size| {
-        let size: f64 = size.parse().ok()?;
-        Some((size * k).round().max(100.0).to_string())
-    });
-    if new != *raw
-        && let Some(new) = chart::restyle(chart, |_| Some(new.clone()))
-    {
+    let new = smaller(raw);
+    let mut changed = new != *raw;
+    // Lo que se ha dibujado encima.
+    for part in &mut chart.kept.parts {
+        if part.content_type.ends_with("drawingml.chartshapes+xml")
+            && let Ok(xml) = std::str::from_utf8(&part.bytes)
+        {
+            part.bytes = smaller(xml).into_bytes();
+            changed = true;
+        }
+    }
+    if changed && let Some(new) = chart::restyle(chart, |_| Some(new.clone())) {
         *chart = new;
     }
 }
@@ -586,13 +741,12 @@ fn preview(shape: &mut Shape, page: Size, slide: Size) {
         if h * ratio > page.width * 0.9 {
             h = page.width * 0.9 / ratio;
         }
-        x.w = h * ratio;
-        x.x = center - x.w / 2.0;
-        x.y += (x.h - h) / 2.0;
-        x.h = h;
+        x.w = whole(h * ratio);
+        x.x = whole(center - x.w / 2.0);
+        x.y = whole(x.y + (x.h - h) / 2.0);
+        x.h = whole(h);
     }
 }
-
 
 #[cfg(test)]
 mod tests;

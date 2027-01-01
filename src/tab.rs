@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
-    engine, files,
+    engine, files, footers,
     history::{self, Repeat},
-    footers, losses,
+    losses,
     passwords::Password,
     placeholder, recent,
     review::{self, Reviewer},
@@ -1245,10 +1245,7 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
     let deck = gio::Menu::new();
     deck.append_submenu(Some(t!("Theme")), &toolbar::themes());
     deck.append_submenu(Some(t!("Slide Size")), &toolbar::sizes());
-    deck.append(
-        Some(t!("Number, Date and Footer…")),
-        Some("deck.footers"),
-    );
+    deck.append(Some(t!("Number, Date and Footer…")), Some("deck.footers"));
     deck.append(Some(t!("Speaker Notes")), Some("win.notes"));
     menu.append_section(None, &deck);
     let show = gio::Menu::new();

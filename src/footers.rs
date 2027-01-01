@@ -7,10 +7,11 @@ use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc};
 
 use adw::prelude::*;
 use deckcraft_engine::{
+    geom::Xfrm,
     model::{
-        Layout, LayoutType, Master, Paragraph, PhType, Presentation, Shape, ShapeId, ShapeKind,
-        Slide,
-        text::{Run, RunKind, RunProps, TextBody},
+        Layout, LayoutType, Master, Paragraph, PhType, Placeholder, Presentation, Shape, ShapeId,
+        ShapeKind, Slide,
+        text::{Align, Anchor, Run, RunKind, RunProps, TextBody},
     },
 };
 use deckcraft_text::datetime::{DateTime, field_text};
@@ -109,17 +110,47 @@ fn shows(doc: &Presentation, slide: &Slide, kind: PhType) -> bool {
         || is_inherited(slide, doc.layout(slide.layout), kind)
 }
 
-/// El marcador del que sale: el del diseño o, si este no lo tiene, el del patrón.
-fn model(doc: &Presentation, slide: &Slide, kind: PhType) -> Option<Shape> {
-    let (master, layout) = doc.layout(slide.layout)?;
+/// El marcador del que sale: el del diseño o, si este no lo tiene, el del patrón. Hay patrones sin
+/// ellos: ahí va donde lo pone PowerPoint en los suyos.
+fn model(doc: &Presentation, slide: &Slide, kind: PhType) -> Shape {
     let of = |shapes: &[Shape]| shapes.iter().find(|s| s.ph_type() == Some(kind)).cloned();
-    if let Some(mut shape) = of(&layout.shapes) {
+    let design = doc.layout(slide.layout);
+    if let Some(mut shape) = design.and_then(|(_, layout)| of(&layout.shapes)) {
         shape.xfrm = None;
-        return Some(shape);
+        shape.text = None;
+        return shape;
     }
-    let mut shape = of(&master.shapes)?;
-    shape.ph.as_mut()?.idx = LOOSE;
-    Some(shape)
+    let ph = Some(Placeholder {
+        kind,
+        idx: LOOSE,
+        ..Default::default()
+    });
+    if let Some(shape) = design.and_then(|(master, _)| of(&master.shapes)) {
+        return Shape {
+            ph,
+            text: None,
+            ..shape
+        };
+    }
+    let (name, left, width, align) = match kind {
+        PhType::SlideNum => ("Slide Number Placeholder", 0.70625, 0.225, Align::Right),
+        PhType::Date => ("Date Placeholder", 0.06875, 0.225, Align::Left),
+        _ => ("Footer Placeholder", 0.33125, 0.3375, Align::Center),
+    };
+    let (w, h) = (doc.slide_size.width, doc.slide_size.height);
+    let mut text = TextBody::default();
+    text.body.anchor = Some(Anchor::Middle);
+    let mut paragraph = Paragraph::default();
+    paragraph.props.align = Some(align);
+    paragraph.end_props.size = Some((w.min(h) / 45.0).round().max(8.0));
+    text.paragraphs.push(paragraph);
+    Shape {
+        name: name.into(),
+        ph,
+        xfrm: Some(Xfrm::new(w * left, h * 0.927, w * width, h * 0.053)),
+        text: Some(text),
+        ..Default::default()
+    }
 }
 
 pub fn state(doc: &Presentation) -> State {
@@ -131,10 +162,7 @@ pub fn state(doc: &Presentation) -> State {
         slides.filter(|(_, title)| !others || !**title)
     };
     let everywhere = |kind| {
-        let able: Vec<bool> = counted()
-            .filter(|(s, _)| shows(doc, s, kind) || model(doc, s, kind).is_some())
-            .map(|(s, _)| shows(doc, s, kind))
-            .collect();
+        let able: Vec<bool> = counted().map(|(s, _)| shows(doc, s, kind)).collect();
         !able.is_empty() && able.iter().all(|shown| *shown)
     };
     let texts: BTreeSet<String> = doc
@@ -163,8 +191,9 @@ pub fn state(doc: &Presentation) -> State {
             Some(text) if texts.len() == 1 => text.clone(),
             _ => String::new(),
         },
-        bare_title: said.is_some_and(|(_, value)| matches!(value.as_str(), "0" | "false"))
-            || others && some && doc.slides.iter().zip(&titles).any(bare),
+        bare_title: others
+            && (said.is_some_and(|(_, value)| matches!(value.as_str(), "0" | "false"))
+                || some && doc.slides.iter().zip(&titles).any(bare)),
         has_title: others && titles.contains(&true),
     }
 }
@@ -209,17 +238,23 @@ fn add(doc: &mut Presentation, at: usize, kind: PhType, footer: &str) {
     if kind != PhType::Footer && shows(doc, slide, kind) {
         return;
     }
-    let Some(model) = model(doc, slide, kind) else {
-        return;
-    };
-    let old = slide.shapes.iter().position(|s| s.ph_type() == Some(kind));
     let text = body(kind, footer);
-    if let Some(old) = old {
-        let shape = &mut Arc::make_mut(&mut doc.slides[at]).shapes[old];
-        shape.hidden = false;
-        rewrite(shape.text.get_or_insert_default(), text);
+    if slide.shapes.iter().any(|s| s.ph_type() == Some(kind)) {
+        let shapes = &mut Arc::make_mut(&mut doc.slides[at]).shapes;
+        for shape in shapes.iter_mut().filter(|s| s.ph_type() == Some(kind)) {
+            shape.hidden = false;
+            rewrite(shape.text.get_or_insert_default(), text.clone());
+        }
         return;
     }
+    let model = model(doc, slide, kind);
+    let text = match model.text {
+        Some(mut like) => {
+            rewrite(&mut like, text);
+            like
+        }
+        None => text,
+    };
     let Some(id) = doc.alloc_id() else { return };
     Arc::make_mut(&mut doc.slides[at]).shapes.push(Shape {
         id: ShapeId(id),
@@ -235,7 +270,11 @@ fn add(doc: &mut Presentation, at: usize, kind: PhType, footer: &str) {
 /// Cambia lo escrito y conserva el formato que tuviera.
 fn rewrite(body: &mut TextBody, new: TextBody) {
     let first = body.paragraphs.first();
-    let props = first.and_then(|p| p.runs.first()).map(|r| r.props.clone());
+    // Uno vacío guarda el formato en su final.
+    let props = first.map(|p| match p.runs.first() {
+        Some(run) => run.props.clone(),
+        None => p.end_props.clone(),
+    });
     let paragraph = first.map(|p| Paragraph {
         runs: vec![],
         ..p.clone()
@@ -244,7 +283,10 @@ fn rewrite(body: &mut TextBody, new: TextBody) {
     for p in &mut body.paragraphs {
         if let Some(props) = &props {
             for run in &mut p.runs {
+                let lang = run.props.lang.take();
                 run.props = props.clone();
+                // La fecha se escribe en el orden del suyo.
+                run.props.lang = lang.or(run.props.lang.take());
             }
         }
         if let Some(like) = &paragraph {
@@ -270,8 +312,20 @@ fn remove(slide: &mut Arc<Slide>, kind: PhType) {
         };
         shape.ph_type() == Some(kind) || alone()
     };
-    if slide.shapes.iter().any(gone) {
-        Arc::make_mut(slide).shapes.retain(|s| !gone(s));
+    let lost: Vec<ShapeId> = slide
+        .shapes
+        .iter()
+        .filter(|s| gone(s))
+        .map(|s| s.id)
+        .collect();
+    if !lost.is_empty() {
+        let slide = Arc::make_mut(slide);
+        slide.shapes.retain(|s| !lost.contains(&s.id));
+        slide.animations.retain(|a| !lost.contains(&a.shape));
+        for animation in &mut slide.animations {
+            // Lo que empezaba al pulsarlo empieza con los demás.
+            animation.trigger = animation.trigger.filter(|id| !lost.contains(id));
+        }
     }
 }
 
@@ -279,7 +333,8 @@ fn remove(slide: &mut Arc<Slide>, kind: PhType) {
 pub fn apply(doc: &mut Presentation, kind: PhType, on: bool, footer: &str) {
     let bare_title = state(doc).bare_title;
     for (at, title) in titles(doc).into_iter().enumerate() {
-        let skip = bare_title && title;
+        // Si alguna ya lo lleva, cambia con las demás.
+        let skip = bare_title && title && !shows(doc, &doc.slides[at], kind);
         if on && !skip {
             add(doc, at, kind, footer);
         } else if !on {
@@ -519,7 +574,9 @@ mod tests {
         assert_eq!(texts(uid, PhType::Footer), ["Otro"; 3]);
         let bold = engine::read(uid, |d| {
             let shape = d.doc.slides[1].shapes.last().unwrap();
-            shape.text.as_ref().unwrap().paragraphs[0].runs[0].props.bold
+            shape.text.as_ref().unwrap().paragraphs[0].runs[0]
+                .props
+                .bold
         });
         assert_eq!(bold, Some(Some(true)));
         change(uid, PhType::Footer, false, "");
@@ -576,10 +633,6 @@ mod tests {
         assert!(now(uid).number && now(uid).bare_title);
         change(uid, PhType::SlideNum, false, "");
         let doc = engine::read(uid, |d| d.doc.clone()).unwrap();
-        assert!(
-            !doc.slides
-                .iter()
-                .any(|s| shows(&doc, s, PhType::SlideNum))
-        );
+        assert!(!doc.slides.iter().any(|s| shows(&doc, s, PhType::SlideNum)));
     }
 }
