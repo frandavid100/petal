@@ -951,9 +951,11 @@ impl Tab {
                 let new = gtk::Button::with_label(t!("New Layout"));
                 new.set_action_name(Some("deck.layout-new"));
                 self.panel.set_pages(&layouts.list);
+                self.panel.set_pages_name(t!("Layouts"));
                 self.panel.set_add(&new);
             } else {
                 self.panel.set_pages(&self.sidebar.list);
+                self.panel.set_pages_name(t!("Slides"));
                 self.panel.set_add(&self.add);
             }
             let notes = self.window().is_some_and(|window| window.shows_notes());
