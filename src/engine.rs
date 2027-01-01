@@ -3,7 +3,7 @@
 use std::{cell::RefCell, sync::Arc};
 
 use deckcraft_engine::{
-    DocState, EngineError, HistoryEntry, Selection, Session, UiRequest,
+    DocState, HistoryEntry, Selection, Session, UiRequest,
     model::{Presentation, ShapeKind},
     undo_cost,
 };
@@ -42,31 +42,12 @@ pub fn read<T>(uid: u64, f: impl FnOnce(&DocState) -> T) -> Option<T> {
     session(|s| s.documents().iter().find(|d| d.uid == uid).map(f))
 }
 
-/// Cambia el documento `uid` sin una orden del motor, como un paso que se puede deshacer.
-pub fn edit(uid: u64, label: &str, f: impl FnOnce(&mut Presentation, &Selection)) {
-    let result = with(uid, |s| {
-        let before = s.doc()?;
-        let (doc, selection) = (before.doc.clone(), before.selection.clone());
-        s.edit(|doc, selection| {
-            f(doc, selection);
-            Ok(())
-        })?;
-        let state = s.doc_mut()?;
-        let cost = undo_cost(&doc, &state.doc);
-        let history = &mut state.history;
-        history.costs.insert(Arc::as_ptr(&doc) as usize, cost);
-        history.redo.clear();
-        history.undo.push(HistoryEntry {
-            label: label.into(),
-            doc,
-            selection,
-            vertex_kind: None,
-        });
-        Ok::<_, EngineError>(())
+/// Como `step`, para un cambio que siempre se puede hacer.
+pub fn edit(uid: u64, label: &str, change: impl FnOnce(&mut Presentation, &Selection)) {
+    step(uid, label, |doc, selection| {
+        change(doc, selection);
+        Some(())
     });
-    if let Err(error) = result {
-        eprintln!("petal: {error}");
-    }
 }
 
 /// Ejecuta una orden sobre el documento `uid`.
@@ -84,6 +65,43 @@ pub fn run(uid: u64, command: &str, params: Value) -> Result<Value, String> {
         }
     }
     result
+}
+
+/// Un cambio que el motor no tiene como orden, en un paso que se puede deshacer. Nada, y sin
+/// cambiar nada, si `change` no devuelve nada.
+pub fn step<T>(
+    uid: u64,
+    label: &str,
+    change: impl FnOnce(&mut Presentation, &mut Selection) -> Option<T>,
+) -> Option<T> {
+    with(uid, |s| {
+        let before = s.doc().ok()?;
+        let (doc, selection) = (before.doc.clone(), before.selection.clone());
+        let mut done = None;
+        let edited = s.edit(|doc, selection| {
+            done = change(doc, selection);
+            Ok(())
+        });
+        if let Err(error) = edited {
+            eprintln!("petal: {error}");
+        }
+        let state = s.doc_mut().ok()?;
+        if done.is_none() {
+            (state.doc, state.selection) = (doc, selection);
+            return None;
+        }
+        let cost = undo_cost(&doc, &state.doc);
+        let history = &mut state.history;
+        history.costs.insert(Arc::as_ptr(&doc) as usize, cost);
+        history.redo.clear();
+        history.undo.push(HistoryEntry {
+            label: label.into(),
+            doc,
+            selection,
+            vertex_kind: None,
+        });
+        done
+    })
 }
 
 /// ¿Se puede ejecutar ahora la orden? El motor acepta las de tablas y de imágenes con cualquier

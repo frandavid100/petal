@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
-    crop, engine, files,
+    crop, engine, files, footers,
     history::{self, Repeat},
     losses,
     passwords::Password,
@@ -159,6 +159,8 @@ impl Tab {
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
+            group.add_action(&toolbar.slide_size);
+            action("footers", footers::dialog);
             toolbar.chart.install(&weak, &group);
             // La misma acción, en gris cuando lo elegido no es un gráfico.
             group.add_action(&toolbar.chart.alt);
@@ -742,6 +744,9 @@ impl Tab {
                 let id = new["id"].as_u64().unwrap_or(0) as u32;
                 placeholder::fill(uid, spot, ShapeId(id));
             }
+            if let ("slide.new", Ok(new)) = (command, &result) {
+                footers::follow(uid, new);
+            }
             match result {
                 Err(error) => self.refuse(&error),
                 // Una tabla nueva queda lista para escribir en su primera celda.
@@ -1251,6 +1256,8 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
     menu.append_section(None, &file);
     let deck = gio::Menu::new();
     deck.append_submenu(Some(t!("Theme")), &toolbar::themes());
+    deck.append_submenu(Some(t!("Slide Size")), &toolbar::sizes());
+    deck.append(Some(t!("Number, Date and Footer…")), Some("deck.footers"));
     deck.append(Some(t!("Speaker Notes")), Some("win.notes"));
     menu.append_section(None, &deck);
     let show = gio::Menu::new();

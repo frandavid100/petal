@@ -166,6 +166,8 @@ fn description(label: &str) -> &str {
         "Align Text" => t!("Vertical Alignment"),
         "Paste Formatting" => t!("Copy Formatting"),
         "Themes" => t!("Theme"),
+        "Slide Size" => t!("Slide Size"),
+        "Header & Footer" => t!("Number, Date and Footer"),
         "Format Background" => t!("Background"),
         "Animation" => t!("Animation"),
         "Transition" | "Timing" | "Apply To All" => t!("Transition"),

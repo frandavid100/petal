@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::{
     drawing::{self, Lane},
-    engine, t,
+    engine, footers, t,
 };
 
 const WIDTH: f64 = 172.0;
@@ -84,7 +84,10 @@ impl Sidebar {
                     }
                     _ => return glib::Propagation::Proceed,
                 };
-                let _ = engine::run(this.uid.get(), command, json!({}));
+                let result = engine::run(this.uid.get(), command, json!({}));
+                if let ("slide.new", Ok(new)) = (command, result) {
+                    footers::follow(this.uid.get(), &new);
+                }
                 (this.changed)();
                 this.focus_current();
                 glib::Propagation::Stop

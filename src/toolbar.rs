@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     animations::Animations,
     chart::{self, look::Kind},
-    colors, engine, preferences, sidebar, t, ui,
+    colors, engine, preferences, sidebar, slide_size, t, ui,
 };
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
@@ -127,6 +127,7 @@ pub struct Toolbar {
     pub header: gio::SimpleAction,
     pub banded: gio::SimpleAction,
     pub theme: gio::SimpleAction,
+    pub slide_size: gio::SimpleAction,
     pub chart: chart::Actions,
     font: gtk::DropDown,
     fonts: gtk::StringList,
@@ -168,6 +169,11 @@ impl Toolbar {
                 Some(glib::VariantTy::STRING),
                 &"".to_variant(),
             ),
+            slide_size: gio::SimpleAction::new_stateful(
+                "slide-size",
+                Some(glib::VariantTy::STRING),
+                &"".to_variant(),
+            ),
             chart: chart::Actions::new(),
             font,
             fonts,
@@ -194,6 +200,16 @@ impl Toolbar {
             move |_, name| {
                 if let Some(name) = name.and_then(|n| n.str()) {
                     this.send("design.theme", json!({"name": name}));
+                }
+            }
+        ));
+        this.slide_size.connect_activate(glib::clone!(
+            #[weak]
+            this,
+            move |_, id| {
+                if let Some(id) = id.and_then(|id| id.str()) {
+                    slide_size::set(this.uid.get(), id);
+                    (this.run)("", Value::Null);
                 }
             }
         ));
@@ -1079,6 +1095,9 @@ impl Toolbar {
         }
         let name = engine::read(uid, colors::theme_name).flatten();
         self.theme.set_state(&name.unwrap_or_default().to_variant());
+        let size = engine::read(uid, |d| slide_size::current(&d.doc)).flatten();
+        self.slide_size
+            .set_state(&size.unwrap_or_default().to_variant());
         self.chart.sync(uid);
         if let Some(bar) = self.bar.get() {
             bar.follow(state.subject);
@@ -1130,6 +1149,17 @@ pub fn themes() -> gio::Menu {
         };
         let item = gio::MenuItem::new(Some(label), None);
         item.set_action_and_target_value(Some("deck.theme"), Some(&name.to_variant()));
+        menu.append_item(&item);
+    }
+    menu
+}
+
+/// Los tamaños de diapositiva, también para el menú del documento.
+pub fn sizes() -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (id, label) in slide_size::names() {
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("deck.slide-size"), Some(&id.to_variant()));
         menu.append_item(&item);
     }
     menu
