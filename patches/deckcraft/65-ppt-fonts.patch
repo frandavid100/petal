@@ -1,0 +1,165 @@
+From f174999ab5020d689914c202f32a09c5a4cac4a8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 20:29:07 +0000
+Subject: [PATCH] Keep the typefaces embedded in a .ppt
+
+Each face is an Embedded OpenType file, as in a .pptx, and its bytes are kept.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ crates/ppt/src/convert.rs |  1 +
+ crates/ppt/src/doc.rs     |  1 +
+ crates/ppt/src/fonts.rs   | 67 +++++++++++++++++++++++++++++++++++++++
+ crates/ppt/src/lib.rs     |  1 +
+ crates/ppt/src/tests.rs   | 27 ++++++++++++++++
+ 5 files changed, 97 insertions(+)
+ create mode 100644 crates/ppt/src/fonts.rs
+
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index 7641fdda..b3f2e75f 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -132,6 +132,7 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+         clips: sound::clips(&d.document).into_iter().map(|c| (c.id, c)).collect(),
+     };
+     cx.add_sounds(&d.document);
++    crate::fonts::add(&mut cx.p, &d.document);
+     let environment = d.document.child(rt::ENVIRONMENT);
+     if let Some(hf) = doc::headers_footers(&d.document) {
+         cx.p.header_footer = deckcraft_model::HeaderFooter {
+diff --git a/crates/ppt/src/doc.rs b/crates/ppt/src/doc.rs
+index 7b43ec99..67b59e26 100644
+--- a/crates/ppt/src/doc.rs
++++ b/crates/ppt/src/doc.rs
+@@ -49,6 +49,7 @@ pub mod rt {
+     pub const TEXT_RULER: u16 = 0x0FA6;
+     pub const TEXT_BYTES: u16 = 0x0FA8;
+     pub const FONT_ENTITY: u16 = 0x0FB7;
++    pub const FONT_DATA: u16 = 0x0FB8;
+     pub const CSTRING: u16 = 0x0FBA;
+     pub const SLIDE_NUMBER_MC: u16 = 0x0FD8;
+     pub const HEADERS_FOOTERS: u16 = 0x0FD9;
+diff --git a/crates/ppt/src/fonts.rs b/crates/ppt/src/fonts.rs
+new file mode 100644
+index 00000000..d50ee10e
+--- /dev/null
++++ b/crates/ppt/src/fonts.rs
+@@ -0,0 +1,67 @@
++//! The typefaces a presentation carries ([MS-PPT] §2.9.8 to §2.9.10). Each face is an Embedded
++//! OpenType file, which is also what a `.pptx` holds, so its bytes are kept as they are.
++
++use std::fmt::Write;
++
++use deckcraft_model::{EmbeddedFont, Presentation};
++
++use crate::doc::{cstring, rt};
++use crate::record::Rec;
++
++/// Most bytes of one face, and of all of them together.
++const MAX_FACE: usize = 32 << 20;
++const MAX_FACES: usize = 256 << 20;
++/// Most typefaces kept, as in a `.pptx`.
++const MAX_FONTS: usize = 64;
++
++/// Adds the typefaces of the document to the presentation.
++pub fn add(p: &mut Presentation, document: &Rec) {
++    let Some(list) = document.child(rt::ENVIRONMENT).and_then(|e| e.child(rt::FONT_COLLECTION)) else { return };
++    let mut room = MAX_FACES;
++    let mut font = EmbeddedFont::default();
++    // The faces of a typeface come after its name.
++    for r in list.children() {
++        match r.kind {
++            rt::FONT_ENTITY => {
++                keep(p, std::mem::take(&mut font));
++                font.typeface = r.data.get(..64).map(cstring).unwrap_or_default();
++                font.charset = r.u8(64);
++                font.pitch_family = r.u8(67);
++            }
++            rt::FONT_DATA if is_eot(r.data) && r.data.len() <= MAX_FACE => {
++                let face = match r.instance {
++                    0 => &mut font.regular,
++                    1 => &mut font.bold,
++                    2 => &mut font.italic,
++                    3 => &mut font.bold_italic,
++                    _ => continue,
++                };
++                let Some(left) = room.checked_sub(r.data.len()) else { continue };
++                let name = format!("font{}.fntdata", p.media.len().saturating_add(1));
++                *face = p.add_media(&name, "application/x-fontdata", r.data.to_vec());
++                room = left;
++                if font.panose.is_none() {
++                    font.panose = r.data.get(16..26).map(|panose| {
++                        panose.iter().fold(String::new(), |mut hex, b| {
++                            let _ = write!(hex, "{b:02X}");
++                            hex
++                        })
++                    });
++                }
++            }
++            _ => {}
++        }
++    }
++    keep(p, font);
++}
++
++fn keep(p: &mut Presentation, font: EmbeddedFont) {
++    if !font.typeface.trim().is_empty() && font.faces().iter().any(Option::is_some) && p.embedded_fonts.len() < MAX_FONTS {
++        p.embedded_fonts.push(font);
++    }
++}
++
++/// An Embedded OpenType file: its magic number, and its size first.
++fn is_eot(data: &[u8]) -> bool {
++    data.get(34..36) == Some(b"LP") && data.get(..4).is_some_and(|size| size == (data.len() as u32).to_le_bytes())
++}
+diff --git a/crates/ppt/src/lib.rs b/crates/ppt/src/lib.rs
+index 01615863..dfe5e0cc 100644
+--- a/crates/ppt/src/lib.rs
++++ b/crates/ppt/src/lib.rs
+@@ -15,6 +15,7 @@ mod convert;
+ mod doc;
+ mod draw;
+ mod effects;
++mod fonts;
+ mod geom;
+ mod meta;
+ mod ole;
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index 03c4503b..c5e98406 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1729,3 +1729,30 @@ fn sounds_and_clips_are_kept() {
+     assert_eq!(timing.media.iter().map(|m| m.2).collect::<Vec<_>>(), [wave.id]);
+     assert!(timing.xml.contains(&format!(r#"r:embed="{}""#, timing.media[0].0)));
+ }
++
++#[test]
++fn embedded_fonts_are_kept() {
++    let entity = |name: &str| {
++        let mut b = utf16(name);
++        b.resize(64, 0);
++        b.extend([2, 0, 4, 0x22]);
++        atom(rt::FONT_ENTITY, 0, &b)
++    };
++    let face = |instance: u16, mark: u8| {
++        let mut b = vec![mark; 90];
++        b[..4].copy_from_slice(&90u32.to_le_bytes());
++        b[34..36].copy_from_slice(b"LP");
++        atom(rt::FONT_DATA, instance, &b)
++    };
++    let list = [entity("Arial"), entity("Meadow"), face(0, 1), face(3, 2), entity("Broken"), atom(rt::FONT_DATA, 0, b"not a font")];
++    let environment = container(rt::ENVIRONMENT, 0, &[container(rt::FONT_COLLECTION, 0, &list)]);
++    let document = container(rt::DOCUMENT, 0, &[environment]);
++    let mut p = Presentation::default();
++    crate::fonts::add(&mut p, &crate::record::Rec::at(&document, 0).unwrap());
++
++    let [font] = p.embedded_fonts.as_slice() else { panic!("{:?}", p.embedded_fonts) };
++    assert_eq!((font.typeface.as_str(), font.charset, font.pitch_family), ("Meadow", Some(2), Some(0x22)));
++    assert_eq!(font.panose.as_deref(), Some("01010101010101010101"));
++    let marks = font.faces().map(|id| id.and_then(|id| p.media(id)).map(|m| m.data[40]));
++    assert_eq!(marks, [Some(1), None, None, Some(2)]);
++}
+-- 
+2.43.0
+

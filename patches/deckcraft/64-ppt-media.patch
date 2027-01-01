@@ -1,0 +1,859 @@
+From fca07e5c2191a6e4521e060545046111c3e4731e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 17:44:32 +0000
+Subject: [PATCH] Keep the sounds and videos of an old .ppt
+
+The sounds that a .ppt holds come along: those of transitions, of effects and
+of clicks. A picture that stood for a video or a sound is that clip, with how
+it plays, and what plays it on the slide's timeline is kept too. A track of a
+CD stays a picture.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ crates/model/src/lib.rs   |  10 ++++
+ crates/ppt/src/convert.rs | 122 ++++++++++++++++++++++++++++++++------
+ crates/ppt/src/doc.rs     |  24 +++++++-
+ crates/ppt/src/effects.rs |  44 ++++++++++----
+ crates/ppt/src/lib.rs     |   1 +
+ crates/ppt/src/show.rs    |  11 +++-
+ crates/ppt/src/sound.rs   |  82 +++++++++++++++++++++++++
+ crates/ppt/src/tests.rs   |  53 +++++++++++++++++
+ crates/ppt/src/timing.rs  | 106 ++++++++++++++++++++++++++++++---
+ 9 files changed, 412 insertions(+), 41 deletions(-)
+ create mode 100644 crates/ppt/src/sound.rs
+
+diff --git a/crates/model/src/lib.rs b/crates/model/src/lib.rs
+index c1d189bd..790a0d28 100644
+--- a/crates/model/src/lib.rs
++++ b/crates/model/src/lib.rs
+@@ -1223,6 +1223,16 @@ impl Presentation {
+         self.media.push(MediaItem { id, name: name.into(), content_type: content_type.into(), data: Arc::new(data), link: None });
+         Some(id)
+     }
++    /// A video or a sound that stays in the file at `link`, the same one each time.
++    pub fn link_media(&mut self, link: &str) -> Option<MediaId> {
++        if let Some(m) = self.media.iter().find(|m| m.link.as_deref() == Some(link)) {
++            return Some(m.id);
++        }
++        let id = MediaId(self.alloc_id()?);
++        let name = link.rsplit(['/', '\\']).next().unwrap_or(link).to_string();
++        self.media.push(MediaItem { id, name, link: Some(link.into()), ..Default::default() });
++        Some(id)
++    }
+     /// Section index containing a slide (by position), when sections exist.
+     pub fn section_of(&self, slide: SlideId) -> Option<usize> {
+         self.sections.iter().position(|s| s.slides.contains(&slide))
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index eb6d5654..7641fdda 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -14,18 +14,19 @@ use deckcraft_model::text::{
+     Action, Align, Anchor as TextAnchor, AutoFit, BodyProps, Bullet, Hyperlink, LevelStyle, ListStyle, ParaProps, RunKind, Spacing, TabStop, TextDir,
+ };
+ use deckcraft_model::{
+-    Background, ColorRef, Effects, Fill, Geom, KeptTiming, Layout, LayoutId, LayoutType, Line, MediaId, Paragraph, PhType, Placeholder, Presentation,
+-    Run, RunProps, Shape, ShapeId, ShapeKind, Size, Slide, SlideId, TextBody, Theme, Xfrm, defaults,
++    Background, ColorRef, Effects, Fill, Geom, KeptTiming, Layout, LayoutId, LayoutType, Line, MediaClip, MediaId, Paragraph, PhType, Placeholder,
++    Presentation, Run, RunProps, Shape, ShapeId, ShapeKind, Size, Slide, SlideId, TextBody, Theme, Xfrm, defaults,
+ };
+ 
+ use crate::doc::{self, Doc, Listed, rt};
+ use crate::draw::{self, Props, RawShape, prop};
+-use crate::effects;
++use crate::effects::{self, Effect};
+ use crate::geom;
+ use crate::ole::{self, Object};
+ use crate::record::{MAX_DEPTH, Rec};
++use crate::sound::{self, Added, Clip};
+ use crate::text::{self, Cf, FieldKind, Pf, StyleSheet, TextBlock, TextColor, ty};
+-use crate::timing::{self, Drawn};
++use crate::timing::{self, Drawn, Plays};
+ 
+ /// Master units (576 per inch) per point.
+ const MU: f64 = 8.0;
+@@ -96,6 +97,9 @@ struct Ctx<'a> {
+     /// The objects of other programs by their id, and their storages already added.
+     objects: HashMap<u32, Object<'a>>,
+     stored: HashMap<u32, Option<MediaId>>,
++    /// The sounds the file holds, and the videos and sounds its shapes play, by their ids.
++    sounds: HashMap<u32, Added>,
++    clips: HashMap<u32, Clip>,
+     /// Bytes the storages can still take.
+     room: usize,
+ }
+@@ -124,7 +128,10 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+         objects: d.objects.iter().map(|o| (o.id, o.clone())).collect(),
+         stored: HashMap::new(),
+         room: ole::MAX_OBJECTS,
++        sounds: HashMap::new(),
++        clips: sound::clips(&d.document).into_iter().map(|c| (c.id, c)).collect(),
+     };
++    cx.add_sounds(&d.document);
+     let environment = d.document.child(rt::ENVIRONMENT);
+     if let Some(hf) = doc::headers_footers(&d.document) {
+         cx.p.header_footer = deckcraft_model::HeaderFooter {
+@@ -204,6 +211,29 @@ fn join(shapes: &mut [Shape], joints: &Joints, depth: usize) {
+     }
+ }
+ 
++/// Gives the clips among `shapes` the settings of their time nodes.
++fn set_clips(shapes: &mut [Shape], clips: &HashMap<ShapeId, Plays>, depth: usize) {
++    if clips.is_empty() || depth > MAX_DEPTH {
++        return;
++    }
++    for s in shapes {
++        match (&mut s.kind, clips.get(&s.id)) {
++            (ShapeKind::Group { children, .. }, _) => set_clips(children, clips, depth + 1),
++            (ShapeKind::Media(clip), Some(p)) => {
++                clip.volume = p.volume;
++                clip.full_screen = p.full_screen;
++                clip.hide_while_not_playing = p.hides;
++                clip.loop_play = p.repeats;
++                clip.rewind = p.rewinds;
++                clip.play_across_slides = p.goes_on;
++                // What starts it is in the tree.
++                clip.autoplay = false;
++            }
++            _ => {}
++        }
++    }
++}
++
+ /// Where each paragraph of `block` ends, its mark included, and its level.
+ fn paragraph_list(block: &TextBlock) -> Vec<(u32, u8)> {
+     let marks = block.chars.iter().zip(1..).filter(|(c, _)| **c == 0x0D).map(|(_, end)| end);
+@@ -297,7 +327,7 @@ impl<'a> Ctx<'a> {
+                         }
+                     }
+                     let paragraphs = self.text_block(raw, &scope).map(|b| paragraph_list(&b)).unwrap_or_default();
+-                    self.drawn.insert(raw.spid, Drawn { id, paragraphs });
++                    self.drawn.insert(raw.spid, Drawn { id, paragraphs, clip: false });
+                 }
+                 continue;
+             }
+@@ -305,7 +335,7 @@ impl<'a> Ctx<'a> {
+                 master.shapes.push(s);
+             }
+         }
+-        master.timing = self.timing(&m.rec, &drawing.shapes);
++        master.timing = self.timing(&m.rec, &drawing.shapes, &mut master.shapes);
+         master.title_style = self.list_style(&styles, ty::TITLE, &scheme);
+         master.body_style = self.list_style(&styles, ty::BODY, &scheme);
+         master.other_style = self.list_style(&styles, ty::OTHER, &scheme);
+@@ -333,7 +363,7 @@ impl<'a> Ctx<'a> {
+             None
+         };
+         self.drawn.clear();
+-        let shapes: Vec<Shape> =
++        let mut shapes: Vec<Shape> =
+             drawing.shapes.iter().filter(|r| r.placeholder.is_none_or(|p| p.kind == 0)).filter_map(|r| self.shape(r, &scope, 0, TOP)).collect();
+         // Its placeholders follow the main master's title layout, with ids of their own.
+         let base = self
+@@ -354,10 +384,10 @@ impl<'a> Ctx<'a> {
+                 && let Some(s) = placeholders.iter().find(|s| s.ph_type().is_some_and(|t| same_family(t, kind)))
+             {
+                 let paragraphs = self.text_block(raw, &scope).map(|b| paragraph_list(&b)).unwrap_or_default();
+-                self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs });
++                self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs, clip: false });
+             }
+         }
+-        let timing = self.timing(&m.rec, &drawing.shapes);
++        let timing = self.timing(&m.rec, &drawing.shapes, &mut shapes);
+         let Some(master) = self.p.masters.get_mut(parent.index) else { return };
+         Arc::make_mut(master).layouts.push(Layout {
+             id: LayoutId(id),
+@@ -482,6 +512,7 @@ impl<'a> Ctx<'a> {
+         let hidden = s.rec.child(rt::SLIDE_SHOW_SLIDE_INFO).and_then(|i| i.u16(10)).is_some_and(|f| f & 0x4 != 0);
+         let notes = notes_of.get(&s.slide_id).and_then(|&i| d.notes.get(i)).map(|n| self.notes(n, &styles, scheme)).unwrap_or_default();
+         let comments = doc::comments(&s.rec);
++        let timing = self.timing(&s.rec, &drawing.shapes, &mut shapes);
+         Some(Slide {
+             id,
+             layout,
+@@ -491,19 +522,23 @@ impl<'a> Ctx<'a> {
+             show_master_shapes: atom.follow_master_objects,
+             notes,
+             comments,
+-            transition: crate::show::transition(&s.rec),
+-            timing: self.timing(&s.rec, &drawing.shapes),
++            transition: crate::show::transition(&s.rec, &self.sounds),
++            timing,
+             ..Default::default()
+         })
+     }
+ 
+     /// What plays on the drawing just converted, whose top shapes are `shapes`.
+-    fn timing(&self, container: &Rec, shapes: &[RawShape]) -> Option<KeptTiming> {
++    /// The clips among `made`, what they became, get the settings that it has for them.
++    fn timing(&self, container: &Rec, shapes: &[RawShape], made: &mut [Shape]) -> Option<KeptTiming> {
+         if timing::has_tree(container) {
+-            return timing::timing(container, &self.drawn);
++            let (timing, clips) = timing::timing(container, &self.drawn, &self.sounds);
++            set_clips(made, &clips.into_iter().collect(), 0);
++            return timing;
+         }
+-        let effects: Vec<_> = shapes.iter().filter_map(|r| Some((r.spid, r.effect?, self.drawn.get(&r.spid)?.clone()))).collect();
+-        effects::timing(&effects)
++        let effects: Vec<_> =
++            shapes.iter().filter_map(|r| Some((r.spid, r.effect.filter(Effect::plays)?, self.drawn.get(&r.spid)?.clone()))).collect();
++        effects::timing(&effects, &self.sounds)
+     }
+ 
+     /// What each connector of the drawing just converted is joined to.
+@@ -626,7 +661,7 @@ impl<'a> Ctx<'a> {
+             let slot = if i.hover { &mut s.hover } else { &mut s.click };
+             *slot = slot.take().or(link);
+         }
+-        self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs: vec![] });
++        self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs: vec![], clip: false });
+         if raw.is_group {
+             // Children are placed in slide points; the group's child space is its own box.
+             let at = s.xfrm.unwrap_or_default();
+@@ -675,15 +710,21 @@ impl<'a> Ctx<'a> {
+             s.effects = Some(Effects { outer_shadow: Some(shadow), ..Default::default() });
+         }
+         if let Some(block) = self.text_block(raw, scope) {
+-            self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs: paragraph_list(&block) });
++            self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs: paragraph_list(&block), clip: false });
+             s.text = Some(self.text_body(&block, scope, &props, raw.flip_v));
+         } else if ph.is_some() {
+             // An empty placeholder draws nothing (its prompt shows only while editing).
+             s.text = Some(TextBody::default());
+         }
+         if let Some(id) = raw.object {
++            self.clip(&mut s, id, raw);
+             self.embed(&mut s, id);
+         }
++        // What played a clip that a presentation can't have here.
++        if !matches!(s.kind, ShapeKind::Media(_)) {
++            let plays = |l: &mut Hyperlink| l.action == Action::PlayMedia;
++            (_, _) = (s.click.take_if(plays), s.hover.take_if(plays));
++        }
+         // fGtext: the property is the shape's text, and not one it had once.
+         if let Some(text) = props
+             .string(prop::WORD_ART_TEXT)
+@@ -694,6 +735,46 @@ impl<'a> Ctx<'a> {
+         Some(s)
+     }
+ 
++    fn add_sounds(&mut self, document: &Rec) {
++        let mut room = sound::MAX_SOUNDS;
++        for s in sound::sounds(document) {
++            let Some(left) = room.checked_sub(s.data.len()) else { continue };
++            if let Some(media) = self.p.add_media(&s.name, "audio/wav", s.data.to_vec()) {
++                room = left;
++                self.sounds.entry(s.id).or_insert((media, s.name));
++            }
++        }
++    }
++
++    /// Makes `s` the clip `id`, if that is one and not the object of another program.
++    fn clip(&mut self, s: &mut Shape, id: u32, raw: &RawShape) {
++        let Some(clip) = self.clips.get(&id) else { return };
++        let (poster, crop) = match &s.kind {
++            ShapeKind::Picture { fill } => (Some(fill.media), fill.crop),
++            _ => return,
++        };
++        let media = match &clip.from {
++            sound::From::Sound(id) => self.sounds.get(id).map(|s| s.0),
++            sound::From::File(at) => self.p.link_media(at),
++        };
++        let Some(media) = media else { return };
++        let starts = raw.effect.is_some_and(|e| e.starts_clip());
++        s.kind = ShapeKind::Media(MediaClip {
++            media,
++            video: clip.video,
++            poster,
++            crop,
++            volume: 1.0,
++            autoplay: starts,
++            loop_play: clip.repeats,
++            rewind: clip.rewinds,
++            ..Default::default()
++        });
++        if let Some(d) = self.drawn.get_mut(&raw.spid) {
++            d.clip = true;
++        }
++    }
++
+     /// Puts the object `id` behind the picture that `s` is of it.
+     fn embed(&mut self, s: &mut Shape, id: u32) {
+         let (Some(at), Some(object)) = (&s.xfrm, self.objects.get(&id)) else { return };
+@@ -745,7 +826,10 @@ impl<'a> Ctx<'a> {
+     /// this can't say (an OLE verb, a custom show).
+     fn hyperlink(&self, i: &doc::Interaction) -> Option<Hyperlink> {
+         let link = self.links.get(&i.link);
++        let sound = self.sounds.get(&i.sound).map(|s| s.0);
+         let action = match i.action {
++            0 if sound.is_some() || i.stop_sound => Action::NoAction,
++            6 => Action::PlayMedia,
+             // InteractiveInfoActionEnum: a program, a jump, a hyperlink.
+             2 => Action::Program { path: Some(i.name.clone()).filter(|t| !t.is_empty())? },
+             3 => match i.jump {
+@@ -773,8 +857,8 @@ impl<'a> Ctx<'a> {
+             action,
+             tooltip: String::new(),
+             highlight_click: false,
+-            sound: None,
+-            stop_sound: false,
++            sound,
++            stop_sound: i.stop_sound,
+             zoom_return: None,
+             text_color: Some(false),
+         })
+diff --git a/crates/ppt/src/doc.rs b/crates/ppt/src/doc.rs
+index 4d6e868e..7b43ec99 100644
+--- a/crates/ppt/src/doc.rs
++++ b/crates/ppt/src/doc.rs
+@@ -59,6 +59,17 @@ pub mod rt {
+     pub const EX_OLE_OBJ_ATOM: u16 = 0x0FC3;
+     pub const EX_OLE_EMBED: u16 = 0x0FCC;
+     pub const EX_OLE_OBJ_STG: u16 = 0x1011;
++    pub const SOUNDS: u16 = 0x07E4;
++    pub const SOUND: u16 = 0x07E6;
++    pub const SOUND_DATA: u16 = 0x07E7;
++    pub const EX_MEDIA_ATOM: u16 = 0x1004;
++    pub const EX_VIDEO: u16 = 0x1005;
++    pub const EX_AVI_MOVIE: u16 = 0x1006;
++    pub const EX_MCI_MOVIE: u16 = 0x1007;
++    pub const EX_MIDI: u16 = 0x100D;
++    pub const EX_WAV_EMBEDDED: u16 = 0x100F;
++    pub const EX_WAV_LINK: u16 = 0x1010;
++    pub const EX_WAV_EMBEDDED_ATOM: u16 = 0x1013;
+     pub const ANIMATION_INFO: u16 = 0x1014;
+     pub const ANIMATION_INFO_ATOM: u16 = 0x0FF1;
+     pub const EX_HYPERLINK_ATOM: u16 = 0x0FD3;
+@@ -144,6 +155,9 @@ pub fn ex_links(document: &Rec) -> HashMap<u32, ExLink> {
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct Interaction {
+     pub hover: bool,
++    /// The sound it plays, by its id, or 0.
++    pub sound: u32,
++    pub stop_sound: bool,
+     /// `InteractiveInfoActionEnum`.
+     pub action: u8,
+     /// `InteractiveInfoJumpEnum`.
+@@ -159,7 +173,15 @@ pub fn interaction(r: &Rec) -> Option<Interaction> {
+     let a = r.child(rt::INTERACTIVE_INFO_ATOM)?;
+     let name = r.children_of(rt::CSTRING).find(|c| c.instance == 2);
+     let name = name.map(|c| String::from_utf16_lossy(&cstring_units(c.data).collect::<Vec<u16>>())).unwrap_or_default();
+-    Some(Interaction { hover: r.instance == 1, link: a.u32(4)?, action: a.u8(8)?, jump: a.u8(10)?, name })
++    Some(Interaction {
++        hover: r.instance == 1,
++        sound: a.u32(0)?,
++        stop_sound: a.u8(11)? & 2 != 0,
++        link: a.u32(4)?,
++        action: a.u8(8)?,
++        jump: a.u8(10)?,
++        name,
++    })
+ }
+ 
+ /// The parsed structure of a `.ppt`.
+diff --git a/crates/ppt/src/effects.rs b/crates/ppt/src/effects.rs
+index ea862bf3..3611dce9 100644
+--- a/crates/ppt/src/effects.rs
++++ b/crates/ppt/src/effects.rs
+@@ -2,12 +2,14 @@
+ //! (`AnimationInfoAtom`). It is written as the tree of time nodes that the later formats have for
+ //! the same effects, where each one lasts half a second unless it is one of the slow ones.
+ 
++use std::collections::HashMap;
+ use std::fmt::Write;
+ 
+ use deckcraft_model::{KeptTiming, ShapeId};
+ 
+ use crate::record::Rec;
+-use crate::timing::{Drawn, attr, tree_xml};
++use crate::sound::Added;
++use crate::timing::{Drawn, Sounds, attr, tree_xml};
+ 
+ /// The effect of a shape, as its file has it.
+ #[derive(Clone, Copy, Debug)]
+@@ -15,6 +17,7 @@ pub struct Effect {
+     /// The colour the shape takes afterwards: red, green, blue and the place in the scheme.
+     dim: [u8; 4],
+     flags: u32,
++    sound: u32,
+     delay: u32,
+     order: i16,
+     build: u8,
+@@ -30,6 +33,7 @@ impl Effect {
+         let e = Effect {
+             dim: [byte(0)?, byte(1)?, byte(2)?, byte(3)?],
+             flags: atom.u32(4)?,
++            sound: atom.u32(8)?,
+             delay: atom.u32(12)?,
+             order: atom.i16(16)?,
+             build: byte(20)?,
+@@ -38,8 +42,7 @@ impl Effect {
+             after: byte(23)?,
+             by: byte(24)?,
+         };
+-        // A shape can keep the settings of an effect that was taken away.
+-        (e.build != 0).then_some(e)
++        Some(e)
+     }
+ 
+     fn flag(&self, at: u32) -> bool {
+@@ -54,6 +57,16 @@ impl Effect {
+         self.flag(1)
+     }
+ 
++    /// Does it do anything? A shape can keep the settings of an effect that was taken away.
++    pub fn plays(&self) -> bool {
++        self.build != 0
++    }
++
++    /// Does the clip that the shape is play by itself?
++    pub fn starts_clip(&self) -> bool {
++        self.automatic() && self.flag(4)
++    }
++
+     fn background(&self) -> bool {
+         self.flag(7)
+     }
+@@ -163,10 +176,10 @@ fn from_side(x: u8, y: u8) -> [&'static str; 2] {
+ }
+ 
+ /// The tree of time nodes for `effects`, each on the shape that `drawn` has by the same id.
+-pub fn timing(effects: &[(u32, Effect, Drawn)]) -> Option<KeptTiming> {
++pub fn timing(effects: &[(u32, Effect, Drawn)], sounds: &HashMap<u32, Added>) -> Option<KeptTiming> {
+     let mut list: Vec<&(u32, Effect, Drawn)> = effects.iter().collect();
+     list.sort_by_key(|(_, e, _)| e.order);
+-    let mut t = Writer { next: 3, clicks: vec![], builds: String::new() };
++    let mut t = Writer { next: 3, clicks: vec![], builds: String::new(), sounds: Sounds::new(sounds) };
+     list.iter().for_each(|(spid, e, drawn)| t.shape(*spid, e, drawn));
+     if t.clicks.is_empty() {
+         return None;
+@@ -191,7 +204,7 @@ pub fn timing(effects: &[(u32, Effect, Drawn)]) -> Option<KeptTiming> {
+     );
+     let mut shapes: Vec<(u32, ShapeId)> = list.iter().map(|(spid, _, d)| (*spid, d.id)).collect();
+     shapes.sort_unstable_by_key(|s| s.0);
+-    Some(KeptTiming { xml: tree_xml(&tree, &t.builds), shapes, media: vec![] })
++    Some(KeptTiming { xml: tree_xml(&tree, &t.builds), shapes, media: t.sounds.used })
+ }
+ 
+ /// What one click starts.
+@@ -203,7 +216,8 @@ struct Click {
+     end: u32,
+ }
+ 
+-struct Writer {
++struct Writer<'d> {
++    sounds: Sounds<'d>,
+     /// The id of the next time node; the first two are the whole slide and its main sequence.
+     next: u32,
+     clicks: Vec<Click>,
+@@ -213,7 +227,7 @@ struct Writer {
+ /// Most steps that one slide's effects are taken apart into.
+ const MAX_STEPS: u32 = 100_000;
+ 
+-impl Writer {
++impl Writer<'_> {
+     fn shape(&mut self, spid: u32, e: &Effect, drawn: &Drawn) {
+         let whole = || vec![vec![String::new()]];
+         let steps = match e.level() {
+@@ -276,7 +290,8 @@ impl Writer {
+                 _ => String::new(),
+             };
+             let children = self.does(&does, time, &target);
+-            let after = self.after(e, effect, &target);
++            let (sound, after) = (if n == 0 { self.sound(e, effect) } else { String::new() }, self.after(e, effect, &target));
++            let after = if sound.is_empty() && after.is_empty() { after } else { format!("<p:subTnLst>{sound}{after}</p:subTnLst>") };
+             let group = if drawn.has_text() { r#" grpId="0""# } else { "" };
+             let _ = write!(
+                 all,
+@@ -393,6 +408,15 @@ impl Writer {
+             _ => return String::new(),
+         };
+         self.next += 1;
+-        format!("<p:subTnLst>{what}</p:subTnLst>")
++        what
++    }
++
++    /// The sound that starts with the effect `effect`.
++    fn sound(&mut self, e: &Effect, effect: u32) -> String {
++        let Some(target) = e.flag(2).then(|| self.sounds.target(e.sound)).flatten() else { return String::new() };
++        format!(
++            r#"<p:audio><p:cMediaNode><p:cTn id="{}" display="0" masterRel="sameClick"><p:stCondLst><p:cond evt="begin" delay="0"><p:tn val="{effect}"/></p:cond></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl>{target}</p:tgtEl></p:cMediaNode></p:audio>"#,
++            self.id()
++        )
+     }
+ }
+diff --git a/crates/ppt/src/lib.rs b/crates/ppt/src/lib.rs
+index f1a6c525..01615863 100644
+--- a/crates/ppt/src/lib.rs
++++ b/crates/ppt/src/lib.rs
+@@ -20,6 +20,7 @@ mod meta;
+ mod ole;
+ mod record;
+ mod show;
++mod sound;
+ mod table;
+ mod text;
+ mod timing;
+diff --git a/crates/ppt/src/show.rs b/crates/ppt/src/show.rs
+index d617df2a..8ac28af3 100644
+--- a/crates/ppt/src/show.rs
++++ b/crates/ppt/src/show.rs
+@@ -8,16 +8,20 @@ use deckcraft_model::{CustomShow, ShowSettings, SlideId, Transition};
+ 
+ use crate::doc::{cstring, rt};
+ use crate::record::Rec;
++use crate::sound::Added;
+ 
+ /// A slide's transition and its automatic timing (`SlideShowSlideInfoAtom`), if it has either.
+-pub fn transition(slide: &Rec) -> Option<Transition> {
++pub fn transition(slide: &Rec, sounds: &HashMap<u32, Added>) -> Option<Transition> {
+     let info = slide.child(rt::SLIDE_SHOW_SLIDE_INFO)?;
+     let flags = info.u16(10)?;
+     // fManualAdvance and fAutoAdvance.
+     let on_click = flags & 0x1 != 0;
+     let after = (flags & 0x400 != 0).then(|| info.u32(0)).flatten().filter(|&ms| ms <= MAX_TIME);
+     let (kind, option) = effect(info.u8(9)?, info.u8(8)?);
+-    if kind == "none" && on_click && after.is_none() {
++    // fSound, fLoopSound and fStopSound.
++    let sound = (flags & 0x10 != 0).then(|| info.u32(4)).flatten().and_then(|id| sounds.get(&id)).map(|s| s.0);
++    let stop_sound = flags & 0x100 != 0;
++    if kind == "none" && on_click && after.is_none() && sound.is_none() && !stop_sound {
+         return None;
+     }
+     let usual = TRANSITIONS.iter().find(|t| t.0 == kind).map_or(1000, |t| t.3);
+@@ -33,6 +37,9 @@ pub fn transition(slide: &Rec) -> Option<Transition> {
+         duration_ms,
+         advance_on_click: on_click,
+         advance_after_ms: after,
++        sound,
++        sound_loop: sound.is_some() && flags & 0x40 != 0,
++        stop_sound,
+         ..Default::default()
+     })
+ }
+diff --git a/crates/ppt/src/sound.rs b/crates/ppt/src/sound.rs
+new file mode 100644
+index 00000000..e74d9ee6
+--- /dev/null
++++ b/crates/ppt/src/sound.rs
+@@ -0,0 +1,82 @@
++//! The sounds and the clips of a presentation ([MS-PPT] §2.4.16, §2.10). The short sounds are in
++//! the file; a video, and a long sound, is a file elsewhere that it names.
++
++use deckcraft_model::MediaId;
++
++use crate::doc::{cstring, rt};
++use crate::record::Rec;
++
++/// Most bytes of all the sounds of a file together.
++pub const MAX_SOUNDS: usize = 256 << 20;
++
++/// A sound the file holds (`SoundContainer`).
++pub struct Sound<'a> {
++    pub id: u32,
++    pub name: String,
++    pub data: &'a [u8],
++}
++
++/// The sounds of the document that are WAV files.
++pub fn sounds<'a>(document: &Rec<'a>) -> Vec<Sound<'a>> {
++    let Some(list) = document.child(rt::SOUNDS) else { return vec![] };
++    let sound = |r: Rec<'a>| {
++        let string = |instance| r.children_of(rt::CSTRING).find(|c| c.instance == instance).map(|c| cstring(c.data)).unwrap_or_default();
++        let data = r.child(rt::SOUND_DATA)?.data;
++        let wave = data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE");
++        let name = Some(string(0)).filter(|n| !n.is_empty()).unwrap_or_else(|| "sound.wav".into());
++        wave.then_some(Sound { id: string(2).parse().ok()?, name, data })
++    };
++    list.children_of(rt::SOUND).filter_map(sound).collect()
++}
++
++/// A sound of the file once it is among the presentation's media, with its name.
++pub type Added = (MediaId, String);
++
++/// A video or a sound that a shape plays.
++#[derive(Clone, Debug)]
++pub struct Clip {
++    pub id: u32,
++    pub video: bool,
++    pub from: From,
++    pub repeats: bool,
++    pub rewinds: bool,
++}
++
++#[derive(Clone, Debug)]
++pub enum From {
++    /// A sound of the file, by its id.
++    Sound(u32),
++    /// A file elsewhere.
++    File(String),
++}
++
++/// The clips the document lists. A track of a CD is not among them: a `.pptx` has no such file.
++pub fn clips(document: &Rec) -> Vec<Clip> {
++    let Some(list) = document.child(rt::EX_OBJ_LIST) else { return vec![] };
++    let clip = |r: Rec| {
++        let video = matches!(r.kind, rt::EX_VIDEO | rt::EX_AVI_MOVIE | rt::EX_MCI_MOVIE);
++        // A movie has the video inside.
++        let r = if video { r.child(rt::EX_VIDEO).unwrap_or(r) } else { r };
++        let from = match r.kind {
++            rt::EX_WAV_EMBEDDED => From::Sound(r.child(rt::EX_WAV_EMBEDDED_ATOM)?.u32(0)?),
++            rt::EX_VIDEO | rt::EX_AVI_MOVIE | rt::EX_MCI_MOVIE | rt::EX_MIDI | rt::EX_WAV_LINK => {
++                From::File(address(&cstring(r.child(rt::CSTRING)?.data))?)
++            }
++            _ => return None,
++        };
++        let atom = r.child(rt::EX_MEDIA_ATOM)?;
++        let flags = atom.u16(4)?;
++        Some(Clip { id: atom.u32(0)?, video, from, repeats: flags & 1 != 0, rewinds: flags & 2 != 0 })
++    };
++    list.children().filter_map(clip).collect()
++}
++
++/// The path of a file as a `.pptx` names it, which is as a URL.
++fn address(path: &str) -> Option<String> {
++    let path = path.trim();
++    let whole = path.starts_with("\\\\") || path.as_bytes().get(1) == Some(&b':');
++    // One that is a URL already has its odd characters written out.
++    let escaped = if path.contains("://") { path.to_string() } else { path.replace('%', "%25").replace('#', "%23") };
++    let escaped = escaped.replace(' ', "%20");
++    (!path.is_empty()).then(|| if whole { format!("file:///{escaped}") } else { escaped })
++}
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index f2fda518..03c4503b 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1676,3 +1676,56 @@ fn the_time_nodes_of_a_slide_are_kept() {
+     // The effect that the shape has for PowerPoint 97 doesn't play as well.
+     assert!(!xml.contains("ppt_x"), "{xml}");
+ }
++
++/// The sound `id` of a file.
++fn sound(id: u32, wave: &[u8]) -> Vec<u8> {
++    let name = |instance: u16, s: &str| atom(rt::CSTRING, instance, &utf16(s));
++    container(rt::SOUND, 0, &[name(0, "chime.wav"), name(1, ".WAV"), name(2, &id.to_string()), atom(rt::SOUND_DATA, 0, wave)])
++}
++
++#[test]
++fn sounds_and_clips_are_kept() {
++    let wave = b"RIFF\x04\0\0\0WAVE";
++    let sounds = container(rt::SOUNDS, 0, &[sound(7, wave), sound(8, b"not a sound")]);
++    let about = |id: u32| atom(rt::EX_MEDIA_ATOM, 0, &le32(&[id, 1]));
++    let video = container(rt::EX_VIDEO, 0, &[about(1), atom(rt::CSTRING, 0, &utf16("C:\\My clips\\bees.wmv"))]);
++    let clips = [
++        container(rt::EX_MCI_MOVIE, 0, &[video]),
++        container(rt::EX_WAV_EMBEDDED, 0, &[about(2), atom(rt::EX_WAV_EMBEDDED_ATOM, 0, &le32(&[7, 10]))]),
++        container(rt::EX_WAV_EMBEDDED, 0, &[about(3), atom(rt::EX_WAV_EMBEDDED_ATOM, 0, &le32(&[8, 10]))]),
++    ];
++    let mut played = interactive(false, 6, 0, 0);
++    played[16] = 7;
++    let clip = |spid: u32, id: u32| {
++        let data = container(rt::CLIENT_DATA, 0, &[atom(rt::EX_OBJ_REF_ATOM, 0, &le32(&[id])), played.clone()]);
++        container(rt::SP_CONTAINER, 0, &[fsp(75, spid, 0xA00), anchor(100, 100, 400, 400), fopt(&[(prop::PIB, 1)]), data])
++    };
++    let mut effect = old_effect(1, false, [1, 2, 0, 0]);
++    // fSound and the sound.
++    effect[8 + 8 + 4] = 1 << 4;
++    effect[8 + 8 + 8] = 7;
++    let change = atom(rt::SLIDE_SHOW_SLIDE_INFO, 0, &[&le32(&[0, 7])[..], &[0, 6, 0x51, 0, 1, 0, 0, 0]].concat());
++    let shapes = [clip(2049, 1), clip(2050, 2), clip(2051, 3), with_effect(2052, &effect, &[])];
++    let slide = container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, 0x7), change, drawing(None, &shapes)]);
++    let p = open_streams(streams_with_document(0xE391_C05F, 1, master(), slide, None, &[], &[sounds, container(rt::EX_OBJ_LIST, 0, &clips)]));
++    let s = &p.slides[0];
++    let wave = p.media.iter().find(|m| m.data.as_slice() == wave).unwrap();
++
++    let clip = |i: usize| match &s.shapes[i].kind {
++        ShapeKind::Media(clip) => clip,
++        other => panic!("{other:?}"),
++    };
++    let link = p.media.iter().find(|m| m.id == clip(0).media).and_then(|m| m.link.as_deref());
++    assert_eq!(link, Some("file:///C:\\My%20clips\\bees.wmv"));
++    assert!(clip(0).video && clip(0).loop_play && clip(0).poster.is_some());
++    assert!(!clip(1).video && clip(1).media == wave.id);
++    let played = s.shapes[1].click.as_ref().unwrap();
++    assert_eq!((&played.action, played.sound), (&Action::PlayMedia, Some(wave.id)));
++    // Without its sound it is the picture it was, which plays nothing.
++    assert!(matches!(s.shapes[2].kind, ShapeKind::Picture { .. }) && s.shapes[2].click.is_none());
++    let change = s.transition.as_ref().unwrap();
++    assert!(change.sound == Some(wave.id) && change.sound_loop);
++    let timing = s.timing.as_ref().unwrap();
++    assert_eq!(timing.media.iter().map(|m| m.2).collect::<Vec<_>>(), [wave.id]);
++    assert!(timing.xml.contains(&format!(r#"r:embed="{}""#, timing.media[0].0)));
++}
+diff --git a/crates/ppt/src/timing.rs b/crates/ppt/src/timing.rs
+index b7d399b5..da80ca7a 100644
+--- a/crates/ppt/src/timing.rs
++++ b/crates/ppt/src/timing.rs
+@@ -5,11 +5,12 @@
+ use std::collections::HashMap;
+ use std::fmt::Write;
+ 
+-use deckcraft_model::{KeptTiming, ShapeId};
++use deckcraft_model::{KeptTiming, MediaId, ShapeId};
+ 
+ use crate::cfb::u32_at;
+ use crate::doc::{binary_tag, cstring};
+ use crate::record::{MAX_DEPTH, Rec};
++use crate::sound::Added;
+ 
+ mod kind {
+     pub const CONDITION: u16 = 0xF125;
+@@ -55,12 +56,35 @@ pub struct Drawn {
+     pub id: ShapeId,
+     /// The paragraphs of its text: where each ends, in characters and with its mark, and its level.
+     pub paragraphs: Vec<(u32, u8)>,
++    /// It is a video or a sound.
++    pub clip: bool,
+ }
+ 
++/// How a clip plays, as its node says.
++#[derive(Clone, Copy, Debug)]
++pub struct Plays {
++    pub volume: f64,
++    pub full_screen: bool,
++    pub hides: bool,
++    pub repeats: bool,
++    pub rewinds: bool,
++    pub goes_on: bool,
++}
++
++/// What plays, and how the clips among it do.
++pub type Played = (Option<KeptTiming>, Vec<(ShapeId, Plays)>);
++
+ /// The tree of `slide` (or of a master), whose shapes `drawn` gives by their ids in the file.
+-pub fn timing(slide: &Rec, drawn: &HashMap<u32, Drawn>) -> Option<KeptTiming> {
+-    let found: Vec<Rec> = binary_tag(slide, "___PPT10")?.filter(|r| matches!(r.kind, kind::NODE | kind::BUILDS)).collect();
+-    let mut t = Tree { drawn, next: 1, next_sub: found.iter().map(|r| nodes(r, 0)).fold(1, u32::saturating_add), effects: 0 };
++pub fn timing(slide: &Rec, drawn: &HashMap<u32, Drawn>, sounds: &HashMap<u32, Added>) -> Played {
++    let found: Vec<Rec> = binary_tag(slide, "___PPT10").into_iter().flatten().filter(|r| matches!(r.kind, kind::NODE | kind::BUILDS)).collect();
++    let mut t = Tree {
++        drawn,
++        next: 1,
++        next_sub: found.iter().map(|r| nodes(r, 0)).fold(1, u32::saturating_add),
++        effects: 0,
++        sounds: Sounds::new(sounds),
++        clips: vec![],
++    };
+     let mut list = String::new();
+     let mut builds = String::new();
+     for r in found {
+@@ -71,11 +95,11 @@ pub fn timing(slide: &Rec, drawn: &HashMap<u32, Drawn>) -> Option<KeptTiming> {
+         }
+     }
+     if t.effects == 0 || list.is_empty() {
+-        return None;
++        return (None, t.clips);
+     }
+     let mut shapes: Vec<(u32, ShapeId)> = drawn.iter().map(|(spid, d)| (*spid, d.id)).collect();
+     shapes.sort_unstable_by_key(|s| s.0);
+-    Some(KeptTiming { xml: tree_xml(&list, &builds), shapes, media: vec![] })
++    (Some(KeptTiming { xml: tree_xml(&list, &builds), shapes, media: t.sounds.used }), t.clips)
+ }
+ 
+ /// Does `slide` have such a tree? Then its shapes may still say what plays as PowerPoint 97 reads
+@@ -109,6 +133,30 @@ struct Tree<'d> {
+     /// The same for the subordinate nodes, which are not counted: they come after all others.
+     next_sub: u32,
+     effects: usize,
++    sounds: Sounds<'d>,
++    clips: Vec<(ShapeId, Plays)>,
++}
++
++/// The sounds of the file, and those a tree plays.
++pub struct Sounds<'d> {
++    all: &'d HashMap<u32, Added>,
++    pub used: Vec<(String, String, MediaId)>,
++}
++
++impl<'d> Sounds<'d> {
++    pub fn new(all: &'d HashMap<u32, Added>) -> Self {
++        Sounds { all, used: vec![] }
++    }
++
++    /// The target of a node that plays the sound `id`.
++    pub fn target(&mut self, id: u32) -> Option<String> {
++        let (media, name) = self.all.get(&id)?;
++        let link = format!("rId{id}");
++        if !self.used.iter().any(|u| u.0 == link) {
++            self.used.push((link.clone(), "audio".into(), *media));
++        }
++        Some(format!(r#"<p:sndTgt r:embed="{link}" name="{}"/>"#, escaped(name)))
++    }
+ }
+ 
+ impl Tree<'_> {
+@@ -201,12 +249,46 @@ impl Tree<'_> {
+                 let (before, after) = (self.conditions(r, 4, "prevCondLst"), self.conditions(r, 3, "nextCondLst"));
+                 Some(format!("{s}>{a}{before}{after}</p:seq>"))
+             }
+-            // What plays a sound or a clip stays out: the clips themselves are not read.
+             3 => r.children().find_map(|b| self.behavior(&b, &a)),
++            4 => self.media(r, &props, &a),
+             _ => None,
+         }
+     }
+ 
++    /// A node that plays a sound of the file or the clip of a shape, on the time node `node`.
++    fn media(&mut self, r: &Rec, props: &Properties, node: &str) -> Option<String> {
++        let target = r.child(kind::TARGET)?;
++        let atom = target.child(kind::SHAPE)?;
++        let mute = props.int(23).is_some_and(|v| v != 0);
++        let volume = f64::from(props.float(22).unwrap_or(0.5)).clamp(0.0, 1.0);
++        let hides = props.int(18).is_some_and(|v| v != 0);
++        let slides = props.int(15).filter(|&n| n > 1);
++        let mut s = format!(r#"<p:cMediaNode vol="{}""#, (volume * 100_000.0).round());
++        attr(&mut s, "mute", mute.then_some("1"));
++        attr(&mut s, "numSld", slides.map(|n| n.to_string()).as_deref());
++        attr(&mut s, "showWhenStopped", hides.then_some("0"));
++        if atom.u32(4) == Some(2) {
++            return Some(format!("<p:audio>{s}>{node}<p:tgtEl>{}</p:tgtEl></p:cMediaNode></p:audio>", self.sounds.target(atom.u32(8)?)?));
++        }
++        let shape = self.drawn.get(&atom.u32(8)?).filter(|d| d.clip)?;
++        let video = atom.u32(0) == Some(4);
++        let full_screen = video && props.int(26).is_some_and(|v| v != 0);
++        let says = |what: &str| node.split('>').next().is_some_and(|a| a.contains(what));
++        self.clips.push((
++            shape.id,
++            Plays {
++                volume: if mute { 0.0 } else { volume },
++                full_screen,
++                hides,
++                repeats: says(r#"repeatCount="indefinite""#),
++                rewinds: says(r#"fill="remove""#),
++                goes_on: slides.is_some(),
++            },
++        ));
++        let (name, full) = (if video { "video" } else { "audio" }, if full_screen { r#" fullScrn="1""# } else { "" });
++        Some(format!("<p:{name}{full}>{s}>{node}<p:tgtEl>{}</p:tgtEl></p:cMediaNode></p:{name}>", self.target(&target)?))
++    }
++
+     fn conditions(&self, r: &Rec, instance: u16, list: &str) -> String {
+         let all: String = r.children_of(kind::CONDITION).filter(|c| c.instance == instance).filter_map(|c| self.condition(&c, "cond")).collect();
+         if all.is_empty() { all } else { format!("<p:{list}>{all}</p:{list}>") }
+@@ -260,6 +342,12 @@ impl Tree<'_> {
+         Some(format!(r#"<p:spTgt spid="{spid}">{part}</p:spTgt>"#))
+     }
+ 
++    /// Does the behaviour that `common` is of act on a clip?
++    fn plays(&self, common: &Rec) -> bool {
++        let shape = || common.child(kind::TARGET)?.child(kind::SHAPE)?.u32(8);
++        shape().and_then(|id| self.drawn.get(&id)).is_some_and(|d| d.clip)
++    }
++
+     /// What the behaviour `r` does, on the time node `node`.
+     fn behavior(&self, r: &Rec, node: &str) -> Option<String> {
+         let atom = r.child(r.kind.checked_add(kind::ATOM).filter(|_| (kind::ANIMATE..=kind::COMMAND).contains(&r.kind))?)?;
+@@ -380,8 +468,8 @@ impl Tree<'_> {
+             }
+             kind::COMMAND => {
+                 let what = atom.u32(4).filter(|_| flags & 1 != 0).unwrap_or(1);
+-                // Playing a clip: the clips themselves are not read.
+-                if what == 1 {
++                // Playing what was a clip, and here is its picture.
++                if what == 1 && !self.plays(&common) {
+                     return None;
+                 }
+                 let mut s = String::from("<p:cmd");
+-- 
+2.43.0
+

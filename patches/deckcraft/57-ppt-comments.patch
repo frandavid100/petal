@@ -1,0 +1,159 @@
+From 2d106c5584964adbfa49764766bed7589552b3ef Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 16:24:46 +0000
+Subject: [PATCH] Read the comments of an old .ppt
+
+PowerPoint 2002 and 2003 keep them in the slide's ___PPT10 tag. They were not
+shown, and were missing from the .pptx the file was saved as.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ Cargo.lock                |  2 --
+ crates/ppt/src/convert.rs |  3 ++-
+ crates/ppt/src/doc.rs     | 44 ++++++++++++++++++++++++++++++++++++++-
+ crates/ppt/src/tests.rs   | 21 +++++++++++++++++++
+ 4 files changed, 66 insertions(+), 4 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 348bcf63..b4ddffd7 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1467,7 +1467,6 @@ dependencies = [
+ [[package]]
+ name = "craft-drawingml"
+ version = "0.1.0"
+-source = "git+https://github.com/storytold/craft-libs?rev=c7f3ca30aba60683533097983e3a3a18eace6348#c7f3ca30aba60683533097983e3a3a18eace6348"
+ dependencies = [
+  "chrono",
+  "craft-xml",
+@@ -1802,7 +1801,6 @@ dependencies = [
+ [[package]]
+ name = "craft-pptx"
+ version = "0.1.0"
+-source = "git+https://github.com/storytold/craft-libs?rev=c7f3ca30aba60683533097983e3a3a18eace6348#c7f3ca30aba60683533097983e3a3a18eace6348"
+ dependencies = [
+  "craft-drawingml",
+  "craft-opc",
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index 9bfc7bdd..607eced3 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -406,7 +406,8 @@ impl<'a> Ctx<'a> {
+         }
+         let hidden = s.rec.child(rt::SLIDE_SHOW_SLIDE_INFO).and_then(|i| i.u16(10)).is_some_and(|f| f & 0x4 != 0);
+         let notes = notes_of.get(&s.slide_id).and_then(|&i| d.notes.get(i)).map(|n| self.notes(n, &styles, scheme)).unwrap_or_default();
+-        Some(Slide { id, layout, shapes, background, hidden, show_master_shapes: atom.follow_master_objects, notes, ..Default::default() })
++        let comments = doc::comments(&s.rec);
++        Some(Slide { id, layout, shapes, background, hidden, show_master_shapes: atom.follow_master_objects, notes, comments, ..Default::default() })
+     }
+ 
+     /// The date, footer and slide number placeholders `hf` turns on, for those the slide doesn't
+diff --git a/crates/ppt/src/doc.rs b/crates/ppt/src/doc.rs
+index 699da8ad..90cd2116 100644
+--- a/crates/ppt/src/doc.rs
++++ b/crates/ppt/src/doc.rs
+@@ -5,6 +5,9 @@
+ 
+ use std::collections::{HashMap, HashSet};
+ 
++use chrono::NaiveDate;
++use deckcraft_model::Comment;
++
+ use crate::PptError;
+ use crate::record::{Rec, Records};
+ 
+@@ -59,6 +62,8 @@ pub mod rt {
+     pub const FOOTER_MC: u16 = 0x0FFA;
+     pub const PLACEHOLDER_ATOM: u16 = 0x0BC3;
+     pub const PERSIST_DIRECTORY: u16 = 0x1772;
++    pub const COMMENT10: u16 = 0x2EE0;
++    pub const COMMENT10_ATOM: u16 = 0x2EE1;
+     pub const CRYPT_SESSION: u16 = 0x2F14;
+ 
+     pub const DGG_CONTAINER: u16 = 0xF000;
+@@ -405,14 +410,51 @@ pub fn headers_footers(container: &Rec) -> Option<HeadersFooters> {
+ 
+ /// The records of the `___PPT9` tag in `parent`: what PowerPoint 2000 added to it.
+ pub fn ppt9<'a>(parent: &Rec<'a>) -> Option<Records<'a>> {
++    binary_tag(parent, "___PPT9")
++}
++
++/// The records of the tag called `name` in `parent`, which hold what a later version added to it.
++fn binary_tag<'a>(parent: &Rec<'a>, name: &str) -> Option<Records<'a>> {
+     let tag = parent
+         .child(rt::PROG_TAGS)?
+         .children_of(rt::PROG_BINARY_TAG)
+-        .find(|tag| tag.child(rt::CSTRING).is_some_and(|name| cstring_units(name.data).eq("___PPT9".encode_utf16())))?;
++        .find(|tag| tag.child(rt::CSTRING).is_some_and(|c| cstring_units(c.data).eq(name.encode_utf16())))?;
+     // The tag's data is an atom whose body holds records.
+     tag.child(rt::BINARY_TAG_DATA).map(|data| Records::new(data.data))
+ }
+ 
++/// A slide's comments (`Comment10Container`), in the slide's `___PPT10` tag.
++pub fn comments(slide: &Rec) -> Vec<Comment> {
++    let Some(ppt10) = binary_tag(slide, "___PPT10") else { return vec![] };
++    ppt10.filter(|r| r.kind == rt::COMMENT10).filter_map(|r| comment(&r)).collect()
++}
++
++fn comment(r: &Rec) -> Option<Comment> {
++    let atom = r.child(rt::COMMENT10_ATOM)?;
++    let string = |instance| {
++        let found = r.children_of(rt::CSTRING).find(|c| c.instance == instance);
++        found.map(|c| String::from_utf16_lossy(&cstring_units(c.data).collect::<Vec<u16>>())).unwrap_or_default()
++    };
++    // A SYSTEMTIME at 4: year, month, weekday, day, hour, minute, second, milliseconds.
++    let part = |i: usize| atom.u16(4 + i * 2).map(u32::from);
++    let date = || {
++        let day = NaiveDate::from_ymd_opt(i32::from(atom.u16(4)?), part(1)?, part(3)?)?;
++        day.and_hms_milli_opt(part(4)?, part(5)?, part(6)?, part(7)?)
++    };
++    // The position is in master units, 576 per inch.
++    let point = |at| atom.i32(at).map_or(0.0, |v| f64::from(v) / 8.0);
++    Some(Comment {
++        author: string(0),
++        initials: string(2),
++        // Lines end in a carriage return.
++        text: string(1).replace("\r\n", "\n").replace(['\r', '\u{b}'], "\n"),
++        date: date().map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3f").to_string()).unwrap_or_default(),
++        x: point(20),
++        y: point(24),
++        ..Default::default()
++    })
++}
++
+ /// The PowerPoint 2000 paragraph formatting of the slides' outline text ([MS-PPT] §2.4.22.10,
+ /// the document's `___PPT9` tag): by slide id and text type, one `StyleTextProp9Atom` for each of
+ /// the slide's outline blocks of that type, in order.
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index 3ff22b25..0d018b02 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1377,3 +1377,24 @@ fn imports_the_document_properties() {
+         streams(&summary[..end]);
+     }
+ }
++
++/// A slide's comments come with who wrote them, when and where.
++#[test]
++fn comments_are_read() {
++    let comment = |month: u16| {
++        let when: Vec<u8> = [2010, month, 2, 5, 9, 30, 15, 250].iter().flat_map(|v: &u16| v.to_le_bytes()).collect();
++        let atom10 = atom(rt::COMMENT10_ATOM, 0, &[le32(&[1]), when, le32(&[80, 160])].concat());
++        let string = |instance, text| atom(rt::CSTRING, instance, &utf16(text));
++        container(rt::COMMENT10, 0, &[string(0, "Ana Ruiz"), string(1, "Two\rlines"), string(2, "AR"), atom10])
++    };
++    let data = [comment(10), comment(13)].concat();
++    let tag = container(rt::PROG_BINARY_TAG, 0, &[atom(rt::CSTRING, 0, &utf16("___PPT10")), atom(rt::BINARY_TAG_DATA, 0, &data)]);
++    let slide = container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, 0x7), drawing(None, &[]), container(rt::PROG_TAGS, 0, &[tag])]);
++    let p = open_streams(streams_with_first(&[], master(), slide));
++    let [first, second] = &p.slides[0].comments[..] else { panic!("{:?}", p.slides[0].comments) };
++    assert_eq!((first.author.as_str(), first.initials.as_str(), first.text.as_str()), ("Ana Ruiz", "AR", "Two\nlines"));
++    assert_eq!(first.date, "2010-10-05T09:30:15.250");
++    assert_eq!((first.x, first.y), (10.0, 20.0));
++    // There is no month 13: the comment stays, with no date.
++    assert_eq!((second.text.as_str(), second.date.as_str()), ("Two\nlines", ""));
++}
+-- 
+2.43.0
+
