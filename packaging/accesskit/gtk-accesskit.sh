@@ -5,10 +5,12 @@
 # Windows y de Mac no ven nada de lo que hay en la ventana. Se usa en la misma versión y con las
 # mismas opciones, antes de empaquetar; la app no hay que compilarla de otra manera.
 #
-# Lleva además, al final, un añadido para GTK. AccessKit en GTK 4.24 solo conoce el texto de los
-# cuadros de texto de GTK: no lee el de un lienzo propio, como el de Leaf o el de Petal, ni dice los
-# avisos. Si con una GTK nueva el añadido deja de encajar, la biblioteca se hace sin él y se avisa en
-# el resumen de la ejecución.
+# Lleva además, al final, un añadido para GTK, porque con GTK 4.24 y AccessKit:
+# - no se lee el texto de un lienzo propio, como el de Leaf o el de Petal, ni se dicen los avisos;
+# - la app se cierra, con un lector encendido, cuando una casilla o una opción de un menú cambia de
+#   tipo. El añadido repasa lo que se le dice a AccessKit antes de dárselo.
+# Si con una GTK nueva el añadido deja de encajar, la biblioteca se hace sin él y se avisa en el
+# resumen de la ejecución.
 #
 # Necesita curl, patch, meson, ninja, sassc y Rust; en MSYS2, también shaderc y vulkan-headers.
 #
@@ -30,6 +32,7 @@ Darwin)
     options=(-Dwin32-backend=true -Dmedia-gstreamer=enabled -Dvulkan=enabled) ;;
 esac
 name=$(basename "$installed")
+check() { if command -v sha256sum > /dev/null; then sha256sum -c "$1"; else shasum -a 256 -c "$1"; fi; }
 made=$out/$version/$name
 if [[ ! -f $made ]]; then
     work=$(mktemp -d)
@@ -37,13 +40,21 @@ if [[ ! -f $made ]]; then
     url=https://download.gnome.org/sources/gtk/${version%.*}/gtk-$version
     curl -fsSLO --retry 3 "$url.tar.xz"
     curl -fsSL --retry 3 "$url.sha256sum" | grep "gtk-$version.tar.xz" > sum
-    if command -v sha256sum > /dev/null; then sha256sum -c sum; else shasum -a 256 -c sum; fi
+    check sum
     tar -xJf "gtk-$version.tar.xz"
     cd "gtk-$version"
     if [[ $(uname -s) != Darwin ]]; then
-        # El mismo arreglo de las letras que lleva el de MSYS2.
-        curl -fsSL --retry 3 https://raw.githubusercontent.com/msys2/MINGW-packages/master/mingw-w64-gtk4/001-fix-font-rendering.patch | patch -Np1
+        # El mismo arreglo de las letras que lleva el de MSYS2. Si deja de encajar, copiar el nuevo.
+        curl -fsSL --retry 3 -o letras.patch https://raw.githubusercontent.com/msys2/MINGW-packages/224723dcfb5b42c921ce0238d1e45232eb34a462/mingw-w64-gtk4/001-fix-font-rendering.patch
+        echo "ebac78616a7668edbfdd77b9959ad63239aa59ed12b995a9663bf2df7158be26  letras.patch" > sum
+        check sum
+        patch -Np1 < letras.patch
     fi
+    # GTK pide AccessKit por su etiqueta, que se puede mover; el commit, no. El resto de lo que usa
+    # lo fija su Cargo.lock.
+    sed -i.bak 's/^revision = 0\.18\.0$/revision = 0c52a8ce2357bbeb927f90dc9a1c19c8ec1bd2c3/' subprojects/accesskit-c.wrap
+    grep -Eq '^revision = [0-9a-f]{40}$' subprojects/accesskit-c.wrap ||
+        echo "::warning title=AccessKit sin fijar::GTK $version pide otra versión de AccessKit: poner su commit en gtk-accesskit.sh."
     meson setup build --buildtype=release --wrap-mode=nofallback --force-fallback-for=accesskit-c \
         -Daccesskit=enabled -Daccesskit-c:default_library=static \
         -Dbuild-examples=false -Dbuild-tests=false -Dbuild-testsuite=false -Dbuild-demos=false \
@@ -73,8 +84,8 @@ else
     cp "$made" "$installed"
 fi
 if [[ -f $made.sin-texto ]]; then
-    warning="El añadido de gtk-accesskit.sh no encaja con GTK $version: un lector de pantalla no leerá el texto de los lienzos ni dirá los avisos."
-    echo "::warning title=GTK sin el texto de los lienzos::$warning"
+    warning="El añadido de gtk-accesskit.sh no encaja con GTK $version: un lector de pantalla no leerá el texto de los lienzos ni dirá los avisos, y con él encendido la app puede cerrarse."
+    echo "::warning title=GTK sin el añadido para lectores de pantalla::$warning"
     summary=${GITHUB_STEP_SUMMARY:-/dev/null}
     if command -v cygpath > /dev/null; then summary=$(cygpath -u "$summary"); fi
     printf '> [!WARNING]\n> %s\n' "$warning" >> "$summary"

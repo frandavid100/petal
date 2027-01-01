@@ -16,7 +16,10 @@ def note(k): asked[k] = asked.get(k, 0) + 1
 def ask(n):
     comtypes.CoInitializeEx(0)
     uia = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=U.IUIAutomation)
-    rnd = random.Random(seed * 10 + n); every = uia.CreateTrueCondition()
+    rnd = random.Random(seed * 10 + n); every = None
+    while not every:
+        try: every = uia.CreateTrueCondition()
+        except Exception: time.sleep(.2)
     def q(what, f, *a):
         try: r = f(*a); note(what); return r
         except Exception as e: note(f"{what}: {str(e)[:60]}")
