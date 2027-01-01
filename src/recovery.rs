@@ -158,6 +158,29 @@ fn save() {
     });
 }
 
+/// Si hay que escribir dentro del propio archivo `path`, deja antes una copia, aunque no haya cambios:
+/// si Petal se cierra a mitad, el archivo queda incompleto y la presentación solo está en la copia.
+#[cfg(unix)]
+pub async fn before_writing(tab: &crate::tab::Tab, path: &Path) {
+    let (uid, path) = (tab.uid.get(), path.to_path_buf());
+    let target = path.clone();
+    let in_place = gio::spawn_blocking(move || crate::disk::only_in_place(&target)).await;
+    let (Ok(true), Some(doc)) = (in_place, engine::read(uid, |d| d.doc.clone())) else {
+        return;
+    };
+    WRITTEN.with_borrow_mut(|written| written.insert(uid, doc.clone()));
+    let password = tab.recovery_password().map(|p| (*p).clone());
+    let result = gio::spawn_blocking(move || {
+        let password = password.as_ref().map(|p| p.as_str());
+        write(&folder(), uid, doc, Some(path), password)
+    })
+    .await;
+    if !matches!(result, Ok(Ok(()))) {
+        eprintln!("petal: copia de recuperación: {result:?}");
+        WRITTEN.with_borrow_mut(|written| written.remove(&uid));
+    }
+}
+
 fn write(
     folder: &Path,
     uid: u64,
