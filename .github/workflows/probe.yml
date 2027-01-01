@@ -24,11 +24,13 @@ jobs:
           path: dc
       - run: |
           rustup toolchain install stable --profile minimal
-          cd dc; mkdir -p crates/engine/examples; cp ../probe/emo.rs crates/engine/examples/
-          for r in new old; do
+          cd dc; git show HEAD > ../fix.patch; git fetch -q --depth 1 origin fix/picture-emoji
+          for r in old new emonew; do
+            git reset -q --hard; git checkout -q $([ $r = emonew ] && echo FETCH_HEAD || echo origin/fix/last-resort-font)
             [ $r = old ] && git checkout -q HEAD~ -- crates/fonts
+            [ $r = emonew ] && git apply ../fix.patch
+            mkdir -p crates/engine/examples; cp ../probe/emo.rs crates/engine/examples/
             cargo +stable build --release -p deckcraft-engine --example emo
-            target/release/examples/emo ../probe/signs.pptx ../$r
+            target/release/examples/emo ../probe/emo.pptx ../$r
           done
-          ls -la /System/Library/Fonts/LastResort*
-          for r in old new; do echo PNGSTART $r; base64 < ../$r-0.png | tr -d '\r\n' | fold -w 4000; echo; echo PNGEND; done
+          for r in old new emonew; do echo PNGSTART $r; base64 < ../$r-0.png | tr -d '\r\n' | fold -w 4000; echo; echo PNGEND; done
