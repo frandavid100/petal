@@ -78,6 +78,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | no se propone: craft-libs 11044, de otra persona | Los identificadores de creación de diapositivas, diseños, patrones y objetos | craft-libs y deckcraft |
 | espera a craft-libs 12957 | Un SmartArt sin dibujo en el archivo se recoloca al cambiar de tamaño, en vez de verse estirado hasta volver a abrirlo | deckcraft |
 | `fix/pptx-diagram-data` | Los datos de un SmartArt con dibujo, que se escribían solo con el texto: formato, medidas puestas a mano y enlaces | craft-libs, y después deckcraft |
+| `petal`, sin rama propia todavía | Las imágenes de una presentación cerrada se quedaban en memoria hasta cerrar la app | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
