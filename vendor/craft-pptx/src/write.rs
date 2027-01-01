@@ -417,7 +417,16 @@ fn background(w: &mut Writer, x: &mut Exp, o: &mut Out, bg: &Background) {
 
 type Tags = [(String, String)];
 
-fn csld(w: &mut Writer, x: &mut Exp, o: &mut Out, name: &str, bg: Option<&Background>, list: &[Shape], tags: &Tags) -> shapes::IdMap {
+fn csld(
+    w: &mut Writer,
+    x: &mut Exp,
+    o: &mut Out,
+    name: &str,
+    bg: Option<&Background>,
+    list: &[Shape],
+    tags: &Tags,
+    raw: Option<&str>,
+) -> shapes::IdMap {
     w.tag("p:cSld").attr_opt("name", (!name.is_empty()).then_some(name)).open();
     if let Some(bg) = bg {
         background(w, x, o, bg);
@@ -437,8 +446,29 @@ fn csld(w: &mut Writer, x: &mut Exp, o: &mut Out, name: &str, bg: Option<&Backgr
         w.raw(&controls);
         w.close();
     }
+    creation_id(w, raw);
     w.close();
     ids
+}
+
+/// The `p14:creationId` among the kept extensions of a slide, a layout or a master. Files do have
+/// slides with the same one: copies of each other.
+fn creation_id(w: &mut Writer, raw: Option<&str>) {
+    let Some(raw) = raw.filter(|r| r.contains(crate::CREATION_URI)) else { return };
+    let Ok(d) = crate::package::parse(format!("<x>{raw}</x>").as_bytes()) else { return };
+    let ext = d.root.elements().find(|e| e.attr_local("uri") == Some(crate::CREATION_URI));
+    let id = ext.and_then(|e| e.child(Local("creationId"))?.attr_local("val")?.parse::<u32>().ok());
+    let Some(id) = id else { return };
+    w.open("p:extLst", &[]);
+    w.tag("p:ext").attr("uri", crate::CREATION_URI).open();
+    w.tag("p14:creationId").attr("xmlns:p14", "http://schemas.microsoft.com/office/powerpoint/2010/main").attr("val", id).empty();
+    w.close();
+    w.close();
+}
+
+/// Does this kept extension go at the end of its part, and not in its `p:cSld`?
+fn of_the_part(e: &craft_xml::El) -> bool {
+    e.is(Local("ext")) && e.attr_local("uri").is_some_and(|u| u != crate::CREATION_URI)
 }
 
 const CLR_KEYS: [(&str, &str); 12] = [
@@ -498,7 +528,7 @@ fn ext_list(w: &mut Writer, raw: Option<&str>) {
     let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else { return };
     // Only keep well-formed extension elements.
     let Ok(d) = crate::package::parse(format!("<x>{raw}</x>").as_bytes()) else { return };
-    let exts: Vec<String> = d.root.elements().filter(|e| e.is(Local("ext")) && e.attr_local("uri").is_some()).map(|e| e.to_xml()).collect();
+    let exts: Vec<String> = d.root.elements().filter(|e| of_the_part(e)).map(|e| e.to_xml()).collect();
     if exts.is_empty() {
         return;
     }
@@ -512,8 +542,9 @@ fn ext_list(w: &mut Writer, raw: Option<&str>) {
 /// Strip an `<p:extLst>` wrapper (masters/layouts keep the whole element).
 fn ext_children(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
-    let d = crate::package::parse(raw.as_bytes()).ok()?;
-    if d.root.is(Local("extLst")) {
+    if let Ok(d) = crate::package::parse(raw.as_bytes())
+        && d.root.is(Local("extLst"))
+    {
         let ns = d.ns_decls();
         return Some(d.root.elements().map(|e| xmlx::keep_xml(e, &ns)).collect());
     }
@@ -754,7 +785,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
         x.pkg.rels(&tname, &to.rels);
         let mut w = Writer::document();
         root_open(&mut w, "p:notesMaster", A::new());
-        csld(&mut w, &mut x, &mut no, "", nm.background.as_ref(), &nm.shapes, &[]);
+        csld(&mut w, &mut x, &mut no, "", nm.background.as_ref(), &nm.shapes, &[], None);
         clr_map(&mut w, &nm.color_map);
         dml::list_style(&mut w, &mut Snk(&mut x, &mut no), "p:notesStyle", &nm.style);
         w.close();
@@ -778,7 +809,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
         x.pkg.rels(&tname, &to.rels);
         let mut w = Writer::document();
         root_open(&mut w, "p:handoutMaster", A::new());
-        csld(&mut w, &mut x, &mut ho, &hm.name, hm.background.as_ref(), &hm.shapes, &[]);
+        csld(&mut w, &mut x, &mut ho, &hm.name, hm.background.as_ref(), &hm.shapes, &[], None);
         clr_map(&mut w, &hm.color_map);
         w.close();
         x.pkg.xml_part(handout_path, CT_HANDOUT_MASTER, w.into_bytes());
@@ -920,7 +951,7 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
         "p:sldLayout",
         A::new().o("showMasterSp", (!l.show_master_shapes).then_some("0")).a("type", l.kind.xml()).t("preserve", l.preserve),
     );
-    let ids = csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[]);
+    let ids = csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[], l.raw_ext.as_deref());
     clr_map_ovr(&mut w, l.color_map.as_deref());
     theme_override(x, o, l.theme_colors.as_ref());
     if let Some(t) = &l.transition {
@@ -938,7 +969,7 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
 fn master_xml(x: &mut Exp, o: &mut Out, m: &Master, layouts: &[(u64, String)]) -> Vec<u8> {
     let mut w = Writer::document();
     root_open(&mut w, "p:sldMaster", A::new().t("preserve", m.preserve));
-    let ids = csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[]);
+    let ids = csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[], m.raw_ext.as_deref());
     clr_map(&mut w, &m.color_map);
     w.open("p:sldLayoutIdLst", &[]);
     for (id, rid) in layouts {
@@ -967,7 +998,7 @@ fn master_xml(x: &mut Exp, o: &mut Out, m: &Master, layouts: &[(u64, String)]) -
 fn slide_xml(x: &mut Exp, o: &mut Out, s: &Slide, comment_rel: Option<&str>) -> Vec<u8> {
     let mut w = Writer::document();
     root_open(&mut w, "p:sld", A::new().o("showMasterSp", (!s.show_master_shapes).then_some("0")).o("show", s.hidden.then_some("0")));
-    let ids = csld(&mut w, x, o, &s.name, s.background.as_ref(), &s.shapes, &s.tags);
+    let ids = csld(&mut w, x, o, &s.name, s.background.as_ref(), &s.shapes, &s.tags, s.raw_ext.as_deref());
     clr_map_ovr(&mut w, s.color_map.as_deref());
     theme_override(x, o, s.theme_colors.as_ref());
     if let Some(t) = &s.transition {
@@ -1007,7 +1038,7 @@ fn notes_xml(x: &mut Exp, o: &mut Out, s: &Slide) -> Vec<u8> {
     }
     let mut w = Writer::document();
     root_open(&mut w, "p:notes", A::new().o("showMasterSp", (!page.show_master_shapes).then_some("0")));
-    csld(&mut w, x, o, "", page.background.as_ref(), &page.shapes, &[]);
+    csld(&mut w, x, o, "", page.background.as_ref(), &page.shapes, &[], None);
     clr_map_ovr(&mut w, page.color_map.as_deref());
     w.close();
     w.into_bytes()
@@ -1147,7 +1178,7 @@ fn slide_ext_list(w: &mut Writer, raw: Option<&str>, comment_rel: Option<&str>) 
     let mut exts: Vec<String> = raw
         .filter(|r| !r.trim().is_empty())
         .and_then(|raw| crate::package::parse(format!("<x>{raw}</x>").as_bytes()).ok())
-        .map(|d| d.root.elements().filter(|e| e.is(Local("ext")) && e.attr_local("uri").is_some()).map(|e| e.to_xml()).collect())
+        .map(|d| d.root.elements().filter(|e| of_the_part(e)).map(|e| e.to_xml()).collect())
         .unwrap_or_default();
     if let Some(rid) = comment_rel {
         let mut e = Writer::new();
