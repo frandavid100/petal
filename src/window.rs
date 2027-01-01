@@ -236,6 +236,7 @@ impl Window {
             return true;
         }
         self.window.present();
+        crate::platform::come_forward();
         let files: Vec<Unsaved> = dirty
             .iter()
             .map(|tab| Unsaved {
