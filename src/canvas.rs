@@ -64,6 +64,8 @@ pub struct Inner {
     /// Dónde quedó el cursor tras la última letra, y si fue un espacio.
     typed: RefCell<Option<(Selection, bool)>>,
     scale: Cell<f64>,
+    /// El tamaño de la diapositiva con el que se ha colocado.
+    page: Cell<(f64, f64)>,
     origin: Cell<(f64, f64)>,
     drawn: RefCell<Option<(Frame, gdk::Texture)>>,
     /// Lo que el motor no ha podido dibujar, para no intentarlo sin parar.
@@ -349,6 +351,7 @@ impl Canvas {
                 .max(0.05),
         };
         imp.scale.set(scale);
+        imp.page.set((w, h));
         let center = |side: f64, slide: f64| ((side - slide * scale) / 2.0).max(MARGIN).round();
         imp.origin.set((center(aw, w), center(ah, h)));
         self.refresh();
@@ -440,6 +443,11 @@ impl Canvas {
         let imp = self.imp();
         if imp.busy.get() || self.width() < 1 {
             return;
+        }
+        // Otro tamaño de diapositiva, también al deshacer, se coloca de nuevo.
+        if imp.page.replace(self.slide_size()) != self.slide_size() {
+            self.queue_resize();
+            return self.place();
         }
         let device = imp.scale.get() * f64::from(self.scale_factor());
         let Some(frame) = engine::read(imp.uid.get(), |d| Frame {

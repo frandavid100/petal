@@ -427,7 +427,7 @@ fn search_all(doc: Arc<Presentation>, compared: Option<Compare>, ignored: Vec<St
 }
 
 /// El idioma del texto que no dice el suyo: el del sistema.
-fn language() -> String {
+pub fn language() -> String {
     let names = glib::language_names();
     let name = names.first().map_or("", |name| name.as_str());
     match name.split(['.', '@']).next() {
