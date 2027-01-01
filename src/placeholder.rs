@@ -1,9 +1,11 @@
 //! Lo que se inserta ocupa un marcador vacío de la diapositiva, si hay uno que lo admita, como en
 //! PowerPoint. Se usa en dos pasos: `find` antes de insertar y `fill` después.
+use std::sync::Arc;
+
 use deckcraft_engine::{
     cmd,
     geom::Xfrm,
-    model::{PhType, Shape, ShapeId, ShapeKind},
+    model::{PhType, Shape, ShapeId, ShapeKind, Slide},
     shapes_mut,
 };
 
@@ -51,6 +53,15 @@ pub fn fill(uid: u64, (id, frame): (ShapeId, Xfrm), new: ShapeId) {
                 shape.ph = shapes[to].ph.take();
                 fit(&mut shape, frame);
                 shapes[to] = shape;
+                // Lo que se anima ahora es lo que ocupa el sitio del marcador.
+                let animated = |s: &Slide| s.animations.iter().any(|a| a.shape == id);
+                let slide = doc.slides.get_mut(selection.slide);
+                if let Some(slide) = slide.filter(|s| animated(s)) {
+                    let all = &mut Arc::make_mut(slide).animations;
+                    for a in all.iter_mut().filter(|a| a.shape == id) {
+                        a.shape = new;
+                    }
+                }
             } else {
                 shapes.insert(from, shape);
             }
@@ -117,6 +128,7 @@ fn upright(frame: Xfrm) -> Xfrm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use deckcraft_engine::model::anim::Animation;
     use serde_json::json;
 
     /// Inserta en una diapositiva de título y contenido, y devuelve los objetos y el marcador.
@@ -128,6 +140,14 @@ mod tests {
             s.active().unwrap().uid
         });
         let spot = find(uid, kind).unwrap();
+        engine::with(uid, |s| {
+            let d = s.doc_mut().unwrap();
+            let slide = &mut Arc::make_mut(&mut d.doc).slides[d.selection.slide];
+            Arc::make_mut(slide).animations.push(Animation {
+                shape: spot.0,
+                ..Default::default()
+            });
+        });
         let new = engine::run(uid, command, params).unwrap();
         let steps = |d: &deckcraft_engine::DocState| d.history.undo.len();
         let before = engine::read(uid, steps);
@@ -135,6 +155,9 @@ mod tests {
         assert_eq!(engine::read(uid, steps), before);
         assert!(find(uid, kind).is_none());
         let shapes = engine::read(uid, |d| d.shapes().to_vec()).unwrap();
+        // La animación del marcador pasa a lo que lo ocupa.
+        let animated = engine::read(uid, |d| d.doc.slides[d.selection.slide].animations[0].shape);
+        assert_eq!(new["id"].as_u64(), animated.map(|id| id.0.into()));
         (shapes, spot.1)
     }
 

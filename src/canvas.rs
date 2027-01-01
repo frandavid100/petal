@@ -27,6 +27,7 @@ use crate::{
     motion::{self, Motion},
     pins::{self, Pin},
     reader::Reading,
+    t,
 };
 
 /// Espacio alrededor de la diapositiva, donde se ven los objetos que se salen de ella.
@@ -677,7 +678,7 @@ impl Canvas {
         imp.shown.set(false);
         engine::session(|s| {
             let tool = s.tool.clone();
-            let animate = self.settings().is_gtk_enable_animations() && !tool.dragging();
+            let animate = posy_ui::animates(self) && !tool.dragging();
             let points = s
                 .active()
                 .filter(|d| d.uid == imp.uid.get())
@@ -1334,6 +1335,7 @@ impl Canvas {
         }
         // Los atajos con Ctrl de Petal son acciones de la ventana. Del motor solo se usan aquí
         // los de texto y objetos, no los que abren sus propios diálogos.
+        let mut switch = None;
         if (mods.cmd || mods.alt) && letter {
             let token = deckcraft_engine::keys::key_token(&name);
             let found = deckcraft_engine::command_specs().iter().find(|c| {
@@ -1347,6 +1349,12 @@ impl Canvas {
             }) {
                 return glib::Propagation::Proceed;
             }
+            switch = found.and_then(|c| match c.id {
+                "format.bold" => Some(("bold", t!("Bold"))),
+                "format.italic" => Some(("italic", t!("Italic"))),
+                "format.underline" => Some(("underline", t!("Underline"))),
+                _ => None,
+            });
         }
         let tool = engine::session(|s| s.tool.kind != ToolKind::Select);
         if tool && name == "Escape" {
@@ -1363,12 +1371,39 @@ impl Canvas {
             Ok(value) => {
                 self.notify_changed();
                 if value["handled"].as_bool() == Some(true) {
+                    if let Some((key, name)) = switch {
+                        self.announce_switch(key, name);
+                    }
                     return glib::Propagation::Stop;
                 }
             }
             Err(error) => self.fail(&error),
         }
         glib::Propagation::Proceed
+    }
+
+    /// Dice al lector de pantalla si la negrita, la cursiva o el subrayado quedan puestos.
+    fn announce_switch(&self, key: &str, name: &str) {
+        let uid = self.imp().uid.get();
+        // El motor también se lo pone al texto de una imagen o de un gráfico, que no se ve.
+        let unseen = engine::read(uid, |d| {
+            let shape = d.selection.shapes.first().and_then(|id| d.shape(*id));
+            matches!(
+                shape.map(|s| &s.kind),
+                Some(ShapeKind::Picture { .. } | ShapeKind::Chart(_))
+            )
+        });
+        if unseen != Some(false) {
+            return;
+        }
+        let on = engine::run(uid, "format.state", serde_json::json!({}))
+            .is_ok_and(|state| state[key] == true);
+        let text = if on {
+            t!("{name}: on")
+        } else {
+            t!("{name}: off")
+        };
+        posy_ui::access::announce(self, &text.replace("{name}", name));
     }
 
     /// El cursor de texto se ve entero tras cada pulsación y luego parpadea.

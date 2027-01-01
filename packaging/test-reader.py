@@ -109,9 +109,58 @@ def key(*keys):
     time.sleep(1)
 
 
+said = []
+bus.signal_subscribe(
+    None, ATSPI + "Event.Object", "Announcement", None, None, Gio.DBusSignalFlags.NONE,
+    lambda *signal: said.append(signal[5].unpack()[3]),
+)
+
+
+def announced():
+    """Lo anunciado desde la última vez."""
+    while GLib.MainContext.default().iteration(False):
+        pass
+    words = said.copy()
+    said.clear()
+    return words
+
+
+def hear(keys, *expected):
+    """Pulsa un atajo y comprueba lo que se anuncia."""
+    announced()
+    key(keys)
+    words = announced()
+    assert words in [[text] for text in expected], (keys, words, expected)
+    print(f"Dicho con {keys}: {words[0]!r}")
+
+
 def write(text):
     subprocess.run(["xdotool", "type", "--delay", "60", text], check=True)
     time.sleep(1)
+
+
+def states(node):
+    low = call(node, "Accessible", "GetState")[0][0]
+    return bool(low >> 12 & 1), bool(low >> 23 & 1)  # Con el foco, elegido.
+
+
+def panel(what, *expected):
+    """Las diapositivas del panel, y que la marcada con * sea la elegida y la que tiene el teclado."""
+    expected = [text.replace("Diapositiva", "Diapositiva" if spanish else "Slide") for text in expected]
+    time.sleep(1)
+    rows, pending = [], [(ATSPI + "Registry", "/org/a11y/atspi/accessible/root")]
+    while pending:
+        item = pending.pop(0)
+        try:
+            if call(item, "Accessible", "GetRoleName")[0] == "list item":
+                if name(item).startswith(("Diapositiva ", "Slide ")):
+                    rows.append((name(item), *states(item)))
+            pending += children(item)
+        except GLib.Error:
+            pass  # Algo que ya no está.
+    wanted = [(text.strip("*"), text[0] == "*", text[0] == "*") for text in expected]
+    assert rows == wanted, (what, rows, wanted)
+    print(f"Panel {what}: {expected}")
 
 
 if not os.path.exists(deck):
@@ -123,6 +172,7 @@ if not os.path.exists(deck):
     page.shapes.title.text = "Prueba"
     box = page.shapes.add_textbox(Inches(0.6), Inches(3.4), Inches(9), Inches(1))
     box.text_frame.text = "Una frase corriente"
+    sample.slides.add_slide(sample.slide_layouts[5]).shapes.title.text = "Segunda"
     sample.save(deck)
 subprocess.Popen(["openbox"])
 time.sleep(1)
@@ -139,8 +189,33 @@ try:
     key("ctrl+a")
     write("Hola")
     read("al editar", "Hola")
+    key("ctrl+a")
+    for keys, spanish_name, english in [
+        ("ctrl+b", "Negrita", "Bold"),
+        ("ctrl+i", "Cursiva", "Italic"),
+        ("ctrl+u", "Subrayado", "Underline"),
+    ]:
+        hear(keys, f"{spanish_name}: sí", f"{english}: on")
+        hear(keys, f"{spanish_name}: no", f"{english}: off")
+    # Al final de la palabra, es para lo que se escriba a continuación.
+    key("End")
+    hear("ctrl+b", "Negrita: sí", "Bold: on")
+    write("a")
+    hear("ctrl+b", "Negrita: no", "Bold: off")
     key("ctrl+a", "BackSpace")
     read("al editar, vacío", "")
+    # Sin nada elegido, es lo que tendrá lo que se escriba.
+    hear("ctrl+b", "Negrita: sí", "Bold: on")
+    hear("ctrl+b", "Negrita: no", "Bold: off")
+    # El panel: la elegida y el teclado van juntos, y no salen de la lista.
+    key("Escape", "Escape")
+    subprocess.run(["xdotool", "mousemove", "--window", place, "130", "150", "click", "1"], check=True)
+    key("End")
+    panel("al bajar", "Diapositiva 1", "*Diapositiva 2. Segunda")
+    key("ctrl+d")
+    panel("al duplicar", "Diapositiva 1", "Diapositiva 2. Segunda", "*Diapositiva 3. Segunda")
+    key("Delete")
+    panel("al borrar", "Diapositiva 1", "*Diapositiva 2. Segunda")
     assert app.poll() is None, "Petal se ha cerrado"
 finally:
     if command[0] == "flatpak":

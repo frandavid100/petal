@@ -1,0 +1,391 @@
+diff --git a/crates/engine/src/cmd/format.rs b/crates/engine/src/cmd/format.rs
+index 73a3e9456..029bc03b2 100644
+--- a/crates/engine/src/cmd/format.rs
++++ b/crates/engine/src/cmd/format.rs
+@@ -303,7 +303,8 @@ fn current_run(s: &Session) -> RunProps {
+         Some(t) => {
+             let Some(body) = super::text::body_of(st, t) else { return RunProps::default() };
+             let a = t.ordered().0;
+-            let rp = if t.is_range() { ed::props_at(body, (a.0, a.1 + 1)) } else { ed::props_at(body, a) };
++            let rp =
++                if t.is_range() { ed::props_at(body, (a.0, a.1 + 1)) } else { t.typing.as_deref().cloned().unwrap_or_else(|| ed::props_at(body, a)) };
+             let para = body.paragraphs.get(a.0).cloned().unwrap_or_default();
+             (st.shape(t.shape).cloned().unwrap_or_default(), para, rp)
+         }
+diff --git a/crates/engine/src/cmd/text.rs b/crates/engine/src/cmd/text.rs
+index f32a2288c..82536c9c3 100644
+--- a/crates/engine/src/cmd/text.rs
++++ b/crates/engine/src/cmd/text.rs
+@@ -174,6 +174,9 @@ pub(crate) fn replace_text_range(
+             if let Some(t) = s.doc_mut()?.selection.text.as_mut() {
+                 // Setting the replacement endpoints is part of this edit, not a selection command
+                 // that could settle composition or seal the session's cancellation boundary.
++                if (t.anchor, t.caret) != (from, to) {
++                    t.typing = None;
++                }
+                 t.anchor = from;
+                 t.caret = to;
+                 t.line_end = None;
+@@ -290,6 +293,9 @@ pub(crate) fn edit_text<T>(s: &mut Session, f: impl FnOnce(&mut TextBody, &mut T
+         let mut t = t0.clone();
+         let body = body_mut(doc, sel, &t).ok_or_else(|| bad("text", "the text being edited is gone"))?;
+         let r = f(body, &mut t);
++        if t.is_range() || t.caret != t0.caret {
++            t.typing = None;
++        }
+         // The saved shrink-on-overflow scale was for the old text: fit the new text afresh. A
+         // body whose file carried no `fontScale` keeps none (100 %) here; `fit_shrink_scale`
+         // below fills in the computed scale when the new text overflows (#724).
+diff --git a/crates/engine/src/cmd/text/autocorrect.rs b/crates/engine/src/cmd/text/autocorrect.rs
+index 306fd9d2e..5b927ea17 100644
+--- a/crates/engine/src/cmd/text/autocorrect.rs
++++ b/crates/engine/src/cmd/text/autocorrect.rs
+@@ -199,8 +199,10 @@ pub(super) fn autocorrect(s: &mut Session, typing: bool) -> Result<()> {
+     let mut d = (*st.doc).clone();
+     let sel = st.selection.clone();
+     if let Some(b) = body_mut(&mut d, &sel, &t) {
++        // The word's own formatting, not that of the text before it.
++        let props = ed::props_at(b, (t.caret.0, start + 1));
+         ed::delete(b, (t.caret.0, start), (t.caret.0, word_end));
+-        ed::insert(b, (t.caret.0, start), &rep, None);
++        ed::insert(b, (t.caret.0, start), &rep, Some(props));
+     }
+     st.doc = Arc::new(d);
+     let c = (t.caret.0, (end as isize + delta).max(0) as usize);
+diff --git a/crates/engine/src/cmd/text/editing.rs b/crates/engine/src/cmd/text/editing.rs
+index af7db63ee..e6096f656 100644
+--- a/crates/engine/src/cmd/text/editing.rs
++++ b/crates/engine/src/cmd/text/editing.rs
+@@ -41,7 +41,7 @@ pub(super) fn edit(s: &mut Session, p: &Value) -> Result<Value> {
+     }
+     s.select(|_, sel| {
+         sel.shapes = vec![id];
+-        sel.text = Some(TextSel { shape: id, anchor: at, caret: at, cell, notes: false, line_end: None });
++        sel.text = Some(TextSel { shape: id, anchor: at, caret: at, cell, ..Default::default() });
+         sel.cells = None;
+     })?;
+     Ok(json!({"id": id, "at": [at.0, at.1]}))
+@@ -96,7 +96,7 @@ pub(super) fn replace_selection(s: &mut Session, text: &str, props: Option<RunPr
+     edit_text(s, |body, t| {
+         let (a, b) = t.ordered();
+         let at = ed::delete(body, a, b);
+-        let props = props.clone().or_else(|| if a != b { Some(ed::props_at(body, at)) } else { unlinked_at_link_end(body, at) });
++        let props = props.clone().or_else(|| if a != b { Some(ed::props_at(body, at)) } else { typing_props(body, t, at) });
+         let c = ed::insert(body, at, text, props);
+         t.anchor = c;
+         t.caret = c;
+@@ -153,7 +153,7 @@ pub(super) fn promote_rtl_if_needed(para: &mut deckcraft_model::text::Paragraph,
+ 
+ /// Typing right after a hyperlink doesn't extend it (as in PowerPoint): at the end of a linked
+ /// run, the props to type with are the run's without the link. `None` elsewhere.
+-pub(super) fn unlinked_at_link_end(body: &TextBody, at: Pos) -> Option<RunProps> {
++fn unlinked_at_link_end(body: &TextBody, at: Pos) -> Option<RunProps> {
+     let mut props = ed::props_at(body, at);
+     props.link.as_ref()?;
+     let len = body.paragraphs.get(at.0).map_or(0, |p| p.text().chars().count());
+@@ -165,6 +165,12 @@ pub(super) fn unlinked_at_link_end(body: &TextBody, at: Pos) -> Option<RunProps>
+     Some(props)
+ }
+ 
++/// The props to type with at a bare caret when they aren't the ones of the text there: the
++/// formatting chosen for the text typed next, or a link's end.
++pub(super) fn typing_props(body: &TextBody, t: &TextSel, at: Pos) -> Option<RunProps> {
++    t.typing.as_deref().cloned().or_else(|| unlinked_at_link_end(body, at))
++}
++
+ pub(crate) fn paste_body(s: &mut Session, src: &TextBody) -> Result<Value> {
+     let inherited = inherited_aligns_for_edit(s);
+     let pos = edit_text(s, |body, t| {
+@@ -190,7 +196,7 @@ pub(crate) fn insert_field(s: &mut Session, field: &str, text: &str) -> Result<V
+     edit_text(s, move |body, t| {
+         let (a, b) = t.ordered();
+         let at = ed::delete(body, a, b);
+-        let props = ed::props_at(body, at);
++        let props = if a == b { t.typing.as_deref().cloned() } else { None }.unwrap_or_else(|| ed::props_at(body, at));
+         let src = TextBody {
+             paragraphs: vec![deckcraft_model::text::Paragraph {
+                 runs: vec![Run { text: text.clone(), props, kind: RunKind::Field { field: field.clone() } }],
+diff --git a/crates/engine/src/cmd/text/formatting.rs b/crates/engine/src/cmd/text/formatting.rs
+index d7254beae..fdb262406 100644
+--- a/crates/engine/src/cmd/text/formatting.rs
++++ b/crates/engine/src/cmd/text/formatting.rs
+@@ -1,3 +1,4 @@
++use super::editing::typing_props;
+ use super::layout::fit_text_box;
+ use super::{
+     DocState, Hyperlink, Pos, Result, RunProps, SELECT_TEXT_OR_SHAPE, Session, ShapeId, ShapeKind, TextBody, TextSel, Value, bad, body_of, ed,
+@@ -22,6 +23,21 @@ pub(crate) fn format_run_levels(
+     let st = s.doc()?;
+     if let Some(t) = st.selection.text.clone() {
+         let (a, b) = format_range(st, &t);
++        // At a word boundary there is nothing to format: the change is for the text typed next. An
++        // empty paragraph keeps it in its end mark.
++        if a == b
++            && let Some(body) = body_of(st, &t).filter(|body| body.paragraphs.get(a.0).is_some_and(|p| !p.runs.is_empty()))
++        {
++            let mut props = typing_props(body, &t, a).unwrap_or_else(|| ed::props_at(body, a));
++            f(&mut props);
++            s.select(|_, sel| {
++                if let Some(now) = sel.text.as_mut() {
++                    now.line_end = t.line_end;
++                    now.typing = Some(Box::new(props));
++                }
++            })?;
++            return ok();
++        }
+         // Only the levels of the paragraphs the selected range touches.
+         let levels = if a == b { Vec::new() } else { master_levels(st, &t, t.ordered()) };
+         edit_text(s, |body, _| {
+diff --git a/crates/engine/src/cmd/text/ime.rs b/crates/engine/src/cmd/text/ime.rs
+index 16622b490..a0908bca2 100644
+--- a/crates/engine/src/cmd/text/ime.rs
++++ b/crates/engine/src/cmd/text/ime.rs
+@@ -1,4 +1,4 @@
+-use super::editing::unlinked_at_link_end;
++use super::editing::typing_props;
+ use super::layout::{ctx_for, layout_for};
+ use super::{DocState, Paragraph, Result, Session, TextBody, TextSel, Value, bad, body_of, ed, edit_text, json, str_param, xfrm_of};
+ 
+@@ -191,7 +191,7 @@ pub(super) fn compose(s: &mut Session, p: &Value) -> Result<Value> {
+             let (start, props) = edit_text(s, |body, t| {
+                 let (a, b) = t.ordered();
+                 let at = ed::delete(body, a, b);
+-                let props = if a != b { Some(ed::props_at(body, at)) } else { unlinked_at_link_end(body, at) };
++                let props = if a != b { Some(ed::props_at(body, at)) } else { typing_props(body, t, at) };
+                 let c = ed::insert(body, at, &text, props.clone());
+                 t.anchor = c;
+                 t.caret = c;
+@@ -299,6 +299,9 @@ pub(super) fn replace_marked(s: &mut Session, from: super::Pos, to: super::Pos,
+             return Err(bad("text.replaceRange", "the range does not match the composition"));
+         }
+     } else if let Some(t) = s.doc_mut()?.selection.text.as_mut() {
++        if (t.anchor, t.caret) != (from, to) {
++            t.typing = None;
++        }
+         t.anchor = from;
+         t.caret = to;
+         t.line_end = None;
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+index 0e66abf93..4c5f42c40 100644
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -85,6 +85,9 @@ pub struct TextSel {
+     /// start of the next line. Ignored once the caret moves anywhere else.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub line_end: Option<(usize, usize)>,
++    /// Formatting chosen with nothing selected, for the text typed next. Gone once the caret moves.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub typing: Option<Box<model::text::RunProps>>,
+ }
+ 
+ impl TextSel {
+@@ -926,9 +929,11 @@ impl Session {
+     pub fn select(&mut self, f: impl FnOnce(&Presentation, &mut Selection)) -> Result<()> {
+         let st = self.doc_mut()?;
+         let doc = st.doc.clone();
+-        // A caret placed anywhere starts downstream; only End puts it back at a line's end.
++        // A caret placed anywhere starts downstream; only End puts it back at a line's end. It also
++        // types in the formatting of the text there.
+         if let Some(t) = st.selection.text.as_mut() {
+             t.line_end = None;
++            t.typing = None;
+         }
+         let owner = |sel: &Selection| sel.text.as_ref().map(|t| (sel.slide, sel.target, t.shape, t.cell, t.notes));
+         let before = owner(&st.selection);
+@@ -1076,6 +1081,8 @@ mod soak_tests;
+ mod tests;
+ #[cfg(test)]
+ mod tests_keys;
++#[cfg(test)]
++mod tests_typing_format;
+ 
+ /// The kind of atomic replacement in the current edited text body.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+diff --git a/crates/engine/src/tests.rs b/crates/engine/src/tests.rs
+index fb8997a0d..145b06568 100644
+--- a/crates/engine/src/tests.rs
++++ b/crates/engine/src/tests.rs
+@@ -9060,7 +9060,7 @@ fn master_body_placeholder_format_keeps_per_level_formatting() {
+         |s: &Session, l: u8| s.doc().unwrap().doc.masters[0].shapes[body_idx].text.as_ref().unwrap().list_style.level(l).cloned().unwrap_or_default();
+     // Bolding the level-2 paragraph reaches level 2 only.
+     s.doc_mut().unwrap().selection.shapes = vec![id];
+-    s.doc_mut().unwrap().selection.text = Some(TextSel { shape: id, anchor: (1, 0), caret: (1, 4), cell: None, notes: false, line_end: None });
++    s.doc_mut().unwrap().selection.text = Some(TextSel { shape: id, anchor: (1, 0), caret: (1, 4), ..Default::default() });
+     s.execute("format.bold", &json!({"on": true})).unwrap();
+     assert_eq!(level(&s, 1).run.bold, Some(true));
+     for l in [0, 2, 3, 8] {
+diff --git a/crates/engine/src/tests_typing_format.rs b/crates/engine/src/tests_typing_format.rs
+new file mode 100644
+index 000000000..24ac33eb3
+--- /dev/null
++++ b/crates/engine/src/tests_typing_format.rs
+@@ -0,0 +1,142 @@
++//! Formatting chosen with a bare caret at a word boundary applies to the text typed next.
++use serde_json::{Value, json};
++
++use crate::{Session, tools::Mods};
++
++/// A text box reading "one two", with the caret at `at`.
++fn editing(at: usize) -> Session {
++    let mut s = Session::with_new();
++    s.execute("insert.textBox", &json!({"rect": [100, 100, 400, 60], "text": "one two"})).unwrap();
++    let id = s.doc().unwrap().selection.shapes[0];
++    s.execute("text.edit", &json!({"id": id, "at": [0, at]})).unwrap();
++    s
++}
++
++fn run(s: &mut Session, id: &str, p: Value) {
++    s.execute(id, &p).unwrap();
++}
++
++/// Each run's text, and whether it is bold.
++fn runs(s: &Session) -> Vec<(String, bool)> {
++    let st = s.doc().unwrap();
++    let body = st.shape(st.selection.shapes[0]).unwrap().text.as_ref().unwrap();
++    body.paragraphs.iter().flat_map(|p| &p.runs).map(|r| (r.text.clone(), r.props.bold == Some(true))).collect()
++}
++
++fn state(s: &mut Session, key: &str) -> Value {
++    s.execute("format.state", &json!({})).unwrap()[key].clone()
++}
++
++fn bold(text: &str) -> (String, bool) {
++    (text.into(), true)
++}
++
++fn plain(text: &str) -> (String, bool) {
++    (text.into(), false)
++}
++
++#[test]
++fn bold_at_a_word_boundary_is_for_the_text_typed_next() {
++    for (at, before, after) in [(0, "", "one two"), (3, "one", " two"), (4, "one ", "two"), (7, "one two", "")] {
++        let mut s = editing(at);
++        let steps = s.doc().unwrap().history.undo.len();
++        s.key("b", Mods { cmd: true, ..Default::default() }).unwrap();
++        assert_eq!(state(&mut s, "bold"), true, "at {at}");
++        assert_eq!(runs(&s), [plain("one two")], "the text there keeps its formatting");
++        assert_eq!(s.doc().unwrap().history.undo.len(), steps, "nothing to undo yet");
++        for c in ["x", "y"] {
++            s.type_text(c).unwrap();
++        }
++        let expected: Vec<_> = [plain(before), bold("xy"), plain(after)].into_iter().filter(|r| !r.0.is_empty()).collect();
++        assert_eq!(runs(&s), expected, "at {at}");
++        // Pressed again, the text goes on as it was, unless the caret is now inside a word.
++        if after.starts_with('t') || before.is_empty() {
++            continue;
++        }
++        run(&mut s, "format.bold", json!({}));
++        assert_eq!(state(&mut s, "bold"), false);
++        s.type_text("z").unwrap();
++        let text: String = runs(&s).iter().filter(|r| r.1).map(|r| r.0.as_str()).collect();
++        assert_eq!(text, "xy", "at {at}");
++    }
++}
++
++#[test]
++fn a_caret_inside_a_word_still_formats_the_word() {
++    let mut s = editing(1);
++    run(&mut s, "format.bold", json!({}));
++    assert_eq!(runs(&s), [bold("one"), plain(" two")]);
++}
++
++#[test]
++fn every_choice_made_at_the_caret_adds_up() {
++    let mut s = editing(7);
++    run(&mut s, "format.bold", json!({}));
++    run(&mut s, "format.italic", json!({}));
++    run(&mut s, "format.underline", json!({}));
++    run(&mut s, "format.size", json!({"size": 40}));
++    run(&mut s, "format.grow", json!({}));
++    run(&mut s, "format.font", json!({"family": "Lato"}));
++    run(&mut s, "format.color", json!({"color": "#FF0000"}));
++    assert_eq!((state(&mut s, "italic"), state(&mut s, "size"), state(&mut s, "fontRef")), (json!(true), json!(44.0), json!("Lato")));
++    s.type_text("x").unwrap();
++    let st = s.doc().unwrap();
++    let runs = &st.shape(st.selection.shapes[0]).unwrap().text.as_ref().unwrap().paragraphs[0].runs;
++    let typed = &runs.last().unwrap().props;
++    assert_eq!((runs.len(), typed.bold, typed.italic, typed.underline.as_deref()), (2, Some(true), Some(true), Some("sng")));
++    assert_eq!((typed.size, typed.font.as_deref(), typed.fill.is_some()), (Some(44.0), Some("Lato"), true));
++    assert_ne!(runs[0].props.fill, typed.fill);
++}
++
++#[test]
++fn moving_the_caret_forgets_the_choice() {
++    let mut s = editing(3);
++    run(&mut s, "format.bold", json!({}));
++    run(&mut s, "text.move", json!({"to": "right"}));
++    run(&mut s, "text.move", json!({"to": "left"}));
++    assert_eq!(state(&mut s, "bold"), false);
++    s.type_text("x").unwrap();
++    assert_eq!(runs(&s), [plain("onex two")]);
++}
++
++#[test]
++fn undo_takes_back_the_text_and_keeps_the_choice() {
++    let mut s = editing(7);
++    run(&mut s, "format.bold", json!({}));
++    s.type_text("x").unwrap();
++    run(&mut s, "edit.undo", json!({}));
++    assert_eq!(runs(&s), [plain("one two")]);
++    s.type_text("y").unwrap();
++    assert_eq!(runs(&s), [plain("one two"), bold("y")]);
++    run(&mut s, "edit.undo", json!({}));
++    run(&mut s, "edit.redo", json!({}));
++    assert_eq!(runs(&s), [plain("one two"), bold("y")]);
++}
++
++#[test]
++fn a_new_paragraph_and_an_input_method_take_it_too() {
++    let mut s = editing(7);
++    run(&mut s, "format.bold", json!({}));
++    s.type_text("\n").unwrap();
++    s.type_text("x").unwrap();
++    assert_eq!(runs(&s), [plain("one two"), bold("x")]);
++
++    let mut s = editing(7);
++    run(&mut s, "format.bold", json!({}));
++    s.compose_text("k", None).unwrap();
++    s.compose_text("か", None).unwrap();
++    s.commit_text("か").unwrap();
++    assert_eq!(runs(&s), [plain("one two"), bold("か")]);
++}
++
++#[test]
++fn a_corrected_word_keeps_its_formatting() {
++    let mut s = editing(7);
++    s.prefs.autocorrect = true;
++    s.type_text(" ").unwrap();
++    run(&mut s, "format.bold", json!({}));
++    for c in ["t", "e", "h", " "] {
++        s.type_text(c).unwrap();
++    }
++    assert_eq!(runs(&s), [plain("one two "), bold("the ")]);
++}
+diff --git a/crates/ui-egui/src/canvas/find/tests.rs b/crates/ui-egui/src/canvas/find/tests.rs
+index 64ceaaaf5..7929f32cc 100644
+--- a/crates/ui-egui/src/canvas/find/tests.rs
++++ b/crates/ui-egui/src/canvas/find/tests.rs
+@@ -102,7 +102,7 @@ fn find_uses_wrapped_geometry_and_abstains_for_displayed_fields() {
+     let mut body = TextBody::from_text("Juniper Juniper Juniper");
+     body.body.wrap = Some(true);
+     slide.shapes.push(Shape { id, xfrm: Some(Xfrm { w: 85.0, h: 180.0, ..Default::default() }), text: Some(body), ..Default::default() });
+-    let mut target = deckcraft_engine::TextSel { shape: id, anchor: (0, 0), caret: (0, 23), cell: None, notes: false, line_end: None };
++    let mut target = deckcraft_engine::TextSel { shape: id, anchor: (0, 0), caret: (0, 23), ..Default::default() };
+     let (layout, _) = super::find_frame(state, &target).unwrap();
+     let rects = layout.selection_rects(Pos { para: 0, ch: 0 }, Pos { para: 0, ch: 23 });
+     assert!(rects.len() > 1 && rects.last().unwrap().y0 > rects[0].y0);
+diff --git a/crates/ui-egui/src/dialogs/find.rs b/crates/ui-egui/src/dialogs/find.rs
+index d8fea2cb9..f5c12df19 100644
+--- a/crates/ui-egui/src/dialogs/find.rs
++++ b/crates/ui-egui/src/dialogs/find.rs
+@@ -43,8 +43,7 @@ impl Highlight {
+             anchor: (para, number("start")?),
+             caret: (para, number("end")?),
+             cell,
+-            notes: false,
+-            line_end: None,
++            ..Default::default()
+         };
+         Some(Self { target, slide, generation: session.active_generation(), revision: state.revision, query: query.into(), options })
+     }

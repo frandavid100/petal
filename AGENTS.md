@@ -13,6 +13,7 @@
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - Espacio, bordes, estilos y sombra con archivos reales: `PETAL_LOOKS=<carpeta> cargo test looks_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
+- Tras las betas van `0.1.0-rc.N`, `0.1.0` y sus correcciones, `0.1.N`. La candidata se publica como una beta. Para la final, `packaging/versions.py`, que pasa en la CI, dice lo que falte: su entrada en la ficha con `type="stable"`, las anteriores como `0.1.0~rc.1` (AppStream toma `0.1.0-rc.1` por más nueva que `0.1.0`), y quitar que Petal es una beta. La que se publica va siempre igual que su etiqueta. FlatPark tiene su propia lista: cuando le llegue la 0.1.0, hay que proponer allí el mismo cambio.
 - Los Flatpak salen siempre para x86_64 y ARM (`aarch64`), probados los dos, y sobre una versión de GNOME con soporte: la misma en GitHub (`packaging/build-bundle.sh`) y en FlatPark. Es la política de Leaf, Stem y Petal. En las propuestas la CI solo compila x86_64; `main` compila los dos, y para probar ARM en tu rama se lanza `build.yml` a mano.
 - Windows y Mac: versiones ocasionales y experimentales, como en Leaf. `windows-mac.yml` compila, empaqueta y prueba (a mano; también en tu rama si tocas los paquetes, `check.rs`, `platform.rs` o `updates.rs`, una vez y al acabar); `publish-windows-mac.yml` publica una ejecución a mano de `main` que haya pasado. Si se repite para la misma versión, sube `SEQUENCE` en `packaging/package.py`.
 - Microsoft Store: `packaging/microsoft-store` envuelve el paquete de Windows y `microsoft-store.yml` lo prueba; la ficha y los pasos, en `docs/MICROSOFT_STORE.md`. Si Petal empieza a guardar o enviar algo más, actualiza `docs/PRIVACY.md`.
@@ -20,6 +21,7 @@
 | Archivo | Qué hace |
 | --- | --- |
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
+| `steady.rs` | Evita los cierres de libadwaita al arrastrar pestañas |
 | `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara. Lo que Petal hace sin el motor (recorte, tamaño, pie, enlaces, vídeo, tablas, sombra) está en `own_edit`: añade ahí lo nuevo |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
 | `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
