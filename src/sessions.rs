@@ -18,7 +18,9 @@ use std::{
 
 use deckcraft_engine::{
     cmd::file,
-    model::{PhType, Presentation, ShapeId, ShapeKind, walk},
+    model::{
+        PhType, Presentation, ShapeId, ShapeKind, Slide, anim::TextBuild, text::RunKind, walk,
+    },
     render::Image,
 };
 use serde_json::{Value, json};
@@ -264,13 +266,16 @@ fn words(doc: &Presentation) -> Vec<String> {
     let of = |slide: &Arc<deckcraft_engine::model::Slide>| {
         let mut all = vec![];
         walk(&slide.shapes, &mut |shape, _| {
+            // Un número o una fecha se escriben al guardar con su valor de ese momento.
+            let mut body = shape.text.clone();
+            let runs = body.iter_mut().flat_map(|b| &mut b.paragraphs);
+            for run in runs.flat_map(|p| &mut p.runs) {
+                if let RunKind::Field { field } = &run.kind {
+                    run.text = field.clone();
+                }
+            }
             // Una imagen puede tener un texto vacío, que no se guarda ni se ve.
-            if let Some(text) = shape
-                .text
-                .as_ref()
-                .map(|t| t.text())
-                .filter(|t| !t.is_empty())
-            {
+            if let Some(text) = body.as_ref().map(|t| t.text()).filter(|t| !t.is_empty()) {
                 all.push(text);
             }
             if let ShapeKind::Table(table) = &shape.kind {
@@ -279,7 +284,18 @@ fn words(doc: &Presentation) -> Vec<String> {
         });
         all.push(slide.notes_text());
         all.extend(slide.comments.iter().map(|c| c.text.clone()));
-        all.push(format!("{} animaciones", slide.animations.len()));
+        // Una animación por párrafos es una por cada párrafo con texto en el archivo, y así se vuelve a leer.
+        let parts = slide.animations.iter().map(|a| match a.text_build {
+            TextBuild::ByParagraph if a.paragraph.is_none() => {
+                let text = slide.shape(a.shape).and_then(|s| s.text.as_ref());
+                text.map_or(0, |t| {
+                    let full = t.paragraphs.iter().filter(|p| !p.text().is_empty());
+                    full.count()
+                })
+            }
+            _ => 1,
+        });
+        all.push(format!("{} animaciones", parts.sum::<usize>()));
         all.join("|")
     };
     doc.slides.iter().map(of).collect()
@@ -310,9 +326,21 @@ fn different(a: &Image, b: &Image) -> usize {
         .count()
 }
 
+/// Si algo de la diapositiva lleva a otra que se ha borrado: al guardar se quita ese enlace.
+fn leads_nowhere(doc: &Presentation, slide: &Slide) -> bool {
+    let all = format!("{slide:?}");
+    let mut ids = all.split("SlideId(").skip(1);
+    ids.any(|rest| {
+        let id = rest.split(')').next().and_then(|id| id.parse::<u32>().ok());
+        id.is_some_and(|id| doc.slides.iter().all(|s| s.id.0 != id))
+    })
+}
+
 type Notes = BTreeMap<String, usize>;
 
 fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
+    // Lo copiado de otra presentación no se pega con esta orden: lo hace `bring.rs`.
+    engine::session(|s| s.clipboard = Default::default());
     let trace = std::env::var("PETAL_TRACE").is_ok();
     let mut dice = Dice(seed | 1);
     let mut note = |what: &str, more: String| {
@@ -344,12 +372,19 @@ fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
         let first = doc(uid);
         // Cada paso de deshacer, con la presentación que tiene que devolver.
         let mut steps: Vec<(Arc<Presentation>, String)> = vec![];
+        // Con presentaciones grandes, el motor olvida los pasos más antiguos.
+        let mut forgotten = false;
         for _ in 0..EDITS {
             let before = doc(uid);
             let depth = engine::read(uid, |d| d.history.undo.len()).unwrap();
             let done = edit(uid, &mut dice);
             let after = doc(uid);
-            let grown = engine::read(uid, |d| d.history.undo.len()).unwrap();
+            let (grown, added) = engine::read(uid, |d| {
+                let last = d.history.undo.last();
+                let added = last.is_some_and(|step| Arc::ptr_eq(&step.doc, &before));
+                (d.history.undo.len(), added)
+            })
+            .unwrap();
             if trace {
                 println!("{done:?} {depth}->{grown}");
                 let i = engine::read(uid, |d| d.selection.slide).unwrap();
@@ -385,12 +420,16 @@ fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
             let what = done.unwrap_or("rechazada".into());
             if !Arc::ptr_eq(&before, &after) && *before != *after {
                 note("cambios", String::new());
-                if grown == depth && depth < 100 {
+                if grown == depth && !added {
                     note("MAL cambio sin paso de deshacer", what.clone());
                 }
             }
-            if grown > depth {
+            if grown > depth || added {
                 steps.push((before, what));
+            }
+            if steps.len() > grown {
+                steps.drain(..steps.len() - grown);
+                forgotten = true;
             }
             for problem in after.validate() {
                 note("MAL presentación no válida", format!("{problem:?}"));
@@ -405,7 +444,7 @@ fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
                 break;
             }
         }
-        if count < 100 && *doc(uid) != *first {
+        if !forgotten && *doc(uid) != *first {
             note("MAL deshacer todo", format!("ronda {round}"));
         }
         for _ in 0..count {
@@ -444,7 +483,7 @@ fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
             .slides
             .iter()
             .enumerate()
-            .filter(|(_, s)| !old.contains(&Arc::as_ptr(s)));
+            .filter(|(_, s)| !old.contains(&Arc::as_ptr(s)) && !leads_nowhere(&last, s));
         for (i, _) in touched.take(8).filter(|(i, _)| *i < back.slides.len()) {
             let (a, b) = (
                 drawing::thumbnail(&last, i, 240.0),

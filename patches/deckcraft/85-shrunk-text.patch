@@ -1,0 +1,49 @@
+diff --git a/crates/engine/src/tests.rs b/crates/engine/src/tests.rs
+index 8b148aa80..9e81d0868 100644
+--- a/crates/engine/src/tests.rs
++++ b/crates/engine/src/tests.rs
+@@ -414,6 +414,27 @@ fn editing_shrink_text_stores_the_layout_scale() {
+     assert!(font_scale.is_some_and(|v| v < 1.0), "redo brings the stored fit back: {font_scale:?}");
+ }
+ 
++/// The fitted size is one the file can hold: reopening draws the text at that same size, not at a
++/// rounded one that may break its lines elsewhere.
++#[test]
++fn shrunk_text_keeps_its_size_when_reopened() {
++    let sizes = |s: &mut Session| {
++        let doc = s.doc().unwrap().doc.clone();
++        doc.slides[0].shapes.iter().filter_map(|sh| sh.text.as_ref()?.body.autofit).collect::<Vec<_>>()
++    };
++    let mut s = session();
++    for lines in 8..14 {
++        let r = s.execute("shape.insert", &json!({"preset": "rect", "rect": [80.0, 80.0, 200.0, 60.0]})).unwrap();
++        s.execute("format.autofit", &json!({"mode": "shrink"})).unwrap();
++        let text = (0..lines).map(|i| format!("Line {i}")).collect::<Vec<_>>().join("\n");
++        s.execute("text.set", &json!({"id": r["id"], "text": text})).unwrap();
++    }
++    let before = sizes(&mut s);
++    let data = s.execute("file.saveBytes", &json!({"format": "pptx"})).unwrap()["data"].clone();
++    s.execute("file.openBytes", &json!({"name": "shrunk.pptx", "data": data})).unwrap();
++    assert_eq!(sizes(&mut s), before);
++}
++
+ /// A text box whose file sets no autofit keeps its size when typed in, and the save adds no
+ /// setting; one with "resize shape to fit text", which a new text box has, still fits (#3349).
+ #[test]
+diff --git a/crates/text/src/layout.rs b/crates/text/src/layout.rs
+index 77ed01b7a..51f610b7a 100644
+--- a/crates/text/src/layout.rs
++++ b/crates/text/src/layout.rs
+@@ -95,8 +95,11 @@ pub fn layout(ctx: &Ctx, shape: &Shape, body: &TextBody, opts: &Opts) -> TextLay
+         let (mut lo, mut hi) = (0.1_f64, scale0);
+         let mut best = Some(smallest);
+         for _ in 0..12 {
+-            let mid = (lo + hi) / 2.0;
++            // Only sizes a file can hold, in thousandths of a percent: a size rounded up on saving
++            // would no longer fit, and the text would break its lines elsewhere on reopening.
++            let mid = ((lo + hi) / 2.0 * 100_000.0).floor() / 100_000.0;
+             let red: f64 = ((1.0 - mid) * 0.8_f64).min(0.2).max(reduce0);
++            let red = (red * 100_000.0).round() / 100_000.0;
+             let t = layout_scaled(ctx, shape, body, &bp, opts, mid, red);
+             if t.overflow {
+                 hi = mid;
