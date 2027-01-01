@@ -1,0 +1,781 @@
+diff --git a/crates/fonts/src/bitmap.rs b/crates/fonts/src/bitmap.rs
+new file mode 100644
+index 00000000..1ef167a6
+--- /dev/null
++++ b/crates/fonts/src/bitmap.rs
+@@ -0,0 +1,403 @@
++//! Emoji fonts made of pictures (`CBDT`, as Noto Color Emoji on most Linux systems, and `sbix`, as
++//! Apple Color Emoji). The font catalogue leaves out fonts without outlines, and these are large
++//! (10 to 190 MB), so only their small tables are kept in memory: a glyph's picture is read from
++//! the file when it is drawn.
++
++use std::fs::File;
++use std::io::{Read, Seek, SeekFrom};
++use std::path::{Path, PathBuf};
++use std::sync::{Mutex, PoisonError};
++
++use skrifa::raw::tables::bitmap::BitmapMetrics;
++use skrifa::raw::tables::cblc::Cblc;
++use skrifa::raw::{FontData, FontRead};
++use skrifa::{GlyphId, MetadataProvider};
++
++/// Most bytes of tables kept in memory for one font, and of one glyph's picture.
++const MAX_TABLES: u64 = 32 << 20;
++const MAX_PICTURE: usize = 4 << 20;
++/// Folders deep, and entries, looked at for emoji fonts in each font folder.
++const MAX_DEPTH: usize = 6;
++const MAX_ENTRIES: usize = 20_000;
++
++/// The picture of a glyph, and where it goes from the glyph's origin (ems, y up).
++#[derive(Clone, Debug, PartialEq)]
++pub struct GlyphPicture {
++    pub png: Vec<u8>,
++    /// Pixels of the picture per em.
++    pub per_em: f64,
++    pub left: f64,
++    pub edge: Edge,
++}
++
++/// The side of the picture whose height is known, and that height.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum Edge {
++    Top(f64),
++    Bottom(f64),
++}
++
++/// The pictures of a font, in several sizes, left in its file.
++pub(crate) struct Pictures {
++    file: Mutex<File>,
++    sizes: Sizes,
++}
++
++enum Sizes {
++    Cbdt {
++        cblc: Vec<u8>,
++        at: u64,
++    },
++    /// Where each size is in the file, with its pixels per em.
++    Sbix {
++        sizes: Vec<(u64, f64)>,
++        glyphs: u32,
++        apple: bool,
++    },
++}
++
++struct Table {
++    tag: [u8; 4],
++    at: u64,
++    len: u64,
++}
++
++fn read_at(file: &mut File, at: u64, len: usize) -> Option<Vec<u8>> {
++    file.seek(SeekFrom::Start(at)).ok()?;
++    let mut bytes = vec![0; len];
++    file.read_exact(&mut bytes).ok()?;
++    Some(bytes)
++}
++
++fn be16(bytes: &[u8], at: usize) -> Option<u16> {
++    Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
++}
++
++fn be32(bytes: &[u8], at: usize) -> Option<u32> {
++    Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
++}
++
++/// The first face of `path` without its pictures, as a font file of its own, and its pictures.
++/// `None` when it has none, or has colour outlines, which are better.
++pub(crate) fn open(path: &Path) -> Option<(Vec<u8>, Pictures)> {
++    let mut file = File::open(path).ok()?;
++    let mut start = read_at(&mut file, 0, 16)?;
++    let mut base = 0;
++    if start.starts_with(b"ttcf") {
++        base = u64::from(be32(&start, 12)?);
++        start = read_at(&mut file, base, 12)?;
++    }
++    let count = usize::from(be16(&start, 4)?);
++    let list = read_at(&mut file, base + 12, count * 16)?;
++    let tables: Vec<Table> = list
++        .as_chunks::<16>()
++        .0
++        .iter()
++        .filter_map(|r| Some(Table { tag: r.get(..4)?.try_into().ok()?, at: u64::from(be32(r, 8)?), len: u64::from(be32(r, 12)?) }))
++        .collect();
++    let find = |tag: &[u8; 4]| tables.iter().find(|t| &t.tag == tag);
++    if find(b"COLR").is_some() {
++        return None;
++    }
++    let sbix = find(b"sbix");
++    let cbdt = find(b"CBDT").filter(|_| sbix.is_none());
++    let picture = sbix.or(cbdt)?;
++    let kept: Vec<&Table> = tables.iter().filter(|t| !matches!(&t.tag, b"CBDT" | b"sbix")).collect();
++    if kept.iter().map(|t| t.len).sum::<u64>() > MAX_TABLES {
++        return None;
++    }
++    let small = without_pictures(&mut file, &start, &kept)?;
++    let sizes = match cbdt {
++        Some(_) => {
++            let index = find(b"CBLC").filter(|t| t.len <= MAX_TABLES)?;
++            Sizes::Cbdt { cblc: read_at(&mut file, index.at, usize::try_from(index.len).ok()?)?, at: picture.at }
++        }
++        None => sbix_sizes(&mut file, picture, &small)?,
++    };
++    Some((small, Pictures { file: Mutex::new(file), sizes }))
++}
++
++fn without_pictures(file: &mut File, start: &[u8], tables: &[&Table]) -> Option<Vec<u8>> {
++    let mut font = start.get(..4)?.to_vec();
++    font.extend(u16::try_from(tables.len()).ok()?.to_be_bytes());
++    font.extend([0; 6]);
++    let mut at = 12 + tables.len() * 16;
++    let mut body = Vec::new();
++    for t in tables {
++        let bytes = read_at(file, t.at, usize::try_from(t.len).ok()?)?;
++        font.extend(t.tag);
++        font.extend([0; 4]);
++        font.extend(u32::try_from(at).ok()?.to_be_bytes());
++        font.extend(u32::try_from(bytes.len()).ok()?.to_be_bytes());
++        body.extend_from_slice(&bytes);
++        body.resize(body.len().next_multiple_of(4), 0);
++        at = 12 + tables.len() * 16 + body.len();
++    }
++    font.append(&mut body);
++    Some(font)
++}
++
++fn sbix_sizes(file: &mut File, table: &Table, font: &[u8]) -> Option<Sizes> {
++    let font = skrifa::FontRef::new(font).ok()?;
++    let glyphs = font.glyph_metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default()).glyph_count();
++    let count = be32(&read_at(file, table.at, 8)?, 4)?.min(64) as usize;
++    let offsets = read_at(file, table.at + 8, count * 4)?;
++    let sizes = (0..count)
++        .filter_map(|i| {
++            let at = table.at + u64::from(be32(&offsets, i * 4)?);
++            let per_em = f64::from(be16(&read_at(file, at, 4)?, 0)?);
++            (per_em > 0.0).then_some((at, per_em))
++        })
++        .collect();
++    let family = font.localized_strings(skrifa::string::StringId::FAMILY_NAME).english_or_first().map(|s| s.to_string());
++    Some(Sizes::Sbix { sizes, glyphs, apple: family.is_some_and(|f| f.contains("Apple Color Emoji")) })
++}
++
++/// The sizes, the best for `per_em` pixels first: the next larger, else the largest.
++fn best_first<T>(mut sizes: Vec<(f64, T)>, per_em: f64) -> Vec<(f64, T)> {
++    sizes.sort_by(|a, b| {
++        let enough = |v: f64| v >= per_em;
++        enough(b.0).cmp(&enough(a.0)).then(if enough(a.0) { a.0.total_cmp(&b.0) } else { b.0.total_cmp(&a.0) })
++    });
++    sizes
++}
++
++impl Pictures {
++    /// The picture of `gid` in the best size to draw it at `per_em` pixels per em.
++    pub(crate) fn get(&self, font: &skrifa::FontRef<'_>, gid: u32, per_em: f64) -> Option<GlyphPicture> {
++        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
++        match &self.sizes {
++            Sizes::Cbdt { cblc, at } => cbdt_picture(&mut file, cblc, *at, gid, per_em),
++            Sizes::Sbix { sizes, glyphs, apple } => {
++                if gid >= *glyphs {
++                    return None;
++                }
++                let sizes = sizes.iter().map(|(at, size)| (*size, *at)).collect();
++                best_first(sizes, per_em).into_iter().find_map(|(size, at)| sbix_picture(&mut file, font, (at, size), gid, *apple))
++            }
++        }
++    }
++}
++
++fn cbdt_picture(file: &mut File, cblc: &[u8], at: u64, gid: u32, per_em: f64) -> Option<GlyphPicture> {
++    let table = Cblc::read(FontData::new(cblc)).ok()?;
++    let sizes = table.bitmap_sizes().iter().map(|s| (f64::from(s.ppem_y()), s)).filter(|s| s.0 > 0.0).collect();
++    best_first(sizes, per_em).into_iter().find_map(|(size, strike)| {
++        let place = strike.location(table.offset_data(), GlyphId::new(gid)).ok()?;
++        if place.data_size == 0 || place.data_size > MAX_PICTURE {
++            return None;
++        }
++        let data = read_at(file, at + place.data_offset as u64, place.data_size)?;
++        // Formats 17 to 19: short, long or no measurements, then a PNG with its length.
++        let signed = |i: usize| data.get(i).map(|b| f64::from(i8::from_be_bytes([*b])));
++        let (left, top, head) = match place.format {
++            17 => (signed(2)?, signed(3)?, 5),
++            18 => (signed(2)?, signed(3)?, 8),
++            19 => {
++                let m = BitmapMetrics::Big(place.metrics?);
++                let BitmapMetrics::Big(m) = m else { return None };
++                (f64::from(m.hori_bearing_x()), f64::from(m.hori_bearing_y()), 0)
++            }
++            _ => return None,
++        };
++        let len = be32(&data, head)? as usize;
++        let png = data.get(head + 4..(head + 4).checked_add(len)?)?.to_vec();
++        Some(GlyphPicture { png, per_em: size, left: left / size, edge: Edge::Top(top / size) })
++    })
++}
++
++fn sbix_picture(file: &mut File, font: &skrifa::FontRef<'_>, (at, size): (u64, f64), gid: u32, apple: bool) -> Option<GlyphPicture> {
++    let mut from = gid;
++    // A glyph can be the same as another one.
++    for _ in 0..4 {
++        let place = read_at(file, at + 4 + u64::from(from) * 4, 8)?;
++        let (start, end) = (be32(&place, 0)?, be32(&place, 4)?);
++        let len = usize::try_from(end.checked_sub(start)?).ok().filter(|n| (8..MAX_PICTURE).contains(n))?;
++        let data = read_at(file, at + u64::from(start), len)?;
++        match data.get(4..8)? {
++            b"dupe" => from = u32::from(be16(&data, 8)?),
++            b"png " => {
++                let metrics = font.glyph_metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default());
++                let em = f64::from(font.metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default()).units_per_em.max(1));
++                let id = GlyphId::new(gid);
++                let side = f64::from(metrics.left_side_bearing(id).unwrap_or_default());
++                let bottom = f64::from(metrics.bounds(id).unwrap_or_default().y_min);
++                // CoreText sets Apple's own font this much lower.
++                let bottom = if apple && bottom == 0.0 { -100.0 } else { bottom };
++                let signed = |i: usize| be16(&data, i).map(|v| f64::from(v.cast_signed()));
++                return Some(GlyphPicture {
++                    left: side / em + signed(0)? / size,
++                    edge: Edge::Bottom(bottom / em + signed(2)? / size),
++                    png: data.get(8..)?.to_vec(),
++                    per_em: size,
++                });
++            }
++            _ => return None,
++        }
++    }
++    None
++}
++
++/// The installed font files named as emoji fonts, Noto's and Apple's first.
++pub(crate) fn emoji_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
++    let mut found = Vec::new();
++    for dir in dirs {
++        let mut left = MAX_ENTRIES;
++        look_in(dir, MAX_DEPTH, &mut left, &mut found);
++    }
++    let rank = |p: &PathBuf| {
++        let name = p.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase().replace(' ', "");
++        !(name.starts_with("notocoloremoji") || name.starts_with("applecoloremoji"))
++    };
++    found.sort_by_key(|p| (rank(p), p.clone()));
++    found.dedup();
++    found
++}
++
++fn look_in(dir: &Path, depth: usize, left: &mut usize, found: &mut Vec<PathBuf>) {
++    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
++        if *left == 0 {
++            return;
++        }
++        *left -= 1;
++        let path = entry.path();
++        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
++        if path.is_dir() {
++            if depth > 0 {
++                look_in(&path, depth - 1, left, found);
++            }
++        } else if name.contains("emoji") && [".ttf", ".otf", ".ttc"].iter().any(|e| name.ends_with(e)) {
++            found.push(path);
++        }
++    }
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used)]
++mod tests {
++    use super::*;
++    use crate::FontDb;
++
++    /// The colour test font with `tables` instead of its own colour tables, in a file.
++    fn font_file(name: &str, tables: &[(&[u8; 4], Vec<u8>)]) -> PathBuf {
++        let font = include_bytes!("../../render/tests/fixtures/colr-squares.ttf");
++        let count = usize::from(be16(font, 4).unwrap());
++        let mut all: Vec<([u8; 4], Vec<u8>)> = (0..count)
++            .map(|i| {
++                let r = &font[12 + i * 16..28 + i * 16];
++                let at = be32(r, 8).unwrap() as usize;
++                (r[..4].try_into().unwrap(), font[at..at + be32(r, 12).unwrap() as usize].to_vec())
++            })
++            .filter(|(tag, _)| !matches!(tag, b"COLR" | b"CPAL"))
++            .collect();
++        all.extend(tables.iter().map(|(tag, bytes)| (**tag, bytes.clone())));
++        all.sort_by_key(|t| t.0);
++        let mut out = font[..4].to_vec();
++        out.extend(u16::try_from(all.len()).unwrap().to_be_bytes());
++        out.extend([0; 6]);
++        let mut at = 12 + all.len() * 16;
++        for (tag, bytes) in &all {
++            out.extend(tag);
++            out.extend([0; 4]);
++            out.extend(u32::try_from(at).unwrap().to_be_bytes());
++            out.extend(u32::try_from(bytes.len()).unwrap().to_be_bytes());
++            at += bytes.len().next_multiple_of(4);
++        }
++        for (_, mut bytes) in all {
++            bytes.resize(bytes.len().next_multiple_of(4), 0);
++            out.append(&mut bytes);
++        }
++        let dir = std::env::temp_dir().join(format!("deckcraft-emoji-{}-{name}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let path = dir.join("Test Emoji.ttf");
++        std::fs::write(&path, out).unwrap();
++        path
++    }
++
++    fn words(values: &[u32]) -> Vec<u8> {
++        values.iter().flat_map(|v| v.to_be_bytes()).collect()
++    }
++
++    fn load(path: &Path) -> (FontDb, std::sync::Arc<crate::FontFace>) {
++        let db = FontDb::with_font_dirs(Vec::new());
++        assert!(!db.load_pictures(path, 'a'), "it has no such character");
++        assert!(db.load_pictures(path, '\u{E000}'));
++        let face = db.color_face_for('\u{E000}', &['\u{E000}']).unwrap();
++        (db, face)
++    }
++
++    #[test]
++    fn cbdt_pictures_are_read_from_the_file() {
++        // Glyph 2, in one size of 100 pixels per em.
++        let mut cblc = words(&[0x0003_0000, 1, 56, 24, 1, 0]);
++        cblc.extend([0; 24]);
++        cblc.extend([0, 2, 0, 2, 100, 100, 32, 1]);
++        cblc.extend([0, 2, 0, 2, 0, 0, 0, 8]);
++        cblc.extend([0, 1, 0, 17]);
++        cblc.extend(words(&[4, 0, 9 + 7]));
++        let mut cbdt = words(&[0x0003_0000]);
++        cbdt.extend([120, 130, 0xFE, 95, 125]);
++        cbdt.extend(words(&[7]));
++        cbdt.extend(b"picture");
++        let path = font_file("cbdt", &[(b"CBLC", cblc), (b"CBDT", cbdt)]);
++        let (db, face) = load(&path);
++        assert!(face.is_color());
++        assert!(face.data().len() < std::fs::read(&path).unwrap().len(), "the pictures stay in the file");
++        let picture = face.picture(2, 20.0).unwrap();
++        assert_eq!(picture, GlyphPicture { png: b"picture".to_vec(), per_em: 100.0, left: -0.02, edge: Edge::Top(0.95) });
++        assert_eq!(face.picture(3, 20.0), None);
++        // It is for emoji only: text that names it takes another font, the same as before it loaded.
++        assert!(!db.has_family(&face.family) && !db.families().contains(&face.family));
++        assert_ne!(db.face(&face.family, "Regular").id(), face.id());
++        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
++    }
++
++    #[test]
++    fn sbix_pictures_come_in_the_best_size() {
++        let size = |per_em: u16, name: &[u8]| {
++            let mut out = [per_em.to_be_bytes(), 72u16.to_be_bytes()].concat();
++            let data = 4 + 7 * 4;
++            let end = data + 8 + name.len() as u32;
++            // Six glyphs: only 2 and 3, which is the same as 2.
++            out.extend(words(&[data, data, data, end, end + 10, end + 10, end + 10]));
++            out.extend([0, 5, 0xFF, 0xF6]);
++            out.extend(b"png ");
++            out.extend(name);
++            out.extend([0, 0, 0, 0]);
++            out.extend(b"dupe");
++            out.extend([0, 2]);
++            out
++        };
++        let (small, large) = (size(50, b"small"), size(200, b"large"));
++        let mut sbix = words(&[0x0001_0001, 2, 16, 16 + small.len() as u32]);
++        sbix.extend(small);
++        sbix.extend(large);
++        let path = font_file("sbix", &[(b"sbix", sbix)]);
++        let (_, face) = load(&path);
++        let picture = face.picture(2, 20.0).unwrap();
++        assert_eq!(picture, GlyphPicture { png: b"small".to_vec(), per_em: 50.0, left: 0.1, edge: Edge::Bottom(-0.2) });
++        assert_eq!(face.picture(3, 51.0).unwrap().png, b"large");
++        assert_eq!(face.picture(2, 900.0).unwrap().png, b"large");
++        assert_eq!(face.picture(1, 20.0), None);
++        assert_eq!(face.picture(60, 20.0), None);
++        assert_eq!(emoji_files(&[path.parent().unwrap().to_path_buf()]), std::slice::from_ref(&path));
++        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
++    }
++
++    #[test]
++    fn damaged_files_are_refused() {
++        let path = font_file("damaged", &[(b"sbix", vec![0, 1, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF]), (b"junk", vec![0; 64])]);
++        let bytes = std::fs::read(&path).unwrap();
++        let db = FontDb::with_font_dirs(Vec::new());
++        for cut in (0..bytes.len()).step_by(7) {
++            std::fs::write(&path, &bytes[..cut]).unwrap();
++            db.load_pictures(&path, '\u{E000}');
++        }
++        // Whole, but with sizes past its end: it loads at most without pictures.
++        std::fs::write(&path, &bytes).unwrap();
++        if db.load_pictures(&path, '\u{E000}') {
++            assert_eq!(db.color_face_for('\u{E000}', &['\u{E000}']).unwrap().picture(2, 20.0), None);
++        }
++        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
++    }
++}
+diff --git a/crates/fonts/src/fallback.rs b/crates/fonts/src/fallback.rs
+index 168fa443..08c2f5f6 100644
+--- a/crates/fonts/src/fallback.rs
++++ b/crates/fonts/src/fallback.rs
+@@ -131,7 +131,7 @@ impl FontDb {
+         // Emoji take a colour face (with its ZWJ sequences, skin tones and flags) before the
+         // document's fonts, as PowerPoint draws them, even when a text font has a plain glyph.
+         if is_emoji_cluster(cluster) {
+-            if let Some(f) = chain.iter().find(|f| f.is_color() && covers_cluster(f, cluster)) {
++            if let Some(f) = chain.iter().find(|f| f.draws_color() && covers_cluster(f, cluster)) {
+                 return f.clone();
+             }
+             if let Some(key) = cluster.iter().copied().find(|c| !ignorable(*c))
+diff --git a/crates/fonts/src/fontdb.rs b/crates/fonts/src/fontdb.rs
+index 321d13f9..a3e6f994 100644
+--- a/crates/fonts/src/fontdb.rs
++++ b/crates/fonts/src/fontdb.rs
+@@ -219,8 +219,15 @@ pub struct FontFace {
+     bmp: std::sync::OnceLock<Box<[u64]>>,
+     /// Colour glyph tables present (`is_color`), looked up on first use.
+     color: std::sync::OnceLock<bool>,
++    /// The pictures of an emoji font made of them.
++    #[cfg(not(target_arch = "wasm32"))]
++    pictures: Option<crate::bitmap::Pictures>,
+ }
+ 
++/// Most bytes of an emoji font file read whole.
++#[cfg(not(target_arch = "wasm32"))]
++const MAX_EMOJI_FILE: u64 = 64 << 20;
++
+ /// A cheap `Copy` handle to a face. Faces are never unloaded, so the handle lives for the rest of
+ /// the process; unlike cloning an `Arc`, copying it touches no shared reference count (which made
+ /// parallel composition scale negatively).
+@@ -289,7 +296,29 @@ impl FontFace {
+     /// Does the face draw colour glyphs (a `COLR`, `CBDT`, `sbix` or `SVG ` table, as colour emoji
+     /// fonts have)?
+     pub fn is_color(&self) -> bool {
+-        *self.color.get_or_init(|| has_color_tables(self.data(), self.index))
++        *self.color.get_or_init(|| self.draws_color() || has_color_tables(self.data(), self.index))
++    }
++    /// Can its colour glyphs be drawn: layers of outlines, or pictures?
++    pub(crate) fn draws_color(&self) -> bool {
++        #[cfg(not(target_arch = "wasm32"))]
++        if self.pictures.is_some() {
++            return true;
++        }
++        self.skrifa().is_some_and(|f| f.table_data(skrifa::Tag::new(b"COLR")).is_some())
++    }
++    /// Is it an emoji font made of pictures, left in its file? It is found for emoji only, never by
++    /// name: it has no letters, and the catalogue does not list it.
++    fn emoji_only(&self) -> bool {
++        #[cfg(not(target_arch = "wasm32"))]
++        return self.pictures.is_some();
++        #[cfg(target_arch = "wasm32")]
++        false
++    }
++    /// The picture that is glyph `gid`, in the best size to draw it at `per_em` pixels per em.
++    /// `None` unless the face is an emoji font made of pictures.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn picture(&self, gid: u32, per_em: f64) -> Option<crate::GlyphPicture> {
++        self.pictures.as_ref()?.get(&self.skrifa()?, gid, per_em)
+     }
+     pub fn hb(&self) -> Option<harfrust::FontRef<'_>> {
+         harfrust::FontRef::from_index(self.data(), self.index).ok()
+@@ -792,6 +821,8 @@ fn make_face(bytes: FontBytes, index: u32, family: String, style: String, coords
+         index,
+         bmp: std::sync::OnceLock::new(),
+         color: std::sync::OnceLock::new(),
++        #[cfg(not(target_arch = "wasm32"))]
++        pictures: None,
+     })
+ }
+ 
+@@ -924,7 +955,7 @@ impl FontDb {
+ 
+     /// Family names available (loaded plus cataloged system fonts), sorted and deduplicated.
+     pub fn families(&self) -> Vec<String> {
+-        let mut v: Vec<String> = self.read_faces().iter().map(|f| f.family.clone()).collect();
++        let mut v: Vec<String> = self.read_faces().iter().filter(|f| !f.emoji_only()).map(|f| f.family.clone()).collect();
+         v.extend(self.catalog.families().iter().cloned());
+         v.sort_by_key(|a| a.to_lowercase());
+         v.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+@@ -1024,6 +1055,13 @@ impl FontDb {
+     /// Load the files of the installed `family` (faces already loaded are kept). Returns whether
+     /// it is loaded.
+     fn load_cataloged(&self, family: &str) -> bool {
++        // Apple Color Emoji (190 MB) is read a picture at a time ([`Self::load_emoji`]).
++        #[cfg(not(target_arch = "wasm32"))]
++        if family.to_ascii_lowercase().contains("emoji")
++            && self.catalog.faces().iter().any(|f| f.family.eq_ignore_ascii_case(family) && f.file_bytes.is_some_and(|size| size > MAX_EMOJI_FILE))
++        {
++            return false;
++        }
+         let loaded = self.catalog.load_family(family);
+         for face in loaded.iter() {
+             self.add_catalog_face(&face.info, &face.data);
+@@ -1154,6 +1192,7 @@ impl FontDb {
+     pub(crate) fn is_loaded(&self, family: &str) -> bool {
+         self.read_faces()
+             .iter()
++            .filter(|f| !f.emoji_only())
+             .any(|f| f.family.eq_ignore_ascii_case(family) || f.legacy.as_ref().is_some_and(|(lf, _)| lf.eq_ignore_ascii_case(family)))
+     }
+ 
+@@ -1213,7 +1252,7 @@ impl FontDb {
+             return self.instance(family, style);
+         }
+         let faces = self.read_faces();
+-        let mut cands: Vec<&Arc<FontFace>> = faces.iter().filter(|f| f.family.eq_ignore_ascii_case(family)).collect();
++        let mut cands: Vec<&Arc<FontFace>> = faces.iter().filter(|f| f.family.eq_ignore_ascii_case(family) && !f.emoji_only()).collect();
+         let ns = norm(style);
+         if cands.is_empty() {
+             // A Windows family name ("Segoe UI Semibold", "Arial Black"): its faces, matched by
+@@ -1359,7 +1398,7 @@ impl FontDb {
+     pub(crate) fn color_face_for(&self, key: char, cluster: &[char]) -> Option<Arc<FontFace>> {
+         let pick = |db: &FontDb| {
+             let faces = db.read_faces();
+-            let mut v: Vec<&Arc<FontFace>> = faces.iter().filter(|f| crate::covers_cluster(f, cluster) && f.is_color()).collect();
++            let mut v: Vec<&Arc<FontFace>> = faces.iter().filter(|f| crate::covers_cluster(f, cluster) && f.draws_color()).collect();
+             v.sort_by_key(|f| (f.italic, (f.weight - 400.0).abs() as i32));
+             v.first().map(|f| (*f).clone())
+         };
+@@ -1450,13 +1489,49 @@ impl FontDb {
+                 return false;
+             }
+         }
+-        if self.load_covering(c, 64 << 20, &FontFace::is_color) {
++        if self.load_emoji(c) || self.load_covering(c, 64 << 20, &FontFace::draws_color) {
+             return true;
+         }
+         self.sys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).color_misses.insert(c);
+         false
+     }
+ 
++    /// Load the installed emoji font, without going through the other fonts: one with colour
++    /// outlines, else one made of pictures. True if one that covers `c` was loaded.
++    #[cfg(not(target_arch = "wasm32"))]
++    fn load_emoji(&self, c: char) -> bool {
++        if self.read_faces().iter().any(|f| f.covers(c) && f.draws_color()) {
++            return true;
++        }
++        for info in self.catalog.faces().iter().filter(|f| f.family.to_ascii_lowercase().contains("emoji")) {
++            if info.file_bytes.is_some_and(|size| size > MAX_EMOJI_FILE) {
++                continue;
++            }
++            let Ok(data) = self.catalog.load(info) else { continue };
++            let covers = skrifa::FontRef::from_index(&data.bytes, data.index)
++                .is_ok_and(|f| f.table_data(skrifa::Tag::new(b"COLR")).is_some() && f.charmap().map(c).is_some());
++            if covers {
++                self.add_catalog_face(info, &data);
++                return true;
++            }
++        }
++        let dirs = craft::font_catalog::font_dirs(self.catalog.env());
++        crate::bitmap::emoji_files(&dirs).iter().any(|file| self.load_pictures(file, c))
++    }
++
++    /// Load the emoji font made of pictures in `file`, if it covers `c`.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(crate) fn load_pictures(&self, file: &std::path::Path, c: char) -> bool {
++        let Some((font, pictures)) = crate::bitmap::open(file) else { return false };
++        let named = skrifa::FontRef::new(&font).ok().filter(|f| f.charmap().map(c).is_some());
++        let named = named.as_ref().and_then(face_names);
++        let Some((family, style)) = named else { return false };
++        let Some(mut face) = make_face(FontBytes::Owned(font.into()), 0, family, style, vec![]) else { return false };
++        face.pictures = Some(pictures);
++        self.faces.write().unwrap_or_else(std::sync::PoisonError::into_inner).push(Arc::new(face));
++        true
++    }
++
+     #[cfg(not(target_arch = "wasm32"))]
+     fn load_covering(&self, c: char, max_bytes: u64, accept: &impl Fn(&FontFace) -> bool) -> bool {
+         let faces = self.catalog.faces();
+diff --git a/crates/fonts/src/lib.rs b/crates/fonts/src/lib.rs
+index 7aea1153..837e4e35 100644
+--- a/crates/fonts/src/lib.rs
++++ b/crates/fonts/src/lib.rs
+@@ -8,11 +8,15 @@
+ #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+ #![forbid(unsafe_code)]
+ 
++#[cfg(not(target_arch = "wasm32"))]
++mod bitmap;
+ mod fallback;
+ mod fontdb;
+ pub mod script;
+ mod shape;
+ 
++#[cfg(not(target_arch = "wasm32"))]
++pub use bitmap::{Edge, GlyphPicture};
+ pub use fallback::{bundled_families, covers_cluster, is_emoji_cluster, ligature_carets};
+ pub use fontdb::{
+     FALLBACK_FAMILY, FaceRef, FontDb, FontFace, LAST_RESORT_FAMILY, MISSING_FONT_FAMILY, base_style, bundled, is_monospace_family, substitutes,
+diff --git a/crates/render/src/emoji.rs b/crates/render/src/emoji.rs
+new file mode 100644
+index 00000000..fdb8357d
+--- /dev/null
++++ b/crates/render/src/emoji.rs
+@@ -0,0 +1,145 @@
++//! Glyphs that are pictures, as the emoji fonts of most Linux systems and of macOS have them.
++
++use std::collections::HashMap;
++use std::sync::{Arc, Mutex, PoisonError};
++
++use deckcraft_fonts::{Edge, FontFace, GlyphPicture};
++use kurbo::{Affine, Rect};
++use vello_cpu::{Pixmap, RenderContext, color::PremulRgba8, peniko};
++
++use crate::geometry::scale_of;
++
++/// Bytes of decoded glyphs kept; past them, the cache starts over.
++const BUDGET: usize = 16 << 20;
++const MAX_SIDE: u32 = 1024;
++
++/// A glyph ready to draw: its pixels, and the rectangle they cover (ems, y down).
++#[derive(Clone)]
++struct Ready {
++    pixels: Arc<Pixmap>,
++    rect: Rect,
++}
++
++/// By face, glyph and size (the power of two at or above the pixels per em).
++type Key = (u32, u32, u32);
++
++#[derive(Default)]
++struct Cache {
++    glyphs: HashMap<Key, Option<Ready>>,
++    bytes: usize,
++}
++
++static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
++
++/// Paint `gid` of `face`, its origin mapped by `at` (y down, points), at `size` points per em.
++/// False when the glyph is not a picture.
++pub(super) fn paint(ctx: &mut RenderContext, face: &FontFace, gid: u32, (at, size): (Affine, f64), (opacity, desaturation): (f64, f64)) -> bool {
++    let per_em = (scale_of(at) * size).clamp(1.0, 4096.0);
++    let Some(glyph) = ready(face, gid, (per_em.ceil() as u32).next_power_of_two()) else { return false };
++    let (w, h) = (f64::from(glyph.pixels.width()), f64::from(glyph.pixels.height()));
++    let pixels = if desaturation > 0.0 { Arc::new(desaturate(&glyph.pixels, desaturation)) } else { glyph.pixels };
++    ctx.push_layer(None, None, Some(opacity.clamp(0.0, 1.0) as f32), None, None);
++    ctx.set_transform(at * Affine::scale(size));
++    ctx.set_paint(vello_cpu::Image {
++        image: vello_cpu::ImageSource::Pixmap(pixels),
++        sampler: peniko::ImageSampler { quality: peniko::ImageQuality::Medium, ..Default::default() },
++    });
++    let to_rect = Affine::translate(glyph.rect.origin().to_vec2()) * Affine::scale_non_uniform(glyph.rect.width() / w, glyph.rect.height() / h);
++    ctx.set_paint_transform(to_rect);
++    ctx.fill_rect(&glyph.rect);
++    ctx.reset_paint_transform();
++    ctx.pop_layer();
++    true
++}
++
++fn ready(face: &FontFace, gid: u32, per_em: u32) -> Option<Ready> {
++    let key = (face.id(), gid, per_em);
++    if let Some(known) = CACHE.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|c| c.glyphs.get(&key).cloned()) {
++        return known;
++    }
++    let glyph = face.picture(gid, f64::from(per_em)).and_then(|p| decode(&p, f64::from(per_em)));
++    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
++    let cache = cache.get_or_insert_default();
++    // A glyph with no picture takes room too.
++    let bytes = 64 + glyph.as_ref().map_or(0, |g| usize::from(g.pixels.width()) * usize::from(g.pixels.height()) * 4);
++    if cache.bytes + bytes > BUDGET {
++        *cache = Cache::default();
++    }
++    cache.bytes += bytes;
++    cache.glyphs.insert(key, glyph.clone());
++    glyph
++}
++
++fn decode(picture: &GlyphPicture, per_em: f64) -> Option<Ready> {
++    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&picture.png), image::ImageFormat::Png);
++    let mut limits = image::Limits::default();
++    limits.max_image_width = Some(MAX_SIDE);
++    limits.max_image_height = Some(MAX_SIDE);
++    reader.limits(limits);
++    let straight = reader.decode().ok()?.into_rgba8();
++    let (w, h) = (f64::from(straight.width()) / picture.per_em, f64::from(straight.height()) / picture.per_em);
++    let top = match picture.edge {
++        Edge::Top(top) => top,
++        Edge::Bottom(bottom) => bottom + h,
++    };
++    let mut pixels = straight;
++    for p in pixels.pixels_mut() {
++        let a = u16::from(p.0[3]);
++        for c in &mut p.0[..3] {
++            *c = ((u16::from(*c) * a + 127) / 255) as u8;
++        }
++    }
++    // Smooth when it is drawn much smaller than it is.
++    let mut left = picture.per_em;
++    while left >= per_em * 2.0 && pixels.width() > 1 && pixels.height() > 1 {
++        pixels = image::imageops::resize(&pixels, pixels.width().div_ceil(2), pixels.height().div_ceil(2), image::imageops::FilterType::Triangle);
++        left /= 2.0;
++    }
++    let (pw, ph) = (u16::try_from(pixels.width()).ok()?, u16::try_from(pixels.height()).ok()?);
++    let data = pixels.pixels().map(|p| PremulRgba8 { r: p.0[0], g: p.0[1], b: p.0[2], a: p.0[3] }).collect();
++    Some(Ready { pixels: Arc::new(Pixmap::from_parts(data, pw, ph)), rect: Rect::new(picture.left, -top, picture.left + w, h - top) })
++}
++
++fn desaturate(pixels: &Pixmap, amount: f64) -> Pixmap {
++    let data = pixels
++        .data()
++        .iter()
++        .map(|p| {
++            // The grey of a premultiplied colour is the premultiplied grey.
++            let c = deckcraft_anim::desaturate_color(deckcraft_color::Rgba { r: p.r, g: p.g, b: p.b, a: 255 }, amount);
++            PremulRgba8 { r: c.r.min(p.a), g: c.g.min(p.a), b: c.b.min(p.a), a: p.a }
++        })
++        .collect();
++    Pixmap::from_parts(data, pixels.width(), pixels.height())
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used)]
++mod tests {
++    use super::*;
++
++    fn picture(w: u32, h: u32, edge: Edge) -> GlyphPicture {
++        let mut png = std::io::Cursor::new(Vec::new());
++        image::RgbaImage::from_pixel(w, h, image::Rgba([200, 100, 0, 128])).write_to(&mut png, image::ImageFormat::Png).unwrap();
++        GlyphPicture { png: png.into_inner(), per_em: 100.0, left: 0.1, edge }
++    }
++
++    #[test]
++    fn a_picture_is_placed_by_the_edge_it_gives() {
++        let top = decode(&picture(120, 110, Edge::Top(0.9)), 100.0).unwrap();
++        assert_eq!(top.rect, Rect::new(0.1, -0.9, 0.1 + 1.2, 1.1 - 0.9));
++        let bottom = decode(&picture(120, 110, Edge::Bottom(-0.25)), 100.0).unwrap();
++        assert!((bottom.rect.y1 - 0.25).abs() < 1e-9 && (bottom.rect.y0 + 0.85).abs() < 1e-9, "{:?}", bottom.rect);
++        assert_eq!(bottom.pixels.data()[0], PremulRgba8 { r: 100, g: 50, b: 0, a: 128 });
++    }
++
++    #[test]
++    fn a_picture_shrinks_by_halves_and_keeps_its_place() {
++        let whole = decode(&picture(120, 110, Edge::Top(0.9)), 64.0).unwrap();
++        let small = decode(&picture(120, 110, Edge::Top(0.9)), 16.0).unwrap();
++        assert_eq!((whole.pixels.width(), small.pixels.width()), (120, 30));
++        assert_eq!(whole.rect, small.rect);
++        assert!(decode(&GlyphPicture { png: b"no".to_vec(), ..picture(1, 1, Edge::Top(0.0)) }, 16.0).is_none());
++        assert!(decode(&picture(1100, 1, Edge::Top(0.0)), 16.0).is_none(), "larger than any emoji");
++    }
++}
+diff --git a/crates/render/src/lib.rs b/crates/render/src/lib.rs
+index ed0de20f..c25824fa 100644
+--- a/crates/render/src/lib.rs
++++ b/crates/render/src/lib.rs
+@@ -18,6 +18,8 @@ mod extrude;
+ mod light;
+ 
+ mod compound;
++#[cfg(not(target_arch = "wasm32"))]
++mod emoji;
+ mod extent;
+ mod images;
+ mod metafile;
+diff --git a/crates/render/src/text_draw.rs b/crates/render/src/text_draw.rs
+index 03f1fed7..7068b1f4 100644
+--- a/crates/render/src/text_draw.rs
++++ b/crates/render/src/text_draw.rs
+@@ -450,6 +450,10 @@ fn draw_glyph_with(
+         return;
+     }
+     let k = run.size / run.face.upem.max(1.0);
++    #[cfg(not(target_arch = "wasm32"))]
++    if alpha > 0.0 && run.face.is_color() && crate::emoji::paint(ctx, &run.face, gid, (at, run.size), (alpha, desaturation)) {
++        return;
++    }
+     // Colour glyphs (emoji) paint their own colours; an outline (text outline effect) still
+     // strokes the plain glyph below.
+     if alpha > 0.0
