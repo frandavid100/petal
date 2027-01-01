@@ -35,10 +35,13 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: gtk-accesskit
-          key: gtk-accesskit-windows-${{ hashFiles('packaging/accesskit/gtk.sh') }}
+          key: gtk-accesskit-windows-c3cc189ff033
       - name: GTK con AccessKit
         shell: msys2 {0}
-        run: bash packaging/accesskit/gtk.sh gtk-accesskit
+        run: |
+          curl -fsSLO --retry 3 https://raw.githubusercontent.com/frandavid100/posy-ui/c3cc189ff033b8e0516381766b01a2a81ff2cfa3/packaging/gtk-accesskit.sh
+          bash gtk-accesskit.sh gtk-accesskit
+          bash gtk-accesskit.sh gtk-accesskit
       - name: Mirar las tres apps
         if: ${{ !cancelled() }}
         shell: pwsh
@@ -47,7 +50,7 @@ jobs:
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           Start-Process narrator.exe; Start-Sleep 8
           $dll = Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll | Select-Object -First 1
-          foreach ($x in @(@('petal','v0.1.0-beta.2-windows.1'), @('stem','v0.1.0-beta.1-windows.1'), @('leaf','v0.1.0-beta.3-windows.1'))) {
+          foreach ($x in @(@('petal','v0.1.0-beta.3-windows.1'), @('stem','v0.1.0-beta.1-windows.1'), @('leaf','v0.1.0-beta.3-windows.1'))) {
             gh release download $x[1] -R "frandavid100/$($x[0])" -p '*portable.zip' -D zips
             Expand-Archive (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName "$env:RUNNER_TEMP\$($x[0])"
             $exe = (Get-ChildItem "$env:RUNNER_TEMP\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
@@ -60,7 +63,6 @@ jobs:
             "Narrador en marcha: $([bool](Get-Process narrator -ErrorAction SilentlyContinue))"
           }
   mac:
-    if: false
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -75,14 +77,17 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: gtk-accesskit
-          key: gtk-accesskit-mac-${{ hashFiles('packaging/accesskit/gtk.sh') }}
+          key: gtk-accesskit-mac-c3cc189ff033
       - name: GTK con AccessKit
-        run: bash packaging/accesskit/gtk.sh gtk-accesskit
+        run: |
+          curl -fsSLO --retry 3 https://raw.githubusercontent.com/frandavid100/posy-ui/c3cc189ff033b8e0516381766b01a2a81ff2cfa3/packaging/gtk-accesskit.sh
+          bash gtk-accesskit.sh gtk-accesskit
+          bash gtk-accesskit.sh gtk-accesskit
       - name: Mirar las tres apps
         if: ${{ !cancelled() }}
         run: |
           lib=$(find gtk-accesskit -name 'libgtk-4.1.dylib' | head -1)
-          for x in petal:v0.1.0-beta.2-macos.1 stem:v0.1.0-beta.1-macos.1 leaf:v0.1.0-beta.3-macos.1; do
+          for x in petal:v0.1.0-beta.3-macos.1 stem:v0.1.0-beta.1-macos.1 leaf:v0.1.0-beta.3-macos.1; do
             name=${x%%:*}
             gh release download "${x#*:}" -R "frandavid100/$name" -p '*arm64.zip' -D "zips/$name"
             mkdir "$RUNNER_TEMP/$name"; ditto -x -k zips/$name/*.zip "$RUNNER_TEMP/$name"
