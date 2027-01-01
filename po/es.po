@@ -1286,3 +1286,6 @@ msgstr "Elemento {n}"
 
 msgid "List"
 msgstr "Lista"
+
+msgid "Slide {number} of {count}"
+msgstr "Diapositiva {number} de {count}"
