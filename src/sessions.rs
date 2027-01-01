@@ -21,6 +21,7 @@ use deckcraft_engine::{
     geom::Point,
     model::{
         PhType, Presentation, ShapeId, ShapeKind,
+        anim::TextBuild,
         text::{Action, RunKind},
         walk,
     },
@@ -387,7 +388,18 @@ fn words(doc: &Presentation) -> Vec<String> {
         });
         all.push(slide.notes_text());
         all.extend(slide.comments.iter().map(|c| c.text.clone()));
-        all.push(format!("{} animaciones", slide.animations.len()));
+        // Una animación por párrafos es una por cada párrafo con texto en el archivo, y así se vuelve a leer.
+        let parts = slide.animations.iter().map(|a| match a.text_build {
+            TextBuild::ByParagraph if a.paragraph.is_none() => {
+                let text = slide.shape(a.shape).and_then(|s| s.text.as_ref());
+                text.map_or(0, |t| {
+                    let full = t.paragraphs.iter().filter(|p| !p.text().is_empty());
+                    full.count()
+                })
+            }
+            _ => 1,
+        });
+        all.push(format!("{} animaciones", parts.sum::<usize>()));
         all.join("|")
     };
     doc.slides.iter().map(of).collect()
@@ -421,6 +433,8 @@ fn different(a: &Image, b: &Image) -> usize {
 type Notes = BTreeMap<String, usize>;
 
 fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
+    // Lo copiado de otra presentación no se pega con esta orden: lo hace `bring.rs`.
+    engine::session(|s| s.clipboard = Default::default());
     let trace = std::env::var("PETAL_TRACE").is_ok();
     let mut dice = Dice(seed | 1);
     let mut note = |what: &str, more: String| {
