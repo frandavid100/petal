@@ -758,6 +758,11 @@ impl Window {
         let (this, Some(tab)) = (self.clone(), tab) else {
             return;
         };
+        // Como al imprimir: decirlo antes de pedir un nombre.
+        if engine::read(tab.uid.get(), |d| print::visible(&d.doc).is_empty()) == Some(true) {
+            tab.toast(t!("All the slides are hidden"));
+            return;
+        }
         glib::spawn_future_local(async move {
             let dialog = gtk::FileDialog::builder()
                 .title(t!("Export to PDF"))

@@ -14,7 +14,7 @@ use crate::{drawing, engine, t, tab::Tab};
 const DPI: f64 = 300.0;
 
 /// Las diapositivas que se imprimen: todas menos las ocultas, como al presentar y en el PDF.
-fn visible(doc: &Presentation) -> Vec<usize> {
+pub fn visible(doc: &Presentation) -> Vec<usize> {
     (0..doc.slides.len())
         .filter(|i| !doc.slides[*i].hidden)
         .collect()
