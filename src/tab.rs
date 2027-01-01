@@ -769,6 +769,10 @@ impl Tab {
     /// El lienzo se pone al día en el acto; lo demás, una vez por vuelta del bucle.
     pub fn changed(self: &Rc<Self>) {
         self.canvas.refresh();
+        // Deshacer y rehacer, ya: si se pulsan muy seguidos, la tecla llegaría antes que su permiso.
+        for (action, command) in &self.gates[..2] {
+            action.set_enabled(engine::enabled(self.uid.get(), command));
+        }
         if self.pending.replace(true) {
             return;
         }
