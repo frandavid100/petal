@@ -491,7 +491,10 @@ impl Canvas {
                     ..Default::default()
                 };
                 let mut image = match layouts::place(job.target) {
-                    Some(at) => render_layout(&job.doc, at.master, at.layout, &opts),
+                    Some(at) => {
+                        let doc = layouts::with_prompts(&job.doc, at, job.editing);
+                        render_layout(&doc, at.master, at.layout, &opts)
+                    }
                     None => render_slide(&job.doc, job.slide, &opts),
                 };
                 let page = (size.width * job.scale, size.height * job.scale);
@@ -574,6 +577,21 @@ impl Canvas {
         points: Option<ShapeId>,
     ) {
         let view = self.to_widget();
+        if layouts::place(st.selection.target).is_some() {
+            // Hasta dónde llega cada hueco: su texto no lo dice.
+            let gaps = st.shapes().iter().filter(|s| s.ph.is_some() && !s.hidden);
+            for gap in gaps.filter(|s| !st.selection.shapes.contains(&s.id)) {
+                let x = cmd::xfrm_of(&st.doc, &st.selection, gap);
+                let a = view * x.affine();
+                let corners = [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)];
+                polygon(cr, corners.map(|(px, py)| a * Point::new(px, py)));
+                color(cr, accent, 0.55);
+                cr.set_line_width(1.0);
+                cr.set_dash(&[3.0, 3.0], 0.0);
+                let _ = cr.stroke();
+                cr.set_dash(&[], 0.0);
+            }
+        }
         for id in &st.selection.shapes {
             let Some(shape) = st.shape(*id) else { continue };
             let x = cmd::xfrm_of(&st.doc, &st.selection, shape);

@@ -124,12 +124,16 @@ fn holds_foreign(kind: &ShapeKind) -> bool {
     }
 }
 
-pub fn close(uid: u64) {
+pub fn close_now(uid: u64) {
     session(|s| {
         if let Some(i) = s.documents().iter().position(|d| d.uid == uid) {
             s.close_document(i);
         }
     });
+}
+
+pub fn close(uid: u64) {
+    close_now(uid);
     // Las imágenes sueltas de una presentación grande dejan cientos de MB sin devolver al sistema.
     // Se espera a que la pestaña haya desaparecido.
     gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(1), || {

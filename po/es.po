@@ -1292,3 +1292,15 @@ msgstr "Añadir un hueco"
 
 msgid "Any Content"
 msgstr "Cualquier contenido"
+
+msgid "Click to change the title"
+msgstr "Haz clic para cambiar el título"
+
+msgid "Click to change the text"
+msgstr "Haz clic para cambiar el texto"
+
+msgid "Click to add a table"
+msgstr "Haz clic para añadir una tabla"
+
+msgid "Click to add a chart"
+msgstr "Haz clic para añadir un gráfico"

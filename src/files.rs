@@ -8,7 +8,7 @@ use std::{
 
 use deckcraft_engine::{
     cmd::file::{self, LoadedFile},
-    model::Presentation,
+    model::{PhType, Presentation, TextBody},
 };
 use gtk::{gio, glib, prelude::*};
 use serde_json::json;
@@ -92,8 +92,27 @@ pub fn new() -> Result<u64, String> {
     engine::session(|s| {
         s.execute("file.new", &json!({}))
             .map_err(|e| e.to_string())?;
-        s.active().map(|d| d.uid).ok_or("no hay documento".into())
+        let new = s.doc_mut().map_err(|e| e.to_string())?;
+        translate(&mut new.doc);
+        new.saved_doc = new.doc.clone();
+        Ok(new.uid)
     })
+}
+
+/// Lo que se lee al editar todas las diapositivas, que el motor escribe en inglés.
+fn translate(doc: &mut Arc<Presentation>) {
+    for master in &mut Arc::make_mut(doc).masters {
+        for shape in &mut Arc::make_mut(master).shapes {
+            let text = match shape.ph_type() {
+                Some(PhType::Title) => t!("Click to change the title"),
+                Some(PhType::Body) => t!("Click to change the text"),
+                _ => continue,
+            };
+            if let Some(body) = &mut shape.text {
+                body.paragraphs = TextBody::from_text(text).paragraphs;
+            }
+        }
+    }
 }
 
 /// Añade `.pptx` si el nombre no trae una extensión que Petal sepa escribir.

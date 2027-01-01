@@ -150,6 +150,8 @@ impl Tab {
             let alt = action("alt-text", Tab::alt_text);
             let comment = action("comment", review::comment);
             action("layouts", |tab| {
+                tab.leave_start();
+                tab.panel.show(View::Pages);
                 layouts::open(tab.uid.get());
                 tab.changed();
             });
@@ -760,7 +762,12 @@ impl Tab {
                 _ => None,
             };
             let spot = kind.and_then(|kind| placeholder::find(uid, kind));
-            let result = layouts::keep_places(uid, || engine::run(uid, command, params.clone()));
+            let order = || engine::run(uid, command, params.clone());
+            let result = match command {
+                // Estas ya dejan también las diapositivas como estaban.
+                "edit.undo" | "edit.redo" => order(),
+                _ => layouts::keep_places(uid, order),
+            };
             if let (Some(spot), Ok(new)) = (spot, &result) {
                 let id = new["id"].as_u64().unwrap_or(0) as u32;
                 placeholder::fill(uid, spot, ShapeId(id));

@@ -65,6 +65,8 @@ pub fn prompt(text: &str) -> String {
         "Click to add text" => t!("Click to add text"),
         "Click to add picture" | "Click icon to add picture" => t!("Click to add picture"),
         "Click to add content" => t!("Click to add content"),
+        "Click icon to add table" => t!("Click to add a table"),
+        "Click icon to add chart" => t!("Click to add a chart"),
         other => return other.to_string(),
     }
     .to_string()

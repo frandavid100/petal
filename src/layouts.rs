@@ -16,9 +16,12 @@ use deckcraft_engine::{
     DocState, Target,
     geom::Xfrm,
     model::{
-        Layout, LayoutId, Master, PhType, Presentation, Shape, ShapeId, ShapeKind, Slide, resolve,
+        Animation, Layout, LayoutId, Master, PhType, Presentation, Shape, ShapeId, ShapeKind,
+        Slide, resolve,
         text::{LevelStyle, TextBody},
+        walk,
     },
+    shapes_mut,
 };
 use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
@@ -183,7 +186,64 @@ pub fn add(uid: u64) -> Result<(), String> {
         "master.insertLayout",
         json!({"name": name.flatten().unwrap_or_default()}),
     )?;
-    Ok(())
+    let title = engine::read(uid, |d| {
+        let mut shapes = d.shapes().iter();
+        shapes.find(|s| s.ph.is_some()).map(|s| s.id)
+    });
+    title.flatten().map_or(Ok(()), |id| label(uid, id, "title"))
+}
+
+/// Escribe en un hueco nuevo lo que se leerá en las diapositivas mientras esté vacío, que además es
+/// lo que lo hace visible aquí. Es parte del mismo paso de deshacer.
+fn label(uid: u64, id: ShapeId, kind: &str) -> Result<(), String> {
+    let (name, prompt) = match kind {
+        "title" => ("Title", t!("Click to add title")),
+        "text" => ("Text Placeholder", t!("Click to add text")),
+        "picture" => ("Picture Placeholder", t!("Click to add picture")),
+        "table" => ("Table Placeholder", t!("Click to add a table")),
+        "chart" => ("Chart Placeholder", t!("Click to add a chart")),
+        _ => ("Content Placeholder", t!("Click to add content")),
+    };
+    engine::with(uid, |s| {
+        s.edit(|doc, selection| {
+            let shapes = shapes_mut(doc, selection).into_iter().flatten();
+            for shape in shapes.filter(|shape| shape.id == id) {
+                shape.name = format!("{name} {}", id.0);
+                let text = shape.text.get_or_insert_default();
+                text.paragraphs = TextBody::from_text(prompt).paragraphs;
+            }
+            Ok(())
+        })
+    })
+    .map_err(|error| error.to_string())
+}
+
+/// Para dibujarlo: los huecos sin texto, como los de la presentación en blanco, se ven con el que
+/// tendrán en las diapositivas. `editing` es donde se está escribiendo.
+pub fn with_prompts(
+    doc: &Arc<Presentation>,
+    place: Place,
+    editing: Option<ShapeId>,
+) -> Arc<Presentation> {
+    let is_mute = |shape: &Shape| {
+        matches!(shape.kind, ShapeKind::Shape)
+            && shape.text.as_ref().is_none_or(TextBody::is_empty)
+            && shape.ph_type().is_some_and(|t| !t.is_footer_kind())
+            && editing != Some(shape.id)
+    };
+    if !layout_at(doc, place).is_some_and(|layout| layout.shapes.iter().any(is_mute)) {
+        return doc.clone();
+    }
+    let mut new = doc.clone();
+    let master = Arc::make_mut(&mut Arc::make_mut(&mut new).masters[place.master]);
+    let layout = place.layout.and_then(|at| master.layouts.get_mut(at));
+    for shape in layout.into_iter().flat_map(|layout| &mut layout.shapes) {
+        if let Some(kind) = shape.ph_type().filter(|_| is_mute(shape)) {
+            let text = shape.text.get_or_insert_default();
+            text.paragraphs = TextBody::from_text(&crate::prompt(kind.prompt())).paragraphs;
+        }
+    }
+    new
 }
 
 fn renumber(shapes: &mut [Shape], doc: &mut Presentation) -> Option<()> {
@@ -292,7 +352,14 @@ pub fn add_gap(uid: u64, kind: &str) -> Result<(), String> {
     } else {
         engine::run(uid, "master.insertPlaceholder", json!({"kind": kind}))?;
     }
-    Ok(())
+    // El nuevo es el último. Se deja elegido, para ponerlo en su sitio.
+    match engine::read(uid, |d| d.shapes().last().map(|s| s.id)).flatten() {
+        Some(id) => {
+            label(uid, id, kind)?;
+            engine::run(uid, "edit.select", json!({"ids": [id]})).map(|_| ())
+        }
+        None => Ok(()),
+    }
 }
 
 // --- Lo escrito en un hueco que se quita --------------------------------------------------------
@@ -308,7 +375,8 @@ pub fn keep_places<T>(uid: u64, change: impl FnOnce() -> T) -> T {
         && !Arc::ptr_eq(&before, &after)
     {
         let kept = orphans(&before, &after);
-        if !kept.is_empty() {
+        let idle = idle_animations(&before, &after);
+        if !kept.is_empty() || !idle.is_empty() {
             // Es parte del mismo paso de deshacer.
             let result = engine::with(uid, |s| {
                 s.edit(|doc, _| {
@@ -317,6 +385,15 @@ pub fn keep_places<T>(uid: u64, change: impl FnOnce() -> T) -> T {
                         for shape in slide.into_iter().flat_map(|s| &mut s.shapes) {
                             if let Some(own) = shapes.iter().find(|own| own.id == shape.id) {
                                 own.give(shape);
+                            }
+                        }
+                    }
+                    for (place, gone) in idle {
+                        if let Some(animations) = animations_mut(doc, place) {
+                            animations.retain(|a| !gone.contains(&a.shape));
+                            for animation in animations {
+                                // Lo que empezaba al pulsarlo empieza con los demás.
+                                animation.trigger.take_if(|id| gone.contains(id));
                             }
                         }
                     }
@@ -347,54 +424,117 @@ impl Own {
     }
 }
 
-/// Los huecos de un patrón y de sus diseños.
-fn gap_ids(master: &Master) -> HashSet<ShapeId> {
-    let layouts = master.layouts.iter().flat_map(|l| &l.shapes);
-    let shapes = master.shapes.iter().chain(layouts);
-    shapes.filter(|s| s.ph.is_some()).map(|s| s.id).collect()
+/// Los huecos de un patrón y de sus diseños, cada uno con su diseño: en los archivos, los objetos de
+/// uno y de otro llevan los mismos números.
+fn gaps_of(master: &Master) -> HashSet<(Option<LayoutId>, ShapeId)> {
+    let own = master.shapes.iter().map(|s| (None, s));
+    let layouts = master.layouts.iter();
+    let all = own.chain(layouts.flat_map(|l| l.shapes.iter().map(|s| (Some(l.id), s))));
+    all.filter(|(_, s)| s.ph.is_some())
+        .map(|(layout, s)| (layout, s.id))
+        .collect()
 }
 
 fn orphans(before: &Presentation, after: &Presentation) -> Vec<(usize, Vec<Own>)> {
-    let mut gone = HashSet::new();
+    let mut kept = vec![];
     for master in &before.masters {
         let now = after.masters.iter().find(|m| m.id == master.id);
-        if let Some(now) = now.filter(|now| !Arc::ptr_eq(now, master)) {
-            let now = gap_ids(now);
-            gone.extend(gap_ids(master).into_iter().filter(|id| !now.contains(id)));
+        let Some(now) = now.filter(|now| !Arc::ptr_eq(now, master)) else {
+            continue;
+        };
+        let now = gaps_of(now);
+        let gone = gaps_of(master);
+        let gone: HashSet<_> = gone.difference(&now).copied().collect();
+        if gone.is_empty() {
+            continue;
         }
-    }
-    if gone.is_empty() {
-        return vec![];
-    }
-    let slides = before.slides.iter().zip(&after.slides).enumerate();
-    slides
-        .filter(|(_, (old, new))| Arc::ptr_eq(old, new))
-        .filter_map(|(index, (slide, _))| {
-            let ctx = resolve::Ctx::for_slide(before, slide)?;
+        for (index, slide) in before.slides.iter().enumerate() {
+            let untouched = after
+                .slides
+                .get(index)
+                .is_some_and(|s| Arc::ptr_eq(s, slide));
+            if !untouched || master.layout(slide.layout).is_none() {
+                continue;
+            }
+            let Some(ctx) = resolve::Ctx::for_slide(before, slide) else {
+                continue;
+            };
             let own = |shape: &Shape| {
                 let (layout, master) = resolve::parents(&ctx, shape);
-                let lost: Vec<&Shape> = [layout, master]
-                    .into_iter()
-                    .flatten()
-                    .filter(|s| gone.contains(&s.id))
-                    .collect();
-                (!lost.is_empty()).then(|| Own {
+                let lost = |layout, gap: Option<&Shape>| {
+                    gap.is_some_and(|gap| gone.contains(&(layout, gap.id)))
+                };
+                (lost(Some(slide.layout), layout) || lost(None, master)).then(|| Own {
                     id: shape.id,
                     frame: resolve::xfrm(&ctx, shape),
-                    text: inherit(&ctx, shape, &lost),
+                    text: inherit(&ctx, shape, layout, master),
                 })
             };
             let own: Vec<Own> = slide.shapes.iter().filter_map(own).collect();
-            (!own.is_empty()).then_some((index, own))
+            if !own.is_empty() {
+                kept.push((index, own));
+            }
+        }
+    }
+    kept
+}
+
+fn animations_mut(doc: &mut Presentation, place: Place) -> Option<&mut Vec<Animation>> {
+    let master = Arc::make_mut(doc.masters.get_mut(place.master)?);
+    match place.layout {
+        Some(layout) => Some(&mut master.layouts.get_mut(layout)?.animations),
+        None => Some(&mut master.animations),
+    }
+}
+
+/// Los objetos que se han quitado de donde tenían animaciones. El motor solo las quita de las
+/// diapositivas.
+fn idle_animations(before: &Presentation, after: &Presentation) -> Vec<(Place, HashSet<ShapeId>)> {
+    let content = |doc: &Presentation, place: Place| {
+        let master = doc.masters.get(place.master)?;
+        let (shapes, animations) = match place.layout {
+            Some(layout) => {
+                let layout = master.layouts.get(layout)?;
+                (&layout.shapes, &layout.animations)
+            }
+            None => (&master.shapes, &master.animations),
+        };
+        let mut ids = HashSet::new();
+        walk(shapes, &mut |shape, _| {
+            ids.insert(shape.id);
+        });
+        Some((ids, !animations.is_empty()))
+    };
+    let places = places(after).into_iter();
+    let changed = places.filter(|place| {
+        let master = |doc: &Presentation| doc.masters.get(place.master).map(Arc::as_ptr);
+        let layout = |doc: &Presentation| layout_at(doc, *place).map(|l| l.id);
+        master(before) != master(after) && layout(before) == layout(after)
+    });
+    changed
+        .filter_map(|place| {
+            let (now, animated) = content(after, place)?;
+            let (was, _) = content(before, place).filter(|_| animated)?;
+            let gone: HashSet<ShapeId> = was.difference(&now).copied().collect();
+            (!gone.is_empty()).then_some((place, gone))
         })
         .collect()
 }
 
 /// El texto con el formato que le daban esos huecos.
-fn inherit(ctx: &resolve::Ctx, shape: &Shape, from: &[&Shape]) -> Option<TextBody> {
+fn inherit(
+    ctx: &resolve::Ctx,
+    shape: &Shape,
+    layout: Option<&Shape>,
+    master: Option<&Shape>,
+) -> Option<TextBody> {
     let mut text = shape.text.clone()?;
     text.body = resolve::body(ctx, shape);
-    let styles = || from.iter().filter_map(|s| s.text.as_ref());
+    // Sin uno de los dos puede heredar de otro: se apunta lo que le daban ambos.
+    let styles = || {
+        let from = layout.into_iter().chain(master);
+        from.filter_map(|s| s.text.as_ref())
+    };
     for level in 0..9 {
         let mut style: Option<LevelStyle> = text.list_style.level(level).cloned();
         for given in styles().filter_map(|t| t.list_style.level(level)) {
@@ -709,3 +849,6 @@ pub fn rename_dialog(tab: &Rc<Tab>) {
     );
     dialog.present(Some(&tab.root));
 }
+
+#[cfg(test)]
+mod tests;
