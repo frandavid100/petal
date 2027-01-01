@@ -1,7 +1,7 @@
 //! El menú de animaciones: la lista de la diapositiva, los ajustes de la elegida y, abajo, añadir
 //! otra. Ofrece las más usadas; las demás se ven en la lista y se conservan, pero no se retocan.
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::{Rc, Weak},
     sync::Arc,
 };
@@ -11,7 +11,7 @@ use deckcraft_engine::model::{
     AnimClass, AnimStart, Animation, Shape, ShapeId, ShapeKind, Slide, anim,
 };
 use gtk::{gio, glib, prelude::*};
-use posy_ui::ElementMenu;
+use posy_ui::{ElementMenu, LazyMenu};
 use serde_json::{Value, json};
 
 use crate::{
@@ -262,9 +262,20 @@ type Check = (&'static str, gtk::Image);
 pub struct Animations {
     uid: Cell<u64>,
     run: Run,
-    pub menu: ElementMenu,
+    pub menu: LazyMenu,
+    /// Lo que hay dentro del menú, desde que se abre por primera vez.
+    view: OnceCell<View>,
     /// El interruptor «Párrafo a párrafo».
     pub paragraphs: gio::SimpleAction,
+    /// La clase de los efectos que hay en `effects`, y la marca de cada uno.
+    offered: RefCell<(Option<AnimClass>, Vec<Check>)>,
+    /// La elegida, con la diapositiva a la que pertenece.
+    chosen: Cell<Option<(u32, usize)>>,
+    shown: RefCell<Vec<[String; 3]>>,
+    syncing: Cell<bool>,
+}
+
+struct View {
     list: gtk::ListBox,
     scroll: gtk::ScrolledWindow,
     hint: gtk::Label,
@@ -272,138 +283,25 @@ pub struct Animations {
     up: gtk::Button,
     down: gtk::Button,
     effects: gtk::Box,
-    /// La clase de los efectos que hay en `effects`, y la marca de cada uno.
-    offered: RefCell<(Option<AnimClass>, Vec<Check>)>,
     arrows: Vec<gtk::ToggleButton>,
     starts: Vec<(AnimStart, gtk::Button, gtk::Image)>,
     duration: (gtk::Box, gtk::SpinButton),
     delay: (gtk::Box, gtk::SpinButton),
     adds: gtk::Box,
-    /// La elegida, con la diapositiva a la que pertenece.
-    chosen: Cell<Option<(u32, usize)>>,
-    shown: RefCell<Vec<[String; 3]>>,
-    syncing: Cell<bool>,
 }
 
 impl Animations {
     pub fn new(uid: u64, run: Run) -> Rc<Self> {
         Rc::new_cyclic(|weak: &Weak<Self>| {
-            let on = |f: fn(&Self)| {
-                let weak = weak.clone();
-                move || {
-                    if let Some(this) = weak.upgrade().filter(|this| !this.syncing.get()) {
-                        f(&this);
-                    }
-                }
-            };
-            let menu = ElementMenu::new(t!("Animation"));
-            let home = menu.home();
-            let hint = gtk::Label::builder()
-                .wrap(true)
-                .max_width_chars(30)
-                .margin_top(12)
-                .margin_bottom(12)
-                .css_classes(["dim-label"])
-                .build();
-            home.widget(&hint);
-            let list = gtk::ListBox::new();
-            list.add_css_class("animations");
-            list.update_property(&[gtk::accessible::Property::Label(t!(
-                "Animations on This Slide"
-            ))]);
-            let picked = weak.clone();
-            list.connect_row_selected(move |_, row| {
-                if let (Some(this), Some(row)) = (picked.upgrade(), row)
-                    && !this.syncing.get()
-                {
-                    this.choose(row.index() as usize);
+            let opened = weak.clone();
+            let menu = LazyMenu::new(t!("Animation"), move |menu| {
+                if let Some(this) = opened.upgrade() {
+                    let _ = this.view.set(this.create(menu));
+                    this.sync();
                 }
             });
-            let scroll = gtk::ScrolledWindow::builder()
-                .child(&list)
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .propagate_natural_height(true)
-                .max_content_height(LIST_HEIGHT)
-                .build();
-            home.widget(&scroll);
-
-            let tools = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-            let button = |icon: &str, label: &str, f: fn(&Self)| {
-                let button = ui::icon_button(icon, label);
-                let f = on(f);
-                button.connect_clicked(move |_| f());
-                tools.append(&button);
-                button
-            };
-            let up = button("go-up-symbolic", t!("Play Earlier"), |this| this.shift(-1));
-            let down = button("go-down-symbolic", t!("Play Later"), |this| this.shift(1));
-            let remove = button("user-trash-symbolic", t!("Remove Animation"), Self::remove);
-            remove.set_hexpand(true);
-            remove.set_halign(gtk::Align::End);
-            home.widget(&tools);
-            home.separator();
-
-            let page = menu.submenu(t!("Effect"));
-            let effects = ui::column(2);
-            page.widget(&effects);
-            let row = gtk::Box::builder()
-                .homogeneous(true)
-                .spacing(2)
-                .margin_top(6)
-                .build();
-            let arrows = [
-                ("go-up-symbolic", t!("Upwards")),
-                ("go-down-symbolic", t!("Downwards")),
-                ("go-previous-symbolic", t!("To the Left")),
-                ("go-next-symbolic", t!("To the Right")),
-            ];
-            let arrows = arrows.into_iter().enumerate().map(|(way, (icon, label))| {
-                let button = ui::icon_toggle(icon, label);
-                let weak = weak.clone();
-                button.connect_clicked(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.turn(way);
-                    }
-                });
-                row.append(&button);
-                button
-            });
-            let arrows = arrows.collect();
-            page.widget(&row);
-
-            let page = menu.submenu(t!("Start and Duration"));
-            let starts = [
-                (AnimStart::OnClick, t!("On Click")),
-                (AnimStart::WithPrevious, t!("With Previous")),
-                (AnimStart::AfterPrevious, t!("After Previous")),
-            ];
-            let starts = starts.map(|(start, label)| {
-                let (row, check) = choice(label);
-                let weak = weak.clone();
-                row.connect_clicked(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.timing("start", start_id(start).into());
-                    }
-                });
-                page.widget(&row);
-                (start, row, check)
-            });
-            let duration = seconds(t!("Duration (s)"), 0.1);
-            let delay = seconds(t!("Delay (s)"), 0.0);
-            for ((line, spin), key) in [(&duration, "duration"), (&delay, "delay")] {
-                let weak = weak.clone();
-                spin.connect_value_changed(move |spin| {
-                    if let Some(this) = weak.upgrade().filter(|this| !this.syncing.get()) {
-                        // El motor solo hace caso de los milisegundos enteros.
-                        this.timing(key, ((spin.value() * 1000.0).round() as u32).into());
-                    }
-                });
-                page.widget(line);
-            }
-
             let paragraphs =
                 gio::SimpleAction::new_stateful("animation-paragraphs", None, &false.to_variant());
-            home.switch(t!("One Paragraph at a Time"), "deck.animation-paragraphs");
             let switched = weak.clone();
             paragraphs.connect_activate(move |action, _| {
                 let on = action.state().and_then(|s| s.get()) == Some(true);
@@ -413,61 +311,185 @@ impl Animations {
                 }
             });
 
-            menu.insert().heading(t!("Add Animation"));
-            let adds = gtk::Box::builder().homogeneous(true).spacing(6).build();
-            for (class, effect) in [
-                (AnimClass::Entrance, "fade"),
-                (AnimClass::Emphasis, "pulse"),
-                (AnimClass::Exit, "fadeOut"),
-            ] {
-                let button = gtk::Button::with_label(class_name(class));
-                let weak = weak.clone();
-                button.connect_clicked(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.add(effect);
-                    }
-                });
-                adds.append(&button);
-            }
-            menu.insert().widget(&adds);
-            // Al abrir el menú, la lista enseña la elegida. Si no hay ninguna, el foco que da GTK a
-            // la primera fila la elegiría, y con ella a otro objeto.
-            menu.popover.connect_map({
-                let weak = weak.clone();
-                move |_| {
-                    let weak = weak.clone();
-                    glib::idle_add_local_once(move || {
-                        if let Some(this) = weak.upgrade() {
-                            this.list.set_can_focus(true);
-                            this.reveal();
-                        }
-                    });
-                }
-            });
-
             Self {
                 uid: Cell::new(uid),
                 run,
                 menu,
+                view: OnceCell::new(),
                 paragraphs,
-                list,
-                scroll,
-                hint,
-                tools,
-                up,
-                down,
-                effects,
                 offered: RefCell::default(),
-                arrows,
-                starts: starts.into(),
-                duration,
-                delay,
-                adds,
                 chosen: Cell::new(None),
                 shown: RefCell::default(),
                 syncing: Cell::new(false),
             }
         })
+    }
+
+    fn create(self: &Rc<Self>, menu: &ElementMenu) -> View {
+        let weak = Rc::downgrade(self);
+        let on = |f: fn(&Self)| {
+            let weak = weak.clone();
+            move || {
+                if let Some(this) = weak.upgrade().filter(|this| !this.syncing.get()) {
+                    f(&this);
+                }
+            }
+        };
+        let home = menu.home();
+        let hint = gtk::Label::builder()
+            .wrap(true)
+            .max_width_chars(30)
+            .margin_top(12)
+            .margin_bottom(12)
+            .css_classes(["dim-label"])
+            .build();
+        home.widget(&hint);
+        let list = gtk::ListBox::new();
+        list.add_css_class("animations");
+        list.update_property(&[gtk::accessible::Property::Label(t!(
+            "Animations on This Slide"
+        ))]);
+        let picked = weak.clone();
+        list.connect_row_selected(move |_, row| {
+            if let (Some(this), Some(row)) = (picked.upgrade(), row)
+                && !this.syncing.get()
+            {
+                this.choose(row.index() as usize);
+            }
+        });
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(LIST_HEIGHT)
+            .build();
+        home.widget(&scroll);
+
+        let tools = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let button = |icon: &str, label: &str, f: fn(&Self)| {
+            let button = ui::icon_button(icon, label);
+            let f = on(f);
+            button.connect_clicked(move |_| f());
+            tools.append(&button);
+            button
+        };
+        let up = button("go-up-symbolic", t!("Play Earlier"), |this| this.shift(-1));
+        let down = button("go-down-symbolic", t!("Play Later"), |this| this.shift(1));
+        let remove = button("user-trash-symbolic", t!("Remove Animation"), Self::remove);
+        remove.set_hexpand(true);
+        remove.set_halign(gtk::Align::End);
+        home.widget(&tools);
+        home.separator();
+
+        let page = menu.submenu(t!("Effect"));
+        let effects = ui::column(2);
+        effects.set_sensitive(false);
+        page.widget(&effects);
+        let row = gtk::Box::builder()
+            .homogeneous(true)
+            .spacing(2)
+            .margin_top(6)
+            .build();
+        let arrows = [
+            ("go-up-symbolic", t!("Upwards")),
+            ("go-down-symbolic", t!("Downwards")),
+            ("go-previous-symbolic", t!("To the Left")),
+            ("go-next-symbolic", t!("To the Right")),
+        ];
+        let arrows = arrows.into_iter().enumerate().map(|(way, (icon, label))| {
+            let button = ui::icon_toggle(icon, label);
+            let weak = weak.clone();
+            button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.turn(way);
+                }
+            });
+            row.append(&button);
+            button
+        });
+        let arrows = arrows.collect();
+        page.widget(&row);
+
+        let page = menu.submenu(t!("Start and Duration"));
+        let starts = [
+            (AnimStart::OnClick, t!("On Click")),
+            (AnimStart::WithPrevious, t!("With Previous")),
+            (AnimStart::AfterPrevious, t!("After Previous")),
+        ];
+        let starts = starts.map(|(start, label)| {
+            let (row, check) = choice(label);
+            let weak = weak.clone();
+            row.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.timing("start", start_id(start).into());
+                }
+            });
+            page.widget(&row);
+            (start, row, check)
+        });
+        let duration = seconds(t!("Duration (s)"), 0.1);
+        let delay = seconds(t!("Delay (s)"), 0.0);
+        for ((line, spin), key) in [(&duration, "duration"), (&delay, "delay")] {
+            let weak = weak.clone();
+            spin.connect_value_changed(move |spin| {
+                if let Some(this) = weak.upgrade().filter(|this| !this.syncing.get()) {
+                    // El motor solo hace caso de los milisegundos enteros.
+                    this.timing(key, ((spin.value() * 1000.0).round() as u32).into());
+                }
+            });
+            page.widget(line);
+        }
+
+        home.switch(t!("One Paragraph at a Time"), "deck.animation-paragraphs");
+
+        menu.insert().heading(t!("Add Animation"));
+        let adds = gtk::Box::builder().homogeneous(true).spacing(6).build();
+        for (class, effect) in [
+            (AnimClass::Entrance, "fade"),
+            (AnimClass::Emphasis, "pulse"),
+            (AnimClass::Exit, "fadeOut"),
+        ] {
+            let button = gtk::Button::with_label(class_name(class));
+            let weak = weak.clone();
+            button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.add(effect);
+                }
+            });
+            adds.append(&button);
+        }
+        menu.insert().widget(&adds);
+        // Al abrir el menú, la lista enseña la elegida. Si no hay ninguna, el foco que da GTK a
+        // la primera fila la elegiría, y con ella a otro objeto.
+        menu.popover.connect_map({
+            let weak = weak.clone();
+            move |_| {
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(this) = weak.upgrade()
+                        && let Some(view) = this.view.get()
+                    {
+                        view.list.set_can_focus(true);
+                        view.reveal();
+                    }
+                });
+            }
+        });
+
+        View {
+            list,
+            scroll,
+            hint,
+            tools,
+            up,
+            down,
+            effects,
+            arrows,
+            starts: starts.into(),
+            duration,
+            delay,
+            adds,
+        }
     }
 
     pub fn set_document(&self, uid: u64) {
@@ -596,46 +618,48 @@ impl Animations {
 
     /// Pone el menú como está el documento, sin mandar nada.
     pub fn sync(self: &Rc<Self>) {
-        let Some(slide) = self.slide() else { return };
+        let (Some(view), Some(slide)) = (self.view.get(), self.slide()) else {
+            return;
+        };
         let index = self.settle(&slide);
         let anims = &slide.animations;
         self.syncing.set(true);
-        self.fill(&slide);
-        match index.and_then(|i| self.list.row_at_index(i as i32)) {
+        self.fill(view, &slide);
+        match index.and_then(|i| view.list.row_at_index(i as i32)) {
             Some(row) if !row.is_selected() => {
-                self.list.select_row(Some(&row));
-                self.reveal();
+                view.list.select_row(Some(&row));
+                view.reveal();
             }
             Some(_) => {}
-            None => self.list.unselect_all(),
+            None => view.list.unselect_all(),
         }
         if !self.menu.popover.is_mapped() {
-            self.list.set_can_focus(index.is_some());
+            view.list.set_can_focus(index.is_some());
         }
         let anim = index.map(|i| &anims[i]);
         let can_add = engine::enabled(self.uid.get(), "animation.add");
-        self.hint.set_visible(anims.is_empty());
-        self.hint.set_label(if can_add {
+        view.hint.set_visible(anims.is_empty());
+        view.hint.set_label(if can_add {
             t!("Nothing is animated on this slide.")
         } else {
             t!("Select an object to animate it.")
         });
-        self.scroll.set_visible(!anims.is_empty());
-        self.tools.set_visible(!anims.is_empty());
-        self.tools.set_sensitive(anim.is_some());
-        self.up.set_sensitive(index.is_some_and(|i| i > 0));
-        self.down
+        view.scroll.set_visible(!anims.is_empty());
+        view.tools.set_visible(!anims.is_empty());
+        view.tools.set_sensitive(anim.is_some());
+        view.up.set_sensitive(index.is_some_and(|i| i > 0));
+        view.down
             .set_sensitive(index.is_some_and(|i| i + 1 < anims.len()));
 
-        self.fill_effects(anim);
+        self.fill_effects(view, anim);
         let ways = anim
             .filter(|a| known(a))
             .map_or([None; 4], |a| directions(&a.effect));
-        for (button, way) in self.arrows.iter().zip([UP, DOWN, LEFT, RIGHT]) {
+        for (button, way) in view.arrows.iter().zip([UP, DOWN, LEFT, RIGHT]) {
             button.set_sensitive(ways[way].is_some());
             button.set_active(anim.is_some_and(|a| ways[way] == Some(a.option.as_str())));
         }
-        for (start, row, check) in &self.starts {
+        for (start, row, check) in &view.starts {
             // Las que empiezan al pulsar otro objeto no siguen el orden de los clics.
             row.set_sensitive(anim.is_some_and(|a| a.trigger.is_none()));
             check.set_visible(anim.is_some_and(|a| a.start == *start && a.trigger.is_none()));
@@ -646,13 +670,13 @@ impl Animations {
             let instant = matches!(a.effect.as_str(), "appear" | "disappear");
             a.class != AnimClass::Media && a.duration_ms > 0 && !instant
         });
-        self.duration.0.set_sensitive(timed.is_some());
-        self.delay.0.set_sensitive(anim.is_some());
+        view.duration.0.set_sensitive(timed.is_some());
+        view.delay.0.set_sensitive(anim.is_some());
         let time = |ms: Option<u32>| f64::from(ms.unwrap_or(0)) / 1000.0;
-        self.duration
+        view.duration
             .1
             .set_value(time(timed.map(|a| a.duration_ms)));
-        self.delay.1.set_value(time(anim.map(|a| a.delay_ms)));
+        view.delay.1.set_value(time(anim.map(|a| a.delay_ms)));
 
         let lines = known
             .filter(|a| a.paragraph.is_none())
@@ -667,12 +691,11 @@ impl Animations {
         self.paragraphs
             .set_enabled(lines > 1 || (split && lines > 0));
         self.paragraphs.set_state(&split.to_variant());
-        self.adds.set_sensitive(can_add);
-        self.menu.refresh();
+        view.adds.set_sensitive(can_add);
         self.syncing.set(false);
     }
 
-    fn fill(&self, slide: &Slide) {
+    fn fill(&self, view: &View, slide: &Slide) {
         let rows: Vec<_> = slide
             .animations
             .iter()
@@ -682,7 +705,7 @@ impl Animations {
         if *self.shown.borrow() == rows {
             return;
         }
-        self.list.remove_all();
+        view.list.remove_all();
         for [click, name, caption] in &rows {
             let number = gtk::Label::new(Some(click));
             number.set_width_chars(3);
@@ -706,17 +729,17 @@ impl Animations {
             line.append(&text);
             let row = gtk::ListBoxRow::new();
             row.set_child(Some(&line));
-            self.list.append(&row);
+            view.list.append(&row);
         }
         self.shown.replace(rows);
     }
 
     /// Las filas solo se rehacen al cambiar de clase: así no se pierde el foco al elegir una.
-    fn fill_effects(self: &Rc<Self>, anim: Option<&Animation>) {
+    fn fill_effects(self: &Rc<Self>, view: &View, anim: Option<&Animation>) {
         let class = anim.map(|a| a.class);
         if self.offered.borrow().0 != class {
-            while let Some(child) = self.effects.first_child() {
-                self.effects.remove(&child);
+            while let Some(child) = view.effects.first_child() {
+                view.effects.remove(&child);
             }
             let checks = class
                 .map_or(vec![], effects)
@@ -728,17 +751,21 @@ impl Animations {
                         self,
                         move |_| this.set_effect(id)
                     ));
-                    self.effects.append(&row);
+                    view.effects.append(&row);
                     (id, check)
                 });
-            let checks = checks.collect();
+            let checks: Vec<_> = checks.collect();
+            // Así el menú ve si el submenú tiene algo que ofrecer.
+            view.effects.set_sensitive(!checks.is_empty());
             self.offered.replace((class, checks));
         }
         for (id, check) in &self.offered.borrow().1 {
             check.set_visible(anim.is_some_and(|a| known(a) && a.effect == *id));
         }
     }
+}
 
+impl View {
     fn reveal(&self) {
         let Some(at) = self
             .list
