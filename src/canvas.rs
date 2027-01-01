@@ -100,7 +100,9 @@ impl ObjectSubclass for Inner {
 
 impl AccessibleTextImpl for Inner {
     fn contents(&self, start: u32, end: u32) -> Option<glib::Bytes> {
-        let mut text = self.reading.borrow().contents(start..end)?;
+        // Sin contenido, GTK leería lo que no hay: fuera de sus límites, el texto está vacío.
+        let text = self.reading.borrow().contents(start..end);
+        let mut text = text.unwrap_or_default();
         // GTK espera el carácter nulo del final.
         text.push('\0');
         Some(glib::Bytes::from_owned(text.into_bytes()))
@@ -135,15 +137,22 @@ impl AccessibleTextImpl for Inner {
         selection.map(range).into_iter().collect()
     }
 
+    // Ninguna de las dos listas puede estar vacía: GTK (4.24) no lo comprueba y la app se cierra al
+    // pedirlas un lector de pantalla.
     fn attributes(
         &self,
         _offset: u32,
     ) -> Vec<(gtk::AccessibleTextRange, glib::GString, glib::GString)> {
-        vec![]
+        let whole = gtk::AccessibleTextRange::new(0, self.reading.borrow().len());
+        let attributes = self.default_attributes().into_iter();
+        attributes
+            .map(|(name, value)| (whole, name, value))
+            .collect()
     }
 
     fn default_attributes(&self) -> Vec<(glib::GString, glib::GString)> {
-        vec![]
+        let editing = self.reading.borrow().editing;
+        vec![("editable".into(), editing.to_string().into())]
     }
 }
 
@@ -362,6 +371,24 @@ impl Canvas {
     fn to_widget(&self) -> Affine {
         let (ox, oy) = self.imp().origin.get();
         Affine::translate(Vec2::new(ox, oy)) * Affine::scale(self.imp().scale.get())
+    }
+
+    /// El menú del botón secundario con la tecla Menú o Mayús+F10: en medio de lo elegido o, si no
+    /// hay nada, de la diapositiva.
+    fn menu_by_keyboard(&self) {
+        let at = engine::read(self.imp().uid.get(), |d| {
+            let chosen = d.selection.shapes.first().and_then(|id| d.shape(*id));
+            chosen.map(|shape| {
+                let frame = cmd::xfrm_of(&d.doc, &d.selection, shape);
+                self.to_widget() * frame.affine() * Point::new(frame.w / 2.0, frame.h / 2.0)
+            })
+        });
+        let (w, h) = (f64::from(self.width()), f64::from(self.height()));
+        let at = at.flatten().unwrap_or(Point::new(w / 2.0, h / 2.0));
+        let context = self.imp().context.borrow().clone();
+        if let Some(f) = context {
+            f(at.x.clamp(0.0, w), at.y.clamp(0.0, h));
+        }
     }
 
     /// Pone al día las marcas de los comentarios.
@@ -1063,6 +1090,11 @@ impl Canvas {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |controller, key, _, state| {
+                let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+                if key == gdk::Key::Menu || (key == gdk::Key::F10 && shift) {
+                    canvas.menu_by_keyboard();
+                    return glib::Propagation::Stop;
+                }
                 let typing = engine::read(canvas.imp().uid.get(), |d| {
                     d.selection.text.is_some() || d.selection.shapes.len() == 1
                 });

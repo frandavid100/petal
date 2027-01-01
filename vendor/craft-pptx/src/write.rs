@@ -269,20 +269,7 @@ impl<'a> Exp<'a> {
                 continue;
             }
             let Some(from) = self.media_part(holder) else { continue };
-            let Some(item) = self.media(*m) else { continue };
-            let (target, external) = match &item.link {
-                // The part still names a deleted slide's link: it goes to the first one.
-                Some(l) if l.starts_with(SLIDE_LINK) => match self.linked_slide(l).or_else(|| self.slide_parts.get(&self.p.slides.first()?.id)) {
-                    Some(p) => (craft_opc::relative(&from, p), false),
-                    None => continue,
-                },
-                Some(l) if item.data.is_empty() => (l.clone(), true),
-                _ => match self.media_part(*m) {
-                    Some(p) => (craft_opc::relative(&from, &p), false),
-                    None => continue,
-                },
-            };
-            let rel = craft_opc::RelOut { id: own.to_string(), ty: kind.clone(), target, external };
+            let Some(rel) = self.part_rel(&from, own, kind, *m) else { continue };
             match by_part.iter_mut().find(|(h, _)| *h == holder) {
                 Some((_, rels)) => rels.items.push(rel),
                 None => {
@@ -298,6 +285,35 @@ impl<'a> Exp<'a> {
                 self.sub_rels_done.insert(holder);
             }
         }
+    }
+    /// The relationships of the part `name`, held as `holder` among `parts`, and those of the parts it
+    /// points to.
+    fn rels_of(&mut self, holder: &str, name: &str, parts: &[(String, String, MediaId)]) -> RelsOut {
+        let mut rels = RelsOut::default();
+        for (id, kind, m) in parts {
+            if let Some((_, own)) = id.rsplit_once('/').filter(|(h, _)| *h == holder)
+                && let Some(rel) = self.part_rel(name, own, kind, *m)
+            {
+                rels.items.push(rel);
+            }
+        }
+        // All but the holder itself, which has its own name.
+        self.sub_rels(parts.split_first().map_or(&[], |p| p.1));
+        rels
+    }
+    /// The relationship `own` of the part `from` to the media item `m`.
+    fn part_rel(&mut self, from: &str, own: &str, kind: &str, m: MediaId) -> Option<craft_opc::RelOut> {
+        let item = self.media(m)?;
+        let (target, external) = match &item.link {
+            // The part still names a deleted slide's link: it goes to the first one.
+            Some(l) if l.starts_with(SLIDE_LINK) => {
+                let to = self.linked_slide(l).or_else(|| self.slide_parts.get(&self.p.slides.first()?.id))?;
+                (craft_opc::relative(from, to), false)
+            }
+            Some(l) if item.data.is_empty() => (l.clone(), true),
+            _ => (craft_opc::relative(from, &self.media_part(m)?), false),
+        };
+        Some(craft_opc::RelOut { id: own.to_string(), ty: kind.to_string(), target, external })
     }
     /// Links an old diagram's drawing, which its XML doesn't name, to the slide, and the fonts of its
     /// texts to the presentation.

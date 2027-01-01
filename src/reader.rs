@@ -5,7 +5,7 @@ use std::ops::Range;
 use deckcraft_engine::{
     DocState,
     cmd::text,
-    model::{Geom, PhType, Shape, ShapeKind, SlideId},
+    model::{Geom, PhType, Presentation, Shape, ShapeKind, SlideId},
 };
 use deckcraft_text::Pos;
 use gtk::AccessibleTextGranularity as Granularity;
@@ -91,6 +91,10 @@ impl Reading {
     fn offset(&self, (para, ch): (usize, usize)) -> u32 {
         let start = self.starts().nth(para).unwrap_or(self.text.len());
         (start + ch).min(self.text.len()) as u32
+    }
+
+    pub fn len(&self) -> usize {
+        self.text.len()
     }
 
     pub fn contents(&self, range: Range<u32>) -> Option<String> {
@@ -189,6 +193,18 @@ fn label(shape: &Shape) -> &'static str {
         }
         .unwrap_or(t!("Shape")),
     }
+}
+
+/// Lo que se dice al llegar a una diapositiva presentando.
+pub fn shown(doc: &Presentation, slide: usize) -> String {
+    let place = t!("Slide {number} of {count}")
+        .replace("{number}", &(slide + 1).to_string())
+        .replace("{count}", &doc.slides.len().to_string());
+    let shapes = doc.slides.get(slide).into_iter().flat_map(|s| &s.shapes);
+    std::iter::once(place)
+        .chain(shapes.filter_map(describe))
+        .collect::<Vec<_>>()
+        .join(". ")
 }
 
 /// Un objeto en palabras. Nada si no dice nada: un adorno o un marcador vacío.

@@ -55,6 +55,34 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.4" date="2027-01-01" type="development">
+      <description>
+        <ul>
+          <li>Fixes a loss when saving: some SmartArt diagrams lost part of their data.</li>
+          <li xml:lang="es">Corrige una pérdida al guardar: algunos SmartArt perdían parte de sus datos.</li>
+          <li>Text copied from the notes or the search box is pasted into the slide. Petal used to paste what had been copied before from a slide.</li>
+          <li xml:lang="es">El texto copiado en las notas o en la búsqueda se pega en la diapositiva. Antes se pegaba lo último copiado de una diapositiva.</li>
+          <li>Connectors stay where they were when you edit something else.</li>
+          <li xml:lang="es">Los conectores ya no se mueven al editar otra cosa.</li>
+          <li>Uses less memory after opening, presenting and closing presentations.</li>
+          <li xml:lang="es">Ocupa menos memoria después de abrir, presentar y cerrar presentaciones.</li>
+          <li>With a screen reader, each slide is read out while presenting, and controls have clearer names. F6 leaves the slide, and the Menu key or Shift+F10 opens its menu.</li>
+          <li xml:lang="es">Con un lector de pantalla, al presentar se lee cada diapositiva y los controles tienen nombres más claros. F6 sale de la diapositiva, y la tecla Menú o Mayús+F10 abre su menú.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.0-beta.3" date="2027-01-01" type="development">
+      <description>
+        <ul>
+          <li>Fixes a crash, a few seconds after starting to use Petal with a screen reader. It affected all earlier versions.</li>
+          <li xml:lang="es">Corrige un cierre inesperado a los pocos segundos de usar Petal con un lector de pantalla. Afectaba a todas las versiones anteriores.</li>
+          <li>Pictures pasted in PowerPoint for Mac keep their PDF copy when you save.</li>
+          <li xml:lang="es">Al guardar, las imágenes pegadas en PowerPoint para Mac conservan su copia en PDF.</li>
+          <li>SmartArt is no longer stretched after changing its size or layout.</li>
+          <li xml:lang="es">Los SmartArt ya no se ven estirados al cambiarles el tamaño o el diseño.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-beta.2" date="2027-01-01" type="development">
       <description>
         <ul>

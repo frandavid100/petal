@@ -1,6 +1,6 @@
 [package]
 name = "petal"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.4"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -10,12 +10,12 @@ description = "Presentaciones para GNOME, sobre el motor de DeckCraft"
 [dependencies]
 # La revisión 28d8cb94 de storytold/deckcraft, la estudiada con archivos reales, con nuestros
 # arreglos (rama petal de la copia): patches/README.md.
-deckcraft-engine = { git = "https://github.com/frandavid100/deckcraft", rev = "2c2efb799d13cd73cfcb5f1cd5f5d5e862baff45" }
-deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "2c2efb799d13cd73cfcb5f1cd5f5d5e862baff45" }
-deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "2c2efb799d13cd73cfcb5f1cd5f5d5e862baff45" }
-deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "2c2efb799d13cd73cfcb5f1cd5f5d5e862baff45" }
+deckcraft-engine = { git = "https://github.com/frandavid100/deckcraft", rev = "3992cf34d9f7265e4eb8847bcfd9aa1e63cde7f5" }
+deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "3992cf34d9f7265e4eb8847bcfd9aa1e63cde7f5" }
+deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "3992cf34d9f7265e4eb8847bcfd9aa1e63cde7f5" }
+deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "3992cf34d9f7265e4eb8847bcfd9aa1e63cde7f5" }
 # Las piezas comunes a Leaf, Stem y Petal.
-posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "5c1bcda380722bbaab58498f11894dd7c2f24c50" }
+posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "73a97ae74abb28609d42c4b5dee9dc2067452e8f" }
 serde_json = "1"
 # Los archivos con contraseña: el cifrado de Office (AES-256), de los autores del motor.
 craft-offcrypto = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }
