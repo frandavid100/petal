@@ -261,7 +261,7 @@ impl Window {
 
     fn show_tab(&self, tab: &Rc<Tab>) {
         self.window.insert_action_group("deck", Some(&tab.group));
-        tab.show_notes(self.notes.state().and_then(|s| s.get()) == Some(true));
+        tab.show_notes(self.shows_notes());
         tab.update();
         tab.canvas.grab_focus();
     }
@@ -422,6 +422,10 @@ impl Window {
             }
         ));
         self.window.add_action(&self.notes);
+    }
+
+    pub fn shows_notes(&self) -> bool {
+        self.notes.state().and_then(|s| s.get()) == Some(true)
     }
 
     pub fn set_notes(&self, on: bool) {

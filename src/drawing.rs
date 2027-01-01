@@ -135,17 +135,13 @@ pub fn thumbnail(doc: &Arc<Presentation>, index: usize, width: f64) -> Image {
     )
 }
 
-pub fn layout_thumbnail(
-    doc: &Arc<Presentation>,
-    master: usize,
-    layout: usize,
-    width: f64,
-) -> Image {
+/// Un diseño o, sin él, el patrón.
+pub fn design(doc: &Arc<Presentation>, master: usize, layout: Option<usize>, width: f64) -> Image {
     let scale = width / doc.slide_size.width.max(1.0);
     render_layout(
         doc,
         master,
-        Some(layout),
+        layout,
         &RenderOpts {
             scale,
             ..Default::default()

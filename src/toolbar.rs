@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     animations::Animations,
     chart::{self, look::Kind},
-    colors, engine, preferences, sidebar, t, ui,
+    colors, engine, layouts, preferences, sidebar, t, ui,
 };
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
@@ -135,6 +135,13 @@ pub struct Toolbar {
     transitions: RefCell<Vec<(String, gtk::Image)>>,
     spacings: RefCell<Vec<(f64, gtk::ToggleButton)>>,
     textbox: gtk::ToggleButton,
+    /// El primer botón de la barra, con el menú de la diapositiva o, mientras se cambia un diseño,
+    /// con el del diseño, que no se hace hasta entonces.
+    slide: OnceCell<(gtk::MenuButton, gtk::Label, ElementMenu)>,
+    layout: OnceCell<ElementMenu>,
+    gaps: RefCell<Vec<(gtk::Button, &'static str)>>,
+    /// Si el diseño lleva también lo que se repite en todas.
+    pub shared: gio::SimpleAction,
     /// Cada paleta con la orden que da: así se sabe qué color marcar.
     palettes: RefCell<Vec<(Palette, &'static str)>>,
 }
@@ -176,6 +183,10 @@ impl Toolbar {
             transitions: RefCell::default(),
             spacings: RefCell::default(),
             textbox: ui::icon_toggle("petal-textbox-symbolic", t!("Text Box")),
+            slide: OnceCell::new(),
+            layout: OnceCell::new(),
+            gaps: RefCell::default(),
+            shared: switch("layout-shared"),
             palettes: RefCell::default(),
         });
         for (action, key) in [(&this.header, "headerRow"), (&this.banded, "bandedRows")] {
@@ -188,6 +199,14 @@ impl Toolbar {
                 }
             ));
         }
+        this.shared.connect_activate(glib::clone!(
+            #[weak]
+            this,
+            move |action, _| {
+                let on = action.state().and_then(|s| s.get()) == Some(true);
+                this.change(layouts::show_master(this.uid.get(), !on));
+            }
+        ));
         this.theme.connect_activate(glib::clone!(
             #[weak]
             this,
@@ -325,7 +344,8 @@ impl Toolbar {
         self.return_focus(&slide.popover);
         let button = slide.button("");
         let name = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        name.append(&gtk::Label::new(Some(slide.title())));
+        let label = gtk::Label::new(Some(slide.title()));
+        name.append(&label);
         name.append(&gtk::Image::from_icon_name("pan-up-symbolic"));
         button.set_child(Some(&name));
         button.remove_css_class("flat");
@@ -338,6 +358,7 @@ impl Toolbar {
             )
             .placed(Placement::Always),
         ];
+        let _ = self.slide.set((button, label, slide));
         for (key, icon, label, command) in [
             (
                 "bold",
@@ -492,6 +513,72 @@ impl Toolbar {
             let run = run.clone();
             glib::idle_add_local_once(move || run("", Value::Null));
         });
+    }
+
+    /// Un cambio hecho sin una orden del motor.
+    fn change(&self, result: Result<(), String>) {
+        if let Err(error) = result {
+            eprintln!("petal: {error}");
+        }
+        (self.run)("", Value::Null);
+    }
+
+    /// Lo que se le puede hacer a un diseño o al patrón, en el sitio del menú de la diapositiva.
+    fn layout_menu(self: &Rc<Self>) -> ElementMenu {
+        let menu = ElementMenu::new(t!("Layout"));
+        let page = menu.submenu(t!("Background"));
+        self.palette(
+            &page,
+            "design.background",
+            Some(t!("Use the Background of All Slides")),
+            |this, color| {
+                let params = match color {
+                    Some(color) => json!({"color": color}),
+                    None => json!({"reset": true}),
+                };
+                this.send("design.background", params);
+            },
+        );
+        menu.home()
+            .switch(t!("Include What’s on All Slides"), "deck.layout-shared");
+        menu.insert().heading(t!("Add a Gap"));
+        for (kind, label) in layouts::gaps() {
+            let button = self.order(menu.insert(), label, move |this| {
+                this.change(layouts::add_gap(this.uid.get(), kind));
+            });
+            self.gaps.borrow_mut().push((button, kind));
+        }
+        self.return_focus(&menu.popover);
+        menu
+    }
+
+    /// Cambia el menú de la diapositiva por el del diseño, o al revés.
+    fn follow_layout(self: &Rc<Self>) {
+        let Some((button, label, slide)) = self.slide.get() else {
+            return;
+        };
+        let uid = self.uid.get();
+        let open = layouts::is_open(uid);
+        let menu = if open {
+            self.layout.get_or_init(|| self.layout_menu())
+        } else {
+            slide
+        };
+        if button.popover().as_ref() != Some(&menu.popover) {
+            button.set_popover(Some(&menu.popover));
+            button.set_tooltip_text(Some(menu.title()));
+            button.update_property(&[gtk::accessible::Property::Label(menu.title())]);
+            label.set_label(menu.title());
+        }
+        if open {
+            for (button, kind) in self.gaps.borrow().iter() {
+                let can = engine::read(uid, |d| layouts::can_add_gap(d, kind));
+                button.set_sensitive(can == Some(true));
+            }
+        }
+        let shared = engine::read(uid, layouts::shows_master).flatten();
+        self.shared.set_enabled(shared.is_some());
+        self.shared.set_state(&(shared != Some(false)).to_variant());
     }
 
     fn slide_menu(self: &Rc<Self>) -> ElementMenu {
@@ -1012,7 +1099,7 @@ impl Toolbar {
     }
 
     /// Pone cada control como está el documento, sin mandar nada.
-    pub fn sync(&self) {
+    pub fn sync(self: &Rc<Self>) {
         let uid = self.uid.get();
         let format = engine::run(uid, "format.state", json!({})).unwrap_or(Value::Null);
         let Some(state) = engine::read(uid, |d| {
@@ -1056,6 +1143,7 @@ impl Toolbar {
                 && (!matches!(state.subject, Some("image" | "chart"))
                     || !command.starts_with("format."))
         };
+        self.follow_layout();
         let theme = engine::read(uid, colors::theme).flatten();
         for (palette, command) in self.palettes.borrow().iter() {
             if let Some(theme) = &theme {

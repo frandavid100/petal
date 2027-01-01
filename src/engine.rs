@@ -1,8 +1,12 @@
 //! La única sesión del motor, compartida por todas las pestañas para que se pueda
 //! copiar de una presentación a otra. El documento, el historial y la selección son suyos.
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
-use deckcraft_engine::{DocState, Session, UiRequest, model::ShapeKind};
+use deckcraft_engine::{
+    DocState, EngineError, HistoryEntry, Session, Target, UiRequest,
+    model::{Presentation, ShapeKind},
+    undo_cost,
+};
 use serde_json::Value;
 
 thread_local! {
@@ -55,10 +59,40 @@ pub fn run(uid: u64, command: &str, params: Value) -> Result<Value, String> {
     result
 }
 
+/// Un cambio hecho aquí, sin una orden del motor, como un paso que se puede deshacer.
+pub fn step(uid: u64, label: &str, change: impl FnOnce(&mut Presentation)) -> Result<(), String> {
+    with(uid, |s| {
+        let before = s.doc()?;
+        let (doc, selection) = (before.doc.clone(), before.selection.clone());
+        s.edit(|doc, _| {
+            change(doc);
+            Ok(())
+        })?;
+        let state = s.doc_mut()?;
+        let cost = undo_cost(&doc, &state.doc);
+        let history = &mut state.history;
+        history.costs.insert(Arc::as_ptr(&doc) as usize, cost);
+        history.redo.clear();
+        history.undo.push(HistoryEntry {
+            label: label.into(),
+            doc,
+            selection,
+            vertex_kind: None,
+        });
+        Ok(())
+    })
+    .map_err(|error: EngineError| error.to_string())
+}
+
 /// ¿Se puede ejecutar ahora la orden? El motor acepta las de tablas y de imágenes con cualquier
 /// objeto elegido y falla después; aquí se exige que lo elegido sea lo que dicen.
 pub fn enabled(uid: u64, command: &str) -> bool {
     let kind = read(uid, |d| {
+        // Mientras se cambia un diseño, estas irían a la diapositiva que no se ve.
+        let of_slide = ["slide.", "transition.", "animation."];
+        if d.selection.target != Target::Slides && of_slide.iter().any(|c| command.starts_with(c)) {
+            return false;
+        }
         let mut kinds = d
             .selection
             .shapes

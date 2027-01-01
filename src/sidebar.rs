@@ -154,37 +154,10 @@ impl Sidebar {
             && !row.is_selected()
         {
             self.list.select_row(Some(&row));
-            self.reveal(&row);
+            reveal(&self.list, &row);
         }
         self.syncing.set(false);
         self.draw(doc);
-    }
-
-    fn reveal(&self, row: &gtk::ListBoxRow) {
-        let row = row.downgrade();
-        let placed = Cell::new(false);
-        self.list.add_tick_callback(move |list, _| {
-            // Una fila nueva no tiene sitio hasta que pasa un dibujo.
-            if !placed.replace(true) {
-                return glib::ControlFlow::Continue;
-            }
-            let Some(row) = row.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            // La lista está dentro del panel, que es quien la desplaza, debajo de su selector.
-            let scroll = list
-                .ancestor(gtk::ScrolledWindow::static_type())
-                .and_downcast::<gtk::ScrolledWindow>();
-            let page = list
-                .ancestor(gtk::Viewport::static_type())
-                .and_then(|view| view.first_child());
-            if let (Some(scroll), Some(at)) = (scroll, page.and_then(|p| row.compute_bounds(&p))) {
-                scroll
-                    .vadjustment()
-                    .clamp_page(f64::from(at.y()), f64::from(at.y() + at.height()));
-            }
-            glib::ControlFlow::Break
-        });
     }
 
     /// Dibuja de una en una, empezando por la actual, hasta que no quede ninguna pendiente.
@@ -365,6 +338,34 @@ impl Sidebar {
     }
 }
 
+/// Desplaza el panel hasta esa fila de la lista.
+pub fn reveal(list: &gtk::ListBox, row: &gtk::ListBoxRow) {
+    let row = row.downgrade();
+    let placed = Cell::new(false);
+    list.add_tick_callback(move |list, _| {
+        // Una fila nueva no tiene sitio hasta que pasa un dibujo.
+        if !placed.replace(true) {
+            return glib::ControlFlow::Continue;
+        }
+        let Some(row) = row.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        // La lista está dentro del panel, que es quien la desplaza, debajo de su selector.
+        let scroll = list
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>();
+        let page = list
+            .ancestor(gtk::Viewport::static_type())
+            .and_then(|view| view.first_child());
+        if let (Some(scroll), Some(at)) = (scroll, page.and_then(|p| row.compute_bounds(&p))) {
+            scroll
+                .vadjustment()
+                .clamp_page(f64::from(at.y()), f64::from(at.y() + at.height()));
+        }
+        glib::ControlFlow::Break
+    });
+}
+
 fn slide_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let main = gio::Menu::new();
@@ -441,7 +442,7 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
         let doc = doc.clone();
         let scale = f64::from(picture.scale_factor());
         glib::spawn_future_local(async move {
-            let job = move || drawing::layout_thumbnail(&doc, master, i, 120.0 * scale);
+            let job = move || drawing::design(&doc, master, Some(i), 120.0 * scale);
             if let Some(texture) = drawing::run(Lane::Thumbnails, job)
                 .await
                 .and_then(drawing::texture)

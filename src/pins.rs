@@ -1,7 +1,7 @@
 //! Las marcas de los comentarios sin resolver, junto al objeto al que se refieren. Al pulsar una
 //! se abre Revisión, que es donde se leen y se contestan.
 use deckcraft_engine::{
-    DocState, cmd,
+    DocState, Target, cmd,
     geom::Point,
     model::{Comment, ShapeId},
 };
@@ -26,6 +26,7 @@ pub struct Pin {
 pub fn of(d: &DocState) -> Vec<Pin> {
     let mut pins: Vec<Pin> = vec![];
     let slide = d.doc.slides.get(d.selection.slide);
+    let slide = slide.filter(|_| d.selection.target == Target::Slides);
     let comments = slide
         .into_iter()
         .flat_map(|s| s.comments.iter().map(move |c| (s.id, c)));
