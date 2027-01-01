@@ -135,23 +135,6 @@ jobs:
           python -m pip install --quiet python-pptx comtypes
           python packaging/windows/test-reader.py "$env:RUNNER_TEMP\zip ñ con espacios\Petal-$(Get-Content dist/VERSION)-x86_64\bin\petal.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Un lector de pantalla no ve Petal' }
-      - name: Memoria frente a la beta 5 (temporal)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        shell: pwsh
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          gh release download v0.1.0-beta.5-windows.1 -p '*portable.zip' -D publicada
-          Expand-Archive (Get-ChildItem publicada/*.zip)[0].FullName "$env:RUNNER_TEMP\publicada"
-          $old = (Get-ChildItem "$env:RUNNER_TEMP\publicada" -Recurse -Filter petal.exe)[0].FullName
-          $new = "$env:RUNNER_TEMP\zip ñ con espacios\Petal-$(Get-Content dist/VERSION)-x86_64\bin\petal.exe"
-          python -c "from pptx import Presentation; import sys; d = Presentation(); d.slides.add_slide(d.slide_layouts[0]).shapes.title.text = 'Prueba'; d.save(sys.argv[1])" m.pptx
-          foreach ($round in 1..4) { foreach ($exe in $old, $new) {
-            $app = Start-Process $exe (Resolve-Path m.pptx).Path -PassThru; Start-Sleep 15; $app.Refresh()
-            $own = (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($app.Id)").WorkingSetPrivate
-            "MEMORIA {0}: {1:N1} MB reservada, {2:N1} propia en uso" -f $(if ($exe -eq $old) {'beta 5'} else {'nueva'}), ($app.PrivateMemorySize64 / 1MB), ($own / 1MB)
-            $app.Kill(); $app.WaitForExit(); Start-Sleep 2
-          } }
       - name: Probar el instalador
         shell: pwsh
         run: |
@@ -245,21 +228,6 @@ jobs:
         run: |
           "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-ApplicationServices
           "$RUNNER_TEMP/python/bin/python" packaging/test-reader-mac.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app"
-      - name: Memoria frente a la beta 5 (temporal)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          gh release download v0.1.0-beta.5-macos.1 -p '*arm64.zip' -D publicada
-          ditto -x -k publicada/*.zip "$RUNNER_TEMP/publicada"
-          old=$(find "$RUNNER_TEMP/publicada" -maxdepth 2 -name Petal.app)
-          "$RUNNER_TEMP/python/bin/python" -c "from pptx import Presentation; d = Presentation(); d.slides.add_slide(d.slide_layouts[0]).shapes.title.text = 'Prueba'; d.save('m.pptx')"
-          for round in 1 2 3 4; do for app in "$old" "$RUNNER_TEMP/prueba ñ con espacios/Petal.app"; do
-            "$app/Contents/MacOS/petal" "$PWD/m.pptx" > /dev/null 2>&1 & pid=$!
-            sleep 15
-            echo "MEMORIA $([ "$app" = "$old" ] && echo beta 5 || echo nueva): $(footprint $pid | grep -m1 phys_footprint:)"
-            kill $pid; wait $pid || true; sleep 2
-          done; done
       - name: Probar a abrir desde el Finder
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/python/bin/python" packaging/test-finder.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app"'
