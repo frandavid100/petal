@@ -1,0 +1,95 @@
+# Prueba: GTK con AccessKit en Windows y Mac. No se une a main.
+name: AccessKit
+on:
+  push:
+    branches: [claude/project-thread-ocht0q]
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            patch diffutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-sassc
+            mingw-w64-ucrt-x86_64-shaderc
+            mingw-w64-ucrt-x86_64-vulkan-headers
+      - shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+      - uses: actions/cache@v4
+        with:
+          path: gtk-accesskit
+          key: gtk-accesskit-windows-${{ hashFiles('packaging/accesskit/gtk.sh') }}
+      - name: GTK con AccessKit
+        shell: msys2 {0}
+        run: bash packaging/accesskit/gtk.sh gtk-accesskit
+      - name: Mirar las tres apps
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $dll = Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll | Select-Object -First 1
+          foreach ($x in @(@('petal','v0.1.0-beta.2-windows.1'), @('stem','v0.1.0-beta.1-windows.1'), @('leaf','v0.1.0-beta.3-windows.1'))) {
+            gh release download $x[1] -R "frandavid100/$($x[0])" -p '*portable.zip' -D zips
+            Expand-Archive (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName "$env:RUNNER_TEMP\$($x[0])"
+            $exe = (Get-ChildItem "$env:RUNNER_TEMP\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
+            $old = Join-Path (Split-Path $exe) 'libgtk-4-1.dll'
+            "===== $($x[0]) TAL COMO SE PUBLICA: GTK de $([int]((Get-Item $old).Length/1KB)) KB"
+            ./packaging/accesskit/look.ps1 $exe
+            if ($dll) {
+              Copy-Item $dll.FullName $old -Force
+              "===== $($x[0]) CON ACCESSKIT: GTK de $([int]($dll.Length/1KB)) KB"
+              ./packaging/accesskit/look.ps1 $exe
+            }
+          }
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew update --quiet
+          brew install --quiet pkgconf gettext gtk4 meson ninja sassc
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: gtk-accesskit
+          key: gtk-accesskit-mac-${{ hashFiles('packaging/accesskit/gtk.sh') }}
+      - name: GTK con AccessKit
+        run: bash packaging/accesskit/gtk.sh gtk-accesskit
+      - name: Mirar las tres apps
+        if: ${{ !cancelled() }}
+        run: |
+          lib=$(find gtk-accesskit -name 'libgtk-4.1.dylib' | head -1)
+          for x in petal:v0.1.0-beta.2-macos.1 stem:v0.1.0-beta.1-macos.1 leaf:v0.1.0-beta.3-macos.1; do
+            name=${x%%:*}
+            gh release download "${x#*:}" -R "frandavid100/$name" -p '*arm64.zip' -D "zips/$name"
+            mkdir "$RUNNER_TEMP/$name"; ditto -x -k zips/$name/*.zip "$RUNNER_TEMP/$name"
+            app=$(find "$RUNNER_TEMP/$name" -maxdepth 2 -name '*.app' | head -1)
+            echo "===== $name TAL COMO SE PUBLICA: $(ls -lL "$(find "$app" -name libgtk-4.1.dylib)" | awk '{print $5}')"
+            bash packaging/accesskit/look.sh "$app" || true
+            [ -n "$lib" ] || continue
+            python3 packaging/accesskit/swap.py "$app" "$lib" || continue
+            echo "===== $name CON ACCESSKIT: $(ls -lL "$lib" | awk '{print $5}')"
+            bash packaging/accesskit/look.sh "$app" || true
+          done
