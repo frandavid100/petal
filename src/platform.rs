@@ -54,8 +54,26 @@ pub fn prepare() {
     set("GST_REGISTRY_1_0", cache.join("gstreamer.bin").as_ref());
 }
 
+/// Que cada imagen grande tenga su propia memoria y la devuelva al borrarse. glibc empieza así, pero
+/// tras borrar la primera las mezcla con los datos pequeños, y el hueco se queda sin devolver: el
+/// mismo archivo ocupaba unas veces 113 MiB y otras 149. Fijar el límite lo evita.
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn prepare() {}
+pub fn prepare() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const M_TRIM_THRESHOLD: i32 = -1;
+        const M_MMAP_THRESHOLD: i32 = -3;
+        const LARGE: i32 = 256 * 1024;
+        unsafe extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        // SAFETY: solo cambia dos ajustes de la memoria, con valores que admite.
+        unsafe {
+            mallopt(M_MMAP_THRESHOLD, LARGE);
+            mallopt(M_TRIM_THRESHOLD, LARGE);
+        }
+    }
+}
 
 /// Pone los tipos de letra del paquete en la lista de los del sistema, que es la del menú.
 #[cfg(windows)]
