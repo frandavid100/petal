@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     animations::Animations,
     chart::{self, look::Kind},
-    clips, colors, engine, layouts, preferences, sidebar, slide_size, t, ui,
+    clips, colors, diagram, engine, layouts, preferences, sidebar, slide_size, t, ui,
 };
 
 mod looks;
@@ -505,6 +505,13 @@ impl Toolbar {
                 "deck.chart-data",
             )
             .only_of("chart"),
+            Self::action(
+                "diagram-items",
+                "document-edit-symbolic",
+                t!("Edit Diagram Items"),
+                "deck.diagram-items",
+            )
+            .only_of("diagram"),
             self.menu(
                 "arrange",
                 "petal-arrange-symbolic",
@@ -1181,6 +1188,12 @@ impl Toolbar {
                 Some((ShapeKind::Picture { .. }, _)) => Some("image"),
                 Some((ShapeKind::Chart(_), _)) => Some("chart"),
                 Some((ShapeKind::Media(_), _)) => Some("clip"),
+                // Con una forma de dentro elegida, las herramientas son las de la forma.
+                _ if diagram::selected_in(d) == d.selection.shapes.first().copied()
+                    && shape.is_some() =>
+                {
+                    Some("diagram")
+                }
                 Some((ShapeKind::Shape, false)) => Some("shape"),
                 _ => None,
             };

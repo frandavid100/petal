@@ -2753,6 +2753,7 @@ dependencies = [
  "async-channel",
  "craft-font-catalog",
  "craft-offcrypto",
+ "craft-pptx",
  "deckcraft-anim",
  "deckcraft-engine",
  "deckcraft-pptx",

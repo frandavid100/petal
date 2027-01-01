@@ -9,6 +9,7 @@ mod check;
 mod clips;
 mod colors;
 mod crop;
+mod diagram;
 mod drawing;
 mod engine;
 mod files;

@@ -136,6 +136,7 @@ pub async fn save(uid: u64, path: PathBuf, password: Option<Password>) -> Result
     let snapshot = doc.clone();
     let password = password.map(|p| (*p).clone());
     write(path.clone(), move || {
+        let doc = crate::diagram::settle(&doc);
         let bytes = file::save_bytes(&doc, &format).map_err(|e| e.to_string())?;
         passwords::seal(bytes, password.as_ref().map(|p| p.as_str()))
     })

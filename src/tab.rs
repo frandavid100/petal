@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::{
     bring,
     canvas::Canvas,
-    clips, crop, engine, files, footers,
+    clips, crop, diagram, engine, files, footers,
     history::{self, Repeat},
     layouts::{self, Layouts},
     links, looks, losses,
@@ -183,6 +183,7 @@ impl Tab {
                 action("layout-rename", layouts::rename_dialog),
                 action("layout-delete", |tab| tab.change_layout(layouts::delete)),
             ];
+            action("diagram-items", diagram::edit);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("slide-cut", |t| t.copy_from(true, true));
@@ -1303,6 +1304,9 @@ impl Tab {
         menu.append_section(None, &clip);
         if object {
             let own = gio::Menu::new();
+            if diagram::selected(self.uid.get()).is_some() {
+                own.append(Some(t!("Edit Diagram Items…")), Some("deck.diagram-items"));
+            }
             own.append(Some(t!("Duplicate")), Some("deck.duplicate"));
             own.append(Some(t!("Alternative Text…")), Some("deck.alt-text"));
             own.append(Some(t!("Link…")), Some("deck.link"));

@@ -1494,6 +1494,30 @@ msgstr "Eliminar diseño"
 msgid "Rename…"
 msgstr "Cambiar nombre…"
 
+msgid "Diagram Items"
+msgstr "Elementos del diagrama"
+
+msgid "Edit Diagram Items"
+msgstr "Editar los elementos del diagrama"
+
+msgid "Edit Diagram Items…"
+msgstr "Editar los elementos…"
+
+msgid "Dimmed items don’t fit in this kind of diagram and won’t be shown."
+msgstr "Los elementos atenuados no caben en este tipo de diagrama y no se verán."
+
+msgid "This diagram can’t be edited here."
+msgstr "Este diagrama no se puede editar aquí."
+
+msgid "Add Item"
+msgstr "Añadir elemento"
+
+msgid "Delete Item"
+msgstr "Eliminar elemento"
+
+msgid "Item"
+msgstr "Elemento"
+
 msgid "Move Up"
 msgstr "Subir"
 
@@ -1628,3 +1652,6 @@ msgstr "Conservar el original"
 
 msgid "Paste Slides"
 msgstr "Pegar diapositivas"
+
+msgid "With this change, items that were moved by hand will go back to their usual place."
+msgstr "Con este cambio, los elementos que se movieron a mano volverán a su sitio habitual."

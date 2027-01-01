@@ -12,6 +12,7 @@
 - Para que alguien pruebe una compilación sin quitar la publicada, el artefacto `petal-prueba-*`: es el mismo ejecutable con el identificador acabado en `.Devel`, otro nombre y otro icono (`packaging/devel.py`).
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - Espacio, bordes, estilos y sombra con archivos reales: `PETAL_LOOKS=<carpeta> cargo test looks_from_real -- --ignored`.
+- Los diagramas (SmartArt) se cambian en los datos del archivo, que es de donde PowerPoint saca el dibujo (`src/diagram/`, con `craft_pptx::outline`). Las órdenes `diagram.*` del motor pierden el formato: no las uses. Con archivos reales: `PETAL_DIAGRAMS=<lista> cargo test diagrams_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
 - Los Flatpak salen siempre para x86_64 y ARM (`aarch64`), probados los dos, y sobre una versión de GNOME con soporte: la misma en GitHub (`packaging/build-bundle.sh`) y en FlatPark. Es la política de Leaf, Stem y Petal.
 - Windows y Mac: versiones ocasionales y experimentales, como en Leaf. `windows-mac.yml` compila, empaqueta y prueba (a mano, o en las propuestas que tocan los paquetes); `publish-windows-mac.yml` publica una ejecución a mano de `main` que haya pasado. Si se repite para la misma versión, sube `SEQUENCE` en `packaging/package.py`.
@@ -44,6 +45,7 @@
 | `shows.rs` | Qué se presenta (todas o una selección con nombre) y si se repite |
 | `layouts.rs` | Editar los diseños y lo que se repite en todas las diapositivas. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal layouts_from_disk -- --ignored` |
 | `looks.rs` | Otros colores u otras letras para toda la presentación. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal looks_from_disk -- --ignored` |
+| `diagram/` | Diagramas: `mod.rs` (cambiar los elementos y volver a dibujar), `text.rs` (conservar la letra y lo escrito en las formas), `editor.rs` (ventana de elementos) |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `clips.rs` | Añadir vídeos y sonidos: formatos, portada, menú y música de fondo |

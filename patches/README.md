@@ -82,6 +82,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | espera a craft-libs 12957 | Un SmartArt sin dibujo en el archivo se recoloca al cambiar de tamaño, en vez de verse estirado hasta volver a abrirlo | deckcraft |
 | `fix/pptx-diagram-data` | Los datos de un SmartArt con dibujo, que se escribían solo con el texto: formato, medidas puestas a mano y enlaces | craft-libs, y después deckcraft |
 | `fix/picture-emoji` | Los emojis en color cuando la letra del sistema los trae como imágenes (la de casi todo Linux y la de Mac): salían de un solo color. Solo se leen del disco los que aparecen | deckcraft |
+| espera a craft-libs 12957 | Editar los elementos de un SmartArt (`outline.rs`), y dibujarlo mejor: el estilo elegido a mano para una forma, la sangría de las viñetas, la flecha que rodea un ciclo y las casillas que se ensanchan para su texto | craft-libs |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
