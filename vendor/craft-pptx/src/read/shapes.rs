@@ -174,6 +174,12 @@ fn base(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, nv: Option<&El>) -> Shape {
         s.hidden = c.attr_local("hidden").and_then(value::to_bool).unwrap_or(false);
         s.click = c.child(Local("hlinkClick")).and_then(|h| dml::hyperlink(&mut Src(imp, part), h));
         s.hover = c.child(Local("hlinkHover")).and_then(|h| dml::hyperlink(&mut Src(imp, part), h));
+        s.raw_ext = c
+            .child(Local("extLst"))
+            .and_then(|x| x.children(Local("ext")).find_map(|e| e.child(Local("creationId"))))
+            .and_then(|i| i.attr_local("id"))
+            .filter(|i| crate::is_guid(i))
+            .map(Into::into);
         s.decorative = c.find(Local("decorative")).and_then(|d| d.attr_local("val").and_then(value::to_bool)).unwrap_or(false);
     }
     if let Some(nv) = nv {
@@ -422,7 +428,13 @@ fn pic(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Shape {
     // A picture in a picture placeholder is cut into the layout's shape (a circle, say).
     mark_inherited_geometry(&mut s, e.child(Local("spPr")));
     s.style = e.child(Local("style")).map(style);
-    let pf = e.child(Local("blipFill")).and_then(|b| dml::blip_fill(&mut Src(imp, part), b));
+    let mut pf = e.child(Local("blipFill")).and_then(|b| dml::blip_fill(&mut Src(imp, part), b));
+    if let Some(pf) = &mut pf
+        && let Some(copy) = e.path(&[Local("blipFill"), Local(super::PDF_COPY)])
+        && let Some(pdf) = dml::media_ref(&mut Src(imp, part), copy)
+    {
+        pf.pdf = Some(craft_drawingml::style::PdfCopy { pdf, of: pf.media });
+    }
     let nvpr = e.path(&[Local("nvPicPr"), Local("nvPr")]);
     let vf = nvpr.and_then(|n| n.child(Local("videoFile")));
     let af = nvpr.and_then(|n| n.child(Local("audioFile")).or_else(|| n.child(Local("wavAudioFile"))));

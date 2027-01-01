@@ -393,6 +393,7 @@ fn load(pkg: &Package, name: &str) -> Option<Doc> {
     let mut d = pkg.xml(name)?;
     let rels = pkg.rels(name);
     note_equation_pictures(&mut d.root, 0);
+    note_pdf_copies(&mut d.root, 0);
     // A 3-D model or ink choice stays (even when its `Requires` prefix is not otherwise
     // understood), so the shape reader can keep it and its fallback picture.
     xmlx::resolve_mc_keeping(&mut d.root, &|ac| {
@@ -400,6 +401,30 @@ fn load(pkg: &Package, name: &str) -> Option<Doc> {
         ac.children(Local("Choice")).any(|ch| choice_has_content(ch, &rels, picture) || (picture && shapes::is_zoom(ch)))
     });
     Some(d)
+}
+
+/// The name under which [`note_pdf_copies`] leaves a picture in its other copy.
+const PDF_COPY: &str = "pdfCopy";
+
+/// PowerPoint for Mac has some pictures twice: in PDF, for itself (`Requires="ma"`), and in a
+/// format the others know. The second is the one read. This leaves the first in it.
+fn note_pdf_copies(el: &mut El, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    if el.is(Local("AlternateContent")) {
+        let mac = el.children(Local("Choice")).find(|c| c.attr_local("Requires") == Some("ma"));
+        let pdf = mac.and_then(|c| c.path(&[Local("blipFill"), Local("blip")])).cloned();
+        let other = el.elements_mut().find(|c| c.is(Local("Fallback"))).and_then(|c| c.elements_mut().find(|f| f.is(Local("blipFill"))));
+        if let (Some(mut pdf), Some(other)) = (pdf, other) {
+            pdf.name = PDF_COPY.into();
+            other.children.push(Node::El(pdf));
+            return;
+        }
+    }
+    for c in el.elements_mut() {
+        note_pdf_copies(c, depth + 1);
+    }
 }
 
 /// The name under which [`note_equation_pictures`] leaves a picture in its shape.
@@ -1280,6 +1305,7 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
     if let Some(ext) = root.child(Local("extLst")).filter(|e| !has_rel_refs(e)) {
         m.raw_ext = Some(ext.elements().map(|e| part.keep(e)).collect());
     }
+    keep_creation_id(&part, root, &mut m.raw_ext);
     m
 }
 
@@ -1319,6 +1345,7 @@ fn read_layout(imp: &mut Imp, part: &Part, doc: &Doc) -> Layout {
     if let Some(ext) = root.child(Local("extLst")).filter(|e| !has_rel_refs(e)) {
         l.raw_ext = Some(ext.elements().map(|e| part.keep(e)).collect());
     }
+    keep_creation_id(part, root, &mut l.raw_ext);
     l
 }
 
@@ -1345,6 +1372,15 @@ fn theme_override(imp: &mut Imp, part: &Part) -> Option<craft_drawingml::color::
     }
     imp.override_bytes = bytes;
     craft_drawingml::theme::read_override_colors(&imp.pkg.xml(&rel.target)?.root)
+}
+
+/// Keeps the [`crate::CREATION_URI`] of the slide, layout or master with its other extensions.
+fn keep_creation_id(part: &Part, root: &El, raw: &mut Option<String>) {
+    let exts = root.path(&[Local("cSld"), Local("extLst")]);
+    let id = exts.and_then(|x| x.children(Local("ext")).find(|e| e.attr_local("uri") == Some(crate::CREATION_URI)));
+    if let Some(id) = id {
+        raw.get_or_insert_default().push_str(&part.keep(id));
+    }
 }
 
 fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: LayoutId) -> Slide {
@@ -1382,6 +1418,7 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
     if let Some(ext) = root.child(Local("extLst")).filter(|e| !has_rel_refs(e)) {
         s.raw_ext = Some(ext.elements().map(|e| part.keep(e)).collect());
     }
+    keep_creation_id(part, root, &mut s.raw_ext);
     s
 }
 
