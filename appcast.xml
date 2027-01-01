@@ -4,18 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <channel>
 <title>Petal</title>
 <item>
-<title>0.1.0-beta.2</title>
-<pubDate>Fri, 01 Jan 2027 10:09:43 -0000</pubDate>
-<sparkle:version>10020201</sparkle:version>
-<sparkle:shortVersionString>0.1.0-beta.2</sparkle:shortVersionString>
+<title>0.1.0-beta.3</title>
+<pubDate>Fri, 01 Jan 2027 11:10:57 -0000</pubDate>
+<sparkle:version>10020301</sparkle:version>
+<sparkle:shortVersionString>0.1.0-beta.3</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
 <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-<description xml:lang="en"><![CDATA[<ul><li>Fixes lines with text that lost it, without warning, when they were attached to a shape and the presentation was saved.</li><li>Uses much less memory on computers without a graphics card, and less processor while presenting.</li><li>After moving slides, their numbers are saved up to date, also in the notes.</li><li>PowerPoint 97 to 2003 presentations: fixes missing circles, indents, rotated text and contrast.</li><li>In the bar, tables now come before charts. If you customized yours, it stays as it is.</li><li>The icon is larger, like those of other GNOME apps.</li><li>Says that it cannot open OpenDocument presentations (.odp) yet, instead of calling them damaged.</li><li>On Windows, Petal appears in “Open with”. On a Mac, the question about saving gets the keyboard when you quit from the Dock.</li></ul>]]></description>
-<description xml:lang="es"><![CDATA[<ul><li>Corrige las líneas con texto que lo perdían sin aviso al engancharlas a una forma y guardar.</li><li>Gasta mucha menos memoria en los equipos sin tarjeta gráfica, y menos procesador al presentar.</li><li>Al mover diapositivas, sus números se guardan al día, también en las notas.</li><li>Presentaciones de PowerPoint 97 a 2003: corrige círculos que no salían, sangrías, textos girados y contraste.</li><li>En la barra, las tablas van ahora antes que los gráficos. Si has personalizado la tuya, se queda como está.</li><li>El icono es más grande, como los de otras aplicaciones de GNOME.</li><li>Dice que aún no puede abrir presentaciones de OpenDocument (.odp), en vez de darlas por dañadas.</li><li>En Windows, Petal aparece en «Abrir con». En Mac, la pregunta de guardar recibe el teclado al salir desde el Dock.</li></ul>]]></description>
-<enclosure url="https://github.com/frandavid100/petal/releases/download/v0.1.0-beta.2-macos.1/Petal-0.1.0-beta.2-macos.1-arm64.zip" length="52276969" type="application/octet-stream" sparkle:edSignature="W2Kb9SKWIIaJ8Y8hgvXT27WAthKSCnNlep80345sGhzXEINxfL6Xyp+h22FsAvN+xvKUeYcMb0L4JspxnEdZBQ=="></enclosure>
+<description xml:lang="en"><![CDATA[<ul><li>Fixes a crash, a few seconds after starting to use Petal with a screen reader. It affected all earlier versions.</li><li>Pictures pasted in PowerPoint for Mac keep their PDF copy when you save.</li><li>SmartArt is no longer stretched after changing its size or layout.</li></ul>]]></description>
+<description xml:lang="es"><![CDATA[<ul><li>Corrige un cierre inesperado a los pocos segundos de usar Petal con un lector de pantalla. Afectaba a todas las versiones anteriores.</li><li>Al guardar, las imágenes pegadas en PowerPoint para Mac conservan su copia en PDF.</li><li>Los SmartArt ya no se ven estirados al cambiarles el tamaño o el diseño.</li></ul>]]></description>
+<enclosure url="https://github.com/frandavid100/petal/releases/download/v0.1.0-beta.3-macos.1/Petal-0.1.0-beta.3-macos.1-arm64.zip" length="52281131" type="application/octet-stream" sparkle:edSignature="goe7/BobSPlZtTv11c/thgKGgELRAO/6CM9X3Wdgms9nl5U5Wg7ofjr8popT5kUKJmtq15+l9EyTRgFWhsTTDw=="></enclosure>
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: TXi1I73FhFohbq0XvXy1BRlTtt63Hs9bbkDFf1+xq/Tu2plzFfTn/J/osVfy/kMtZz1o7gF3SM1l094y5KVMDQ==
-length: 2857
+edSignature: P6XkifhWtpqCIh3GZdbCLYNaRXJcclMNdEIHgELsEFujWglp+y7PcRyw18AqfW/o83ouRye+dt8JUb4pNTY+DA==
+length: 1794
 -->
