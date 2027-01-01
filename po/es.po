@@ -1376,3 +1376,78 @@ msgstr "Insertar vídeo"
 
 msgid "Insert Sound"
 msgstr "Insertar sonido"
+
+msgid "Paragraph Spacing"
+msgstr "Espacio entre párrafos"
+
+msgid "Before"
+msgstr "Antes"
+
+msgid "After"
+msgstr "Después"
+
+msgid "Borders"
+msgstr "Bordes"
+
+msgid "All Borders"
+msgstr "Todos los bordes"
+
+msgid "Outside Borders"
+msgstr "Bordes exteriores"
+
+msgid "Inside Borders"
+msgstr "Bordes interiores"
+
+msgid "Top Border"
+msgstr "Borde superior"
+
+msgid "Bottom Border"
+msgstr "Borde inferior"
+
+msgid "No Border"
+msgstr "Sin borde"
+
+msgid "Style"
+msgstr "Estilo"
+
+msgid "Table Style"
+msgstr "Estilo de la tabla"
+
+msgid "No Style"
+msgstr "Sin estilo"
+
+msgid "Grid Only"
+msgstr "Solo cuadrícula"
+
+msgid "Grid"
+msgstr "Cuadrícula"
+
+msgid "Header and Border"
+msgstr "Encabezado y marco"
+
+msgid "Bands"
+msgstr "Franjas"
+
+msgid "accent"
+msgstr "énfasis"
+
+msgid "Clear Cell Formatting"
+msgstr "Quitar colores y bordes de las celdas"
+
+msgid "Shadow"
+msgstr "Sombra"
+
+msgid "No Shadow"
+msgstr "Sin sombra"
+
+msgid "Around"
+msgstr "Alrededor"
+
+msgid "Below"
+msgstr "Debajo"
+
+msgid "Below and Right"
+msgstr "Debajo y a la derecha"
+
+msgid "Inside"
+msgstr "Por dentro"

@@ -9,6 +9,8 @@ use deckcraft_engine::{
 };
 use serde_json::Value;
 
+use crate::{shadow, tables};
+
 thread_local! {
     static SESSION: RefCell<Session> = RefCell::new(new_session());
 }
@@ -52,6 +54,13 @@ pub fn edit(uid: u64, label: &str, change: impl FnOnce(&mut Presentation, &Selec
 
 /// Ejecuta una orden sobre el documento `uid`.
 pub fn run(uid: u64, command: &str, params: Value) -> Result<Value, String> {
+    // Estas las hace Petal: las del motor cambian más de lo que se pide.
+    match command {
+        "table.borders" => return tables::set_borders(uid, &params).map(|()| Value::Null),
+        "table.style" => return tables::set_style(uid, &params).map(|()| Value::Null),
+        "shape.effects" => return shadow::set(uid, &params).map(|()| Value::Null),
+        _ => {}
+    }
     let (result, requests) = with(uid, |s| {
         let result = s.execute(command, &params).map_err(|e| e.to_string());
         (result, std::mem::take(&mut s.ui_requests))
@@ -117,6 +126,7 @@ pub fn enabled(uid: u64, command: &str) -> bool {
         match command.split('.').next() {
             Some("table") => kinds.any(|k| matches!(k, ShapeKind::Table(_))),
             Some("picture") => kinds.any(|k| matches!(k, ShapeKind::Picture { .. })),
+            _ if command == "shape.effects" => shadow::can(d),
             // No tienen relleno ni borde suyos: se verían en pantalla y no se guardarían.
             _ if matches!(command, "shape.fill" | "shape.line") => !kinds.any(holds_foreign),
             _ => true,
