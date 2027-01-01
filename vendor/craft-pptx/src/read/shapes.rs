@@ -710,8 +710,8 @@ fn vml_index(pkg: &crate::package::Package, vml: &str) -> std::collections::Hash
 }
 
 /// A diagram's data part, without the link to its cached drawing: that link is a slide
-/// relationship id, which a save renumbers. Only diagrams whose drawing is missing or empty get
-/// here, and those are drawn from their data.
+/// relationship id, which a save renumbers. One whose drawing is missing or empty is drawn from its
+/// data; for the others a save links the drawing it writes.
 fn diagram_data(imp: &mut Imp, target: &str) -> Option<crate::MediaId> {
     let norm_target = craft_opc::normalize(target);
     if let Some(&id) = imp.media_by_part.get(&norm_target) {
@@ -777,6 +777,11 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
             if let Some(n) = d.nodes.get_mut(k) {
                 n.picture = media;
             }
+        }
+        // The data model itself, to write it back.
+        let mut kept = vec![];
+        if carry_part(imp, dm, "data".into(), 0, &mut kept) {
+            d.data = kept;
         }
     }
     Some(g)
@@ -1058,6 +1063,7 @@ fn diagram_outline(imp: &Imp, part: &Part, rel_ids: &El, data: &El) -> Option<cr
         layout_xml,
         style_xml: raw("r:qs"),
         colors_xml: raw("r:cs"),
+        data: vec![],
     })
 }
 

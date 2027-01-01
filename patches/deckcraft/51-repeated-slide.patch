@@ -1,0 +1,321 @@
+commit 0fc7a17f34bdc46e00088f109b1eb833ae86b186
+Author: Claude <noreply@anthropic.com>
+Date:   Fri Jan 1 10:41:36 2027 +0000
+
+    Presentar: una selección puede repetir una diapositiva
+    
+    El paso por la presentación buscaba la diapositiva actual por su número y encontraba siempre
+    la primera de las repetidas, así que volvía atrás y no llegaba al final. Ahora recuerda en qué
+    puesto de la selección está. También con la rueda, los enlaces, Inicio y Fin.
+    
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+    Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+
+diff --git a/crates/anim/src/show.rs b/crates/anim/src/show.rs
+index 33e5e4a..32dad69 100644
+--- a/crates/anim/src/show.rs
++++ b/crates/anim/src/show.rs
+@@ -70,6 +70,9 @@ pub struct ShowState {
+     pub(crate) runs: BTreeMap<usize, SlideRun>,
+     /// One-shot visit order (Custom Show from the dialog or a click). `None` uses [`show_order`].
+     order: Option<Vec<usize>>,
++    /// Which entry of the visit order is shown. A custom show can list a slide more than once, so
++    /// the slide alone doesn't tell. `None` after a jump to a slide: its first entry.
++    place: Option<usize>,
+     /// Name of the custom show being played, when there is one.
+     custom: Option<String>,
+     /// Return to Zoom: (zoom slide, last zoomed slide). Advancing past the last zoomed slide goes
+@@ -211,6 +214,7 @@ impl ShowState {
+         self.leave(pres);
+         self.active = true;
+         self.slide = i;
++        self.place = None;
+         self.ended = false;
+         self.backward = false;
+         // Time spent elsewhere never counts for this slide's triggered animations.
+@@ -239,8 +243,39 @@ impl ShowState {
+         self.visible_step(pres, self.slide, true, 1)
+     }
+ 
+-    fn prev_index(&self, pres: &Presentation) -> Option<usize> {
+-        self.visible_step(pres, self.slide, false, 1)
++    /// The entry of `order` that shows slide `from`: the one the show is at, or the first.
++    fn place_of(&self, order: &[usize], from: usize) -> Option<usize> {
++        let here = self.place.filter(|&p| from == self.slide && order.get(p) == Some(&from));
++        here.or_else(|| order.iter().position(|&i| i == from))
++    }
++
++    /// Jump to entry `place` of `order`. Unlike [`Self::goto`], it tells a repeated slide's
++    /// entries apart.
++    fn goto_place(&mut self, pres: &Presentation, order: &[usize], place: Option<usize>) -> ShowAction {
++        let Some((place, &i)) = place.and_then(|p| Some((p, order.get(p)?))) else { return ShowAction::None };
++        self.zoom = None;
++        self.enter(pres, i);
++        self.place = Some(place);
++        ShowAction::Slide(i)
++    }
++
++    /// Jump to the first slide of the show.
++    pub fn first(&mut self, pres: &Presentation) -> ShowAction {
++        self.goto_place(pres, &self.visit(pres), Some(0))
++    }
++
++    /// Jump to the last slide of the show.
++    pub fn last(&mut self, pres: &Presentation) -> ShowAction {
++        let order = self.visit(pres);
++        self.goto_place(pres, &order, order.len().checked_sub(1))
++    }
++
++    /// Turn `slides` slides at once, without their animations, stopping at the first or last one
++    /// (the pointer wheel). `ShowAction::None` when the show is already there.
++    pub fn turn(&mut self, pres: &Presentation, forward: bool, slides: usize) -> ShowAction {
++        let order = self.visit(pres);
++        let target = self.walk(&order, self.slide, forward, slides, true).filter(|&p| Some(p) != self.place_of(&order, self.slide));
++        self.goto_place(pres, &order, target)
+     }
+ 
+     /// Show the end screen without advancing a step (the pointer wheel past the last visible
+@@ -264,13 +299,18 @@ impl ShowState {
+     }
+ 
+     fn visible_step_in(&self, pres: &Presentation, from: usize, forward: bool, steps: usize, clamp: bool) -> Option<usize> {
++        let order = self.visit(pres);
++        self.walk(&order, from, forward, steps, clamp).and_then(|p| order.get(p).copied())
++    }
++
++    /// The entry of `order` that is `steps` after or before slide `from`.
++    fn walk(&self, order: &[usize], from: usize, forward: bool, steps: usize, clamp: bool) -> Option<usize> {
+         if steps == 0 {
+             return None;
+         }
+-        let order = self.visit(pres);
+         // A `from` that is not in the order (a hidden slide opened by number) reaches the
+         // nearest visible slide in the direction, which counts as the first step.
+-        let (start, used) = match order.iter().position(|&i| i == from) {
++        let (start, used) = match self.place_of(order, from) {
+             Some(p) => (p, 0),
+             None if forward => (order.iter().position(|&i| i > from)?, 1),
+             None => (order.iter().rposition(|&i| i < from)?, 1),
+@@ -283,7 +323,7 @@ impl ShowState {
+         } else {
+             start.checked_sub(rest)?
+         };
+-        order.get(q).copied()
++        (q < order.len()).then_some(q)
+     }
+ 
+     /// Click / → / Space: finish the playing step, else play the next step, else go to the next slide.
+@@ -313,21 +353,14 @@ impl ShowState {
+             self.playing = false;
+             return ShowAction::Slide(back);
+         }
+-        match self.next_index(pres) {
+-            Some(i) => {
++        let order = self.visit(pres);
++        let place = self.walk(&order, self.slide, true, 1, false).or_else(|| looping(pres).then_some(0));
++        match place.and_then(|p| Some((p, *order.get(p)?))) {
++            Some((place, i)) => {
+                 self.enter_forward(pres, i);
++                self.place = Some(place);
+                 ShowAction::Slide(i)
+             }
+-            None if looping(pres) => match self.visit(pres).first() {
+-                Some(&i) => {
+-                    self.enter_forward(pres, i);
+-                    ShowAction::Slide(i)
+-                }
+-                None => {
+-                    self.ended = true;
+-                    ShowAction::End
+-                }
+-            },
+             None => {
+                 self.ended = true;
+                 self.playing = false;
+@@ -371,17 +404,19 @@ impl ShowState {
+             self.step = k;
+             return ShowAction::StepBack(k);
+         }
+-        let target = match self.prev_index(pres) {
+-            Some(i) => Some(i),
+-            None if looping(pres) => self.visit(pres).last().copied().filter(|&i| i != self.slide),
++        let order = self.visit(pres);
++        let target = match self.walk(&order, self.slide, false, 1, false) {
++            Some(p) => Some(p),
++            None if looping(pres) => order.len().checked_sub(1).filter(|&p| Some(p) != self.place_of(&order, self.slide)),
+             None => None,
+         };
+-        match target {
+-            Some(i) => {
++        match target.and_then(|p| Some((p, *order.get(p)?))) {
++            Some((place, i)) => {
+                 // A slide the show has been to looks as it was left; one it has not been to is
+-                // shown fully built.
+-                let seen = self.runs.get(&i).is_some_and(|r| r.visited);
++                // shown fully built, and so is the same slide listed twice in a row.
++                let seen = i != self.slide && self.runs.get(&i).is_some_and(|r| r.visited);
+                 self.enter(pres, i);
++                self.place = Some(place);
+                 if !seen {
+                     self.step = ShowState::steps(pres, i);
+                     self.playing = false;
+@@ -399,28 +434,34 @@ impl ShowState {
+             return ShowAction::None;
+         }
+         self.zoom = None;
++        // The slide already shown keeps its place in the show.
++        let place = self.place.filter(|_| i == self.slide);
+         self.enter(pres, i);
++        self.place = place;
+         ShowAction::Slide(i)
+     }
+ 
+     /// Follow a clicked hyperlink or shape action. `last_viewed` is the slide shown before the
+     /// current one (Last Slide Viewed). Moves to slide targets; everything else is for the UI.
+     pub fn follow(&mut self, pres: &Presentation, action: &Action, last_viewed: Option<usize>) -> LinkJump {
++        let jump = |action| if action == ShowAction::None { LinkJump::None } else { LinkJump::Show(action) };
+         let target = match action {
+             Action::Url { url } => return if safe_url(url) { LinkJump::Open(url.trim().to_string()) } else { LinkJump::None },
+             Action::EndShow => return LinkJump::Exit,
+             Action::Slide { slide } => pres.slides.iter().position(|s| s.id == *slide),
+-            Action::NextSlide => self.next_index(pres),
+-            Action::PreviousSlide => self.prev_index(pres),
+-            Action::FirstSlide => self.visit(pres).first().copied(),
+-            Action::LastSlide => self.visit(pres).last().copied(),
++            Action::NextSlide | Action::PreviousSlide => {
++                let order = self.visit(pres);
++                let place = self.walk(&order, self.slide, matches!(action, Action::NextSlide), 1, false);
++                return jump(self.goto_place(pres, &order, place));
++            }
++            Action::FirstSlide => return jump(self.first(pres)),
++            Action::LastSlide => return jump(self.last(pres)),
+             Action::LastViewed => last_viewed,
+             Action::CustomShow { name, .. } => {
+                 let Some(order) = custom_indices(pres, name) else { return LinkJump::None };
+-                let Some(&i) = order.first() else { return LinkJump::None };
+                 self.order = Some(order);
+                 self.custom = Some(name.clone());
+-                return LinkJump::Show(self.goto(pres, i));
++                return jump(self.first(pres));
+             }
+             // Programs, media and other actions aren't followed.
+             Action::Program { .. } | Action::PlayMedia | Action::NoAction | Action::Other { .. } => None,
+diff --git a/crates/anim/src/tests.rs b/crates/anim/src/tests.rs
+index e7055a9..59c9bfa 100644
+--- a/crates/anim/src/tests.rs
++++ b/crates/anim/src/tests.rs
+@@ -1188,6 +1188,45 @@ fn playing_a_custom_show_stays_on_its_slides() {
+     assert_eq!(s.slide, 4, "an unknown custom show leaves the current slide");
+ }
+ 
++#[test]
++fn a_slide_listed_twice_in_a_custom_show_is_shown_in_both_places() {
++    use deckcraft_model::text::Action;
++    let mut p = pres(4);
++    // Slides 1, 2, 1, 1, 3.
++    let slides = [1000, 1001, 1000, 1000, 1002].map(SlideId).to_vec();
++    p.custom_shows = vec![CustomShow { name: "Twice".into(), slides }];
++    p.show.custom_show = Some("Twice".into());
++
++    let mut s = ShowState::new(&p);
++    let forward: Vec<_> = (0..5).map(|_| s.next(&p)).collect();
++    assert_eq!(forward, [ShowAction::Slide(1), ShowAction::Slide(0), ShowAction::Slide(0), ShowAction::Slide(2), ShowAction::End]);
++    assert_eq!(s.prev(&p), ShowAction::Slide(2), "back from the end screen");
++    let back: Vec<_> = (0..5).map(|_| s.prev(&p)).collect();
++    assert_eq!(back, [ShowAction::Slide(0), ShowAction::Slide(0), ShowAction::Slide(1), ShowAction::Slide(0), ShowAction::None]);
++
++    // The pointer wheel, links, and the first and last slides keep count too.
++    assert_eq!(s.turn(&p, true, 2), ShowAction::Slide(0));
++    assert_eq!(s.turn(&p, true, 9), ShowAction::Slide(2));
++    assert_eq!(s.turn(&p, true, 1), ShowAction::None);
++    assert_eq!(s.turn(&p, false, 1), ShowAction::Slide(0));
++    assert_eq!(s.follow(&p, &Action::NextSlide, None), LinkJump::Show(ShowAction::Slide(2)));
++    assert_eq!(s.first(&p), ShowAction::Slide(0));
++    assert_eq!(s.peek_next(&p), Some(1));
++    // Jumping to a slide goes to the first place it has.
++    s.last(&p);
++    s.goto(&p, 0);
++    assert_eq!(s.next(&p), ShowAction::Slide(1));
++
++    // A looping show that begins and ends with the same slide goes round both ways.
++    p.custom_shows[0].slides = [1000, 1001, 1000].map(SlideId).to_vec();
++    p.show.loop_until_esc = true;
++    let mut s = ShowState::new(&p);
++    assert_eq!(s.prev(&p), ShowAction::Slide(0));
++    assert_eq!(s.prev(&p), ShowAction::Slide(1));
++    let round: Vec<_> = (0..3).map(|_| s.next(&p)).collect();
++    assert_eq!(round, [ShowAction::Slide(0), ShowAction::Slide(0), ShowAction::Slide(1)]);
++}
++
+ #[test]
+ fn show_steps_through_builds() {
+     let mut p = pres(2);
+diff --git a/crates/ui-egui/src/show/commands.rs b/crates/ui-egui/src/show/commands.rs
+index b73d468..852437a 100644
+--- a/crates/ui-egui/src/show/commands.rs
++++ b/crates/ui-egui/src/show/commands.rs
+@@ -180,8 +180,8 @@ pub(crate) fn run_command(
+             }
+             None
+         }
+-        First => show.state.first_index(doc).map(|i| show.state.goto(doc, i)),
+-        Last => show.state.last_index(doc).map(|i| show.state.goto(doc, i)),
++        First => Some(show.state.first(doc)),
++        Last => Some(show.state.last(doc)),
+         Pen => {
+             show.set_pen(!show.pen);
+             None
+diff --git a/crates/ui-egui/src/show/ui.rs b/crates/ui-egui/src/show/ui.rs
+index 276f65a..feb869e 100644
+--- a/crates/ui-egui/src/show/ui.rs
++++ b/crates/ui-egui/src/show/ui.rs
+@@ -288,13 +288,8 @@ fn wheel_lines(ctx: &egui::Context, show: &mut Show, doc: &Presentation, now: f6
+             }
+             show.ended = false;
+             // Resume the last visible slide, even when the show ended from a hidden tail.
+-            let Some(target) = show.state.last_index(doc) else { continue };
+-            out.actions.push(show.state.goto(doc, target));
+-            if count > 1
+-                && let Some(target) = show.state.visible_step_clamped(doc, target, false, count - 1)
+-            {
+-                out.actions.push(show.state.goto(doc, target));
+-            }
++            out.actions.push(show.state.last(doc));
++            out.actions.push(show.state.turn(doc, false, count - 1));
+             continue;
+         }
+         let forward = by > 0;
+@@ -302,19 +297,12 @@ fn wheel_lines(ctx: &egui::Context, show: &mut Show, doc: &Presentation, now: f6
+         if forward && show.finish_transition(show.clock(now)) {
+             continue;
+         }
+-        match show.state.visible_step_clamped(doc, show.state.slide, forward, count) {
+-            Some(target) if target != show.state.slide => out.actions.push(show.state.goto(doc, target)),
+-            Some(_) | None if forward => {
++        match show.state.turn(doc, forward, count) {
++            deckcraft_anim::ShowAction::None if forward => {
+                 // A looping show wraps from its last visible slide to the first instead of ending.
+-                if deckcraft_anim::looping(doc)
+-                    && let Some(first) = show.state.first_index(doc)
+-                {
+-                    out.actions.push(show.state.goto(doc, first));
+-                    if count > 1
+-                        && let Some(target) = show.state.visible_step_clamped(doc, first, true, count - 1)
+-                    {
+-                        out.actions.push(show.state.goto(doc, target));
+-                    }
++                if deckcraft_anim::looping(doc) && show.state.first_index(doc).is_some() {
++                    out.actions.push(show.state.first(doc));
++                    out.actions.push(show.state.turn(doc, true, count - 1));
+                 } else {
+                     // A notch that cannot move forward shows the end screen instead of being
+                     // swallowed, as a trackpad flick past the last slide does.
+@@ -322,7 +310,7 @@ fn wheel_lines(ctx: &egui::Context, show: &mut Show, doc: &Presentation, now: f6
+                     show.ended = true;
+                 }
+             }
+-            _ => {}
++            action => out.actions.push(action),
+         }
+     }
+ }
