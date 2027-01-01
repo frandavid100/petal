@@ -85,6 +85,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/ppt-transitions` | Las transiciones de un .ppt y el paso automático de sus diapositivas, que no se leían | deckcraft |
 | `fix/ppt-connectors` | Las líneas de un .ppt siguen unidas a sus formas; se guardaban sueltas | deckcraft |
 | `fix/ppt-shows` | Cómo se presenta un .ppt (en bucle, en un quiosco, sin tiempos, solo unas diapositivas) y sus selecciones | deckcraft |
+| `fix/ppt-tables` | Las tablas de un .ppt, que llegaban como un grupo de rectángulos y líneas | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
