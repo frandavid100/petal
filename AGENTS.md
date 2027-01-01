@@ -22,6 +22,7 @@
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
 | `steady.rs` | Evita los cierres de libadwaita al arrastrar pestañas |
 | `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara |
+| `workday.rs` | Prueba aparte: jornadas de trabajo con la app de verdad, que maneja `tools/workday.py`. Repetirla en cada beta y con la candidata, con el GTK del paquete |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
 | `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
 | `losses/old.rs` | Lo que tiene un `.ppt`, leído sin el motor, para avisar también de lo que el motor no lee |

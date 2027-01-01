@@ -1376,3 +1376,35 @@ fn handle(cr: &gtk::cairo::Context, at: Point, accent: &gdk::RGBA, filled: bool)
     cr.set_line_width(1.5);
     let _ = cr.stroke();
 }
+
+#[cfg(test)]
+impl Canvas {
+    /// Se ve la presentación como está ahora.
+    pub fn settled(&self) -> bool {
+        let imp = self.imp();
+        let now = engine::read(imp.uid.get(), |d| (d.doc.clone(), d.selection.slide));
+        !imp.busy.get()
+            && now.is_some_and(|(doc, slide)| {
+                let drawn = imp.drawn.borrow();
+                doc.slides.is_empty()
+                    || drawn
+                        .as_ref()
+                        .is_some_and(|(f, _)| f.slide == slide && Arc::ptr_eq(&f.doc, &doc))
+            })
+    }
+
+    /// El centro de un objeto, en puntos del lienzo, si está a la vista.
+    pub fn center(&self, id: u32) -> Option<(f64, f64)> {
+        let place = engine::read(self.imp().uid.get(), |d| {
+            let shape = d.shape(ShapeId(id))?;
+            let x = cmd::xfrm_of(&d.doc, &d.selection, shape);
+            Some(x.affine() * Point::new(x.w / 2.0, x.h / 2.0))
+        })??;
+        let at = self.to_widget() * place;
+        let inside = at.x > 0.0
+            && at.y > 0.0
+            && at.x < f64::from(self.width())
+            && at.y < f64::from(self.height());
+        inside.then_some((at.x, at.y))
+    }
+}
