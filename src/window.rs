@@ -128,9 +128,6 @@ impl Window {
             #[weak]
             app,
             move |window: &adw::ApplicationWindow| {
-                if !window.is_active() {
-                    return;
-                }
                 let free = window.visible_dialog().is_none();
                 for (action, keys) in SHORTCUTS {
                     if action.starts_with("deck.") {
@@ -140,7 +137,12 @@ impl Window {
             }
         );
         this.window.connect_visible_dialog_notify(keys.clone());
-        this.window.connect_is_active_notify(keys);
+        // Son de toda la app: al pasar a otra ventana cuenta si esa tiene un diálogo.
+        this.window.connect_is_active_notify(move |window| {
+            if window.is_active() {
+                keys(window);
+            }
+        });
         this.tabs.connect_selected_page_notify(glib::clone!(
             #[weak]
             this,
