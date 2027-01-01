@@ -140,8 +140,12 @@ jobs:
           if ($setup.ExitCode -ne 0) { throw "El instalador da $($setup.ExitCode)" }
           python packaging/test-package.py "$folder\bin\petal.exe" common/samples
           if ($LASTEXITCODE -ne 0) { throw 'La aplicación instalada no funciona' }
+          python packaging/windows/test-explorer.py "$folder\bin\petal.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'El Explorador no abre presentaciones con Petal' }
           $remove = Start-Process "$folder\unins000.exe" $options -PassThru -Wait
           if ($remove.ExitCode -ne 0 -or (Test-Path "$folder\bin\petal.exe")) { throw 'No se desinstala' }
+          python packaging/windows/test-explorer.py
+          if ($LASTEXITCODE -ne 0) { throw 'Quedan restos en el registro' }
       - name: Pruebas
         run: cargo test --release --locked
       - name: Sumas
