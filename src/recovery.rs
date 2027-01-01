@@ -133,7 +133,11 @@ fn save() {
                 write(&folder(), uid, doc, path, password)
             })
             .await;
-            if !matches!(result, Ok(Ok(()))) {
+            let kept = matches!(result, Ok(Ok(())));
+            if let Some(tab) = tab.upgrade() {
+                tab.set_kept(kept);
+            }
+            if !kept {
                 eprintln!("petal: copia de recuperación: {result:?}");
                 WRITTEN.with_borrow_mut(|written| written.remove(&uid));
             }
