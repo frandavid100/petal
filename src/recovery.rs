@@ -4,9 +4,13 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     fs::{File, TryLockError},
+    io::Write,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -14,6 +18,7 @@ use deckcraft_engine::{DocState, Session, cmd::file, model::Presentation, recove
 use gtk::{gio, glib};
 use posy_ui::Stamp;
 use serde_json::json;
+use zeroize::Zeroizing;
 
 use crate::{
     engine, files,
@@ -158,26 +163,42 @@ fn save() {
     });
 }
 
-/// Si hay que escribir dentro del propio archivo `path`, deja antes una copia, aunque no haya cambios:
-/// si Petal se cierra a mitad, el archivo queda incompleto y la presentación solo está en la copia.
-#[cfg(unix)]
-pub async fn before_writing(tab: &crate::tab::Tab, path: &Path) {
-    let (uid, path) = (tab.uid.get(), path.to_path_buf());
-    let target = path.clone();
-    let in_place = gio::spawn_blocking(move || crate::disk::only_in_place(&target)).await;
-    let (Ok(true), Some(doc)) = (in_place, engine::read(uid, |d| d.doc.clone())) else {
-        return;
-    };
-    WRITTEN.with_borrow_mut(|written| written.insert(uid, doc.clone()));
-    let password = tab.recovery_password().map(|p| (*p).clone());
-    let result = gio::spawn_blocking(move || {
-        let password = password.as_ref().map(|p| p.as_str());
-        write(&folder(), uid, doc, Some(path), password)
-    })
-    .await;
-    if !matches!(result, Ok(Ok(()))) {
-        eprintln!("petal: copia de recuperación: {result:?}");
-        WRITTEN.with_borrow_mut(|written| written.remove(&uid));
+/// La copia que se deja antes de escribir dentro del propio archivo, aunque no haya cambios: si Petal
+/// se cierra a mitad, queda incompleto y la presentación solo está en la copia.
+#[derive(Clone)]
+pub struct Before {
+    uid: u64,
+    doc: Arc<Presentation>,
+    path: PathBuf,
+    password: Option<Zeroizing<String>>,
+    written: Arc<AtomicBool>,
+}
+
+impl Before {
+    pub fn new(uid: u64, doc: Arc<Presentation>, path: &Path, password: Option<Password>) -> Self {
+        Self {
+            uid,
+            doc,
+            path: path.into(),
+            password: password.map(|p| (*p).clone()),
+            written: Arc::default(),
+        }
+    }
+
+    /// Escribe la copia. En el hilo que guarda.
+    pub fn write(self) {
+        let password = self.password.as_ref().map(|p| p.as_str());
+        match write(&folder(), self.uid, self.doc, Some(self.path), password) {
+            Ok(()) => self.written.store(true, Ordering::Relaxed),
+            Err(error) => eprintln!("petal: copia de recuperación: {error}"),
+        }
+    }
+
+    /// Ya se ha guardado, o no se ha podido. En el hilo de la interfaz.
+    pub fn done(self) {
+        if self.written.load(Ordering::Relaxed) {
+            WRITTEN.with_borrow_mut(|written| written.insert(self.uid, self.doc));
+        }
     }
 }
 
@@ -226,9 +247,26 @@ fn write_sealed(
         ("json", about.to_string().into_bytes()),
     ] {
         let file = folder.join(format!("{uid}.{kind}"));
-        files::replace(&file, &bytes, gio::FileCreateFlags::PRIVATE).map_err(|e| e.to_string())?;
+        put(&file, &bytes).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Escribe un archivo que solo puede leer su dueño, de una vez, como los del motor.
+fn put(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".tmp");
+    let mut options = File::options();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&new)?;
+    let done = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    done.and_then(|()| std::fs::rename(&new, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&new);
+        })
 }
 
 /// Las copias que nadie tiene abiertas, de la más reciente a la más antigua. Lee el disco.

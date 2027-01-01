@@ -734,9 +734,15 @@ impl Window {
         }
         let password = tab.password.borrow().clone();
         let saving = tab.watch.saving();
-        #[cfg(unix)]
-        crate::recovery::before_writing(tab, &path).await;
-        let saved = files::save(tab.uid.get(), path.clone(), password.clone(), before).await;
+        let sealed = tab.recovery_password();
+        let saved = files::save(
+            tab.uid.get(),
+            path.clone(),
+            password.clone(),
+            sealed,
+            before,
+        )
+        .await;
         if saved == Ok(true) {
             tab.watch.follow(Some((&path, Stamp::of(&path))));
         }

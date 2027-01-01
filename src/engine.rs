@@ -90,6 +90,14 @@ fn holds_foreign(kind: &ShapeKind) -> bool {
     }
 }
 
+/// Da la presentación por no guardada.
+pub fn forget_saved(uid: u64) {
+    session(|s| {
+        let nothing = std::sync::Arc::default();
+        let _ = deckcraft_engine::cmd::file::mark_saved_snapshot(s, uid, nothing, None);
+    });
+}
+
 pub fn close(uid: u64) {
     session(|s| {
         if let Some(i) = s.documents().iter().position(|d| d.uid == uid) {
