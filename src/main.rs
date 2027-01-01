@@ -13,6 +13,7 @@ mod graphics;
 mod history;
 mod hits;
 mod i18n;
+mod icons;
 mod losses;
 mod memory;
 mod motion;
@@ -116,6 +117,7 @@ fn main() -> glib::ExitCode {
             return;
         };
         load_icons(&display);
+        icons::keep(&display);
         platform::translate();
         let css = gtk::CssProvider::new();
         css.load_from_string(concat!(

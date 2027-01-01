@@ -46,6 +46,7 @@
 | `platform.rs` | Lo que en Windows y en Mac va con el programa: idioma, tipos de letra, diccionarios y GStreamer |
 | `memory.rs` | Cuándo devuelve glibc la memoria: al abrir y en reposo, no mientras se trabaja |
 | `graphics.rs` | Sin tarjeta gráfica, dibujar sin cargar OpenGL, y el estilo que eso pide |
+| `icons.rs` | Conserva los iconos de la app: GTK se cierra a veces al volver a pedir uno que ya ha soltado. Uno nuevo se añade a `NAMES` |
 | `updates.rs` | Actualizar desde dentro en Mac, con Sparkle (pieza de posy-ui): órdenes y sección del menú. La lista de versiones la escribe `packaging/appcast.py` |
 | `check.rs` | `petal --check-package`: prueba un paquete abriendo, editando, guardando y reproduciendo |
 | `print.rs` | Imprimir con el diálogo del sistema |
