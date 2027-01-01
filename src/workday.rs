@@ -221,7 +221,17 @@ impl Day {
             return None;
         }
         let id = all[self.below(all.len())].0;
-        Some((id, self.point(tab, tab.canvas.center(id)?)?))
+        let (x, y) = tab.canvas.center(id)?;
+        // Con la vista ampliada puede quedar debajo de la barra o de las notas.
+        let window = &self.window().window;
+        let over = tab
+            .canvas
+            .compute_point(window, &gtk::graphene::Point::new(x as f32, y as f32))?;
+        let under = window.pick(over.x().into(), over.y().into(), gtk::PickFlags::DEFAULT)?;
+        if under != *tab.canvas.upcast_ref::<gtk::Widget>() && !under.is_ancestor(&tab.canvas) {
+            return None;
+        }
+        Some((id, self.point(tab, (x, y))?))
     }
 
     /// El diálogo que haya delante se contesta pulsando un botón.
