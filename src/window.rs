@@ -16,7 +16,7 @@ use serde_json::json;
 use crate::{
     app_id, engine, files, losses,
     passwords::{self, Password},
-    print, recent, show, start, t,
+    print, recent, recovery, show, start, t,
     tab::Tab,
 };
 
@@ -662,6 +662,8 @@ impl Window {
                 Losses::Overwrite => {}
             }
         }
+        // Preparar lo que se va a escribir puede tardar: si entretanto cambia, se pregunta otra vez.
+        let before = current.as_deref().filter(|_| !choose).map(Stamp::of);
         let path = match current.clone() {
             Some(path) if !choose => path,
             _ => {
@@ -699,13 +701,15 @@ impl Window {
         }
         let password = tab.password.borrow().clone();
         let saving = tab.watch.saving();
-        let saved = files::save(tab.uid.get(), path.clone(), password.clone()).await;
-        if saved.is_ok() {
+        recovery::before_writing(tab, &path).await;
+        let saved = files::save(tab.uid.get(), path.clone(), password.clone(), before).await;
+        if saved == Ok(true) {
             tab.watch.follow(Some((&path, Stamp::of(&path))));
         }
         drop(saving);
         match saved {
-            Ok(()) => {
+            Ok(false) => Box::pin(self.try_save(tab, choose)).await,
+            Ok(true) => {
                 // Mientras se guardaba se ha podido cambiar: eso queda por guardar.
                 tab.file_password.replace(password);
                 tab.set_original(None);
