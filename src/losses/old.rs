@@ -230,10 +230,8 @@ fn slide_parts(slide: Record, external: &External, add: &mut dyn FnMut(Part, usi
     let Some(drawing) = slide.child(0x040C).and_then(|d| d.child(0xF002)) else {
         return;
     };
-    // PowerPoint 97 y 2000 apuntaban el efecto en la propia forma.
-    let mut older = 0;
     drawing.each(0, &mut |r| match r.kind {
-        0xF004 => older += shape(r, external, add),
+        0xF004 => shape(r, external, add),
         // Un extremo de una línea, enganchado a una forma.
         0xF012 => {
             let ends = [4, 8].map(|at| u32_at(r.data, at).unwrap_or(0));
@@ -241,15 +239,32 @@ fn slide_parts(slide: Record, external: &External, add: &mut dyn FnMut(Part, usi
         }
         _ => {}
     });
+    // PowerPoint 97 y 2000 apuntaban el efecto en la propia forma, y un grupo, en la primera de las
+    // suyas. Lo que guardan las demás es de antes de agruparlas, y no se ve.
+    let older = drawing.child(0xF003).into_iter().flat_map(Record::inside);
+    let older = older.filter_map(|r| match r.kind {
+        0xF003 => r.child(0xF004),
+        _ => Some(r),
+    });
+    let older = older.filter(|r| r.kind == 0xF004 && animated(*r)).count();
     add(Part::Animations, if effects > 0 { effects } else { older });
 }
 
-/// Cuenta lo de una forma y dice cuántos efectos antiguos tiene.
-fn shape(shape: Record, external: &External, add: &mut dyn FnMut(Part, usize)) -> usize {
+fn deleted(shape: Record) -> bool {
     let flags = shape.child(0xF00A).and_then(|r| u32_at(r.data, 4));
-    // Borrada.
-    if flags.is_none_or(|flags| flags & 8 != 0) {
-        return 0;
+    flags.is_none_or(|flags| flags & 8 != 0)
+}
+
+/// Si tiene un efecto antiguo. Una forma puede guardar los datos de uno que se le quitó.
+fn animated(shape: Record) -> bool {
+    let effect = || shape.child(0xF011)?.child(0x1014)?.child(0x0FF1);
+    !deleted(shape) && effect().is_some_and(|e| e.data.get(20).is_some_and(|build| *build != 0))
+}
+
+/// Cuenta lo de una forma.
+fn shape(shape: Record, external: &External, add: &mut dyn FnMut(Part, usize)) {
+    if deleted(shape) {
+        return;
     }
     // Las propiedades con un valor suelto: las demás guardan aquí lo que miden.
     let options = shape
@@ -263,20 +278,13 @@ fn shape(shape: Record, external: &External, add: &mut dyn FnMut(Part, usize)) -
             _ => {}
         }
     }
-    let mut effects = 0;
     for record in records(shape.child(0xF011).map_or(&[], |r| r.data)) {
-        match record.kind {
-            0x0BC1 => {
-                let id = u32_at(record.data, 0);
-                if let Some(part) = id.and_then(|id| external.kinds.get(&id)) {
-                    add(*part, 1);
-                }
-            }
-            0x1014 => effects += usize::from(record.child(0x0FF1).is_some()),
-            _ => {}
+        if record.kind == 0x0BC1
+            && let Some(part) = u32_at(record.data, 0).and_then(|id| external.kinds.get(&id))
+        {
+            add(*part, 1);
         }
     }
-    effects
 }
 
 /// Si tiene título y si tiene autor.
