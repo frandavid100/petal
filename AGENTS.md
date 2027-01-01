@@ -39,6 +39,8 @@
 | `footers.rs` | Número, fecha y pie en todas las diapositivas. No usa `design.headerFooter` del motor, que cambia los tres a la vez y no ve los números puestos a mano |
 | `spacing.rs`, `tables.rs`, `shadow.rs` | Espacio antes y después de un párrafo; bordes y estilos de tabla; sombra. `engine::run` les pasa `table.borders`, `table.style` y `shape.effects`: las del motor cambian más de lo que se pide |
 | `toolbar/looks.rs` | Sus controles, que se crean la primera vez que se abre el menú |
+| `sections.rs` | Secciones: el reparto de las diapositivas, sus cambios y su nombre encima de las miniaturas |
+| `shows.rs` | Qué se presenta (todas o una selección con nombre) y si se repite |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `clips.rs` | Añadir vídeos y sonidos: formatos, portada, menú y música de fondo |
@@ -54,7 +56,7 @@
 | `graphics.rs` | Sin tarjeta gráfica, dibujar sin cargar OpenGL, y el estilo que eso pide |
 | `updates.rs` | Actualizar desde dentro en Mac, con Sparkle (pieza de posy-ui): órdenes y sección del menú. La lista de versiones la escribe `packaging/appcast.py` |
 | `check.rs` | `petal --check-package`: prueba un paquete abriendo, editando, guardando y reproduciendo |
-| `print.rs` | Imprimir con el diálogo del sistema |
+| `print.rs` | Imprimir con el diálogo del sistema, que ya sabe poner varias diapositivas por hoja |
 
 ## De otras aplicaciones
 

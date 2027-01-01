@@ -74,6 +74,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/damaged-pictures` | Las imágenes PNG y JPEG dañadas que PowerPoint sí enseña | deckcraft |
 | `fix/frame-size` | Los objetos incrustados no giran ni se voltean, y las flechas no llevan texto: el archivo no puede guardarlo | deckcraft |
 | `fix/slide-number-text` | El número de una diapositiva y el de su página de notas: al mover diapositivas se guardaba el que tenían antes. PowerPoint y LibreOffice lo recalculan; quien solo lee el texto, no | craft-libs, y deckcraft con `fix/compare-pptx` |
+| `fix/repeated-slide-in-show` | Una selección de diapositivas que repite alguna: al presentarla volvía a la primera de las repetidas y no llegaba al final | deckcraft |
 | `fix/mac-pdf-pictures` | La copia en PDF que PowerPoint para Mac guarda de algunas imágenes: se perdía sin aviso | craft-libs, y después deckcraft |
 | no se propone: craft-libs 11044, de otra persona | Los identificadores de creación de diapositivas, diseños, patrones y objetos | craft-libs y deckcraft |
 | espera a craft-libs 12957 | Un SmartArt sin dibujo en el archivo se recoloca al cambiar de tamaño, en vez de verse estirado hasta volver a abrirlo | deckcraft |

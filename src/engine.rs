@@ -113,6 +113,18 @@ pub fn step<T>(
     })
 }
 
+/// Como `step`, para un cambio que siempre se hace.
+pub fn change(
+    uid: u64,
+    label: &str,
+    run: impl FnOnce(&mut Presentation, &mut Selection),
+) -> Option<()> {
+    step(uid, label, |doc, selection| {
+        run(doc, selection);
+        Some(())
+    })
+}
+
 /// ¿Se puede ejecutar ahora la orden? El motor acepta las de tablas y de imágenes con cualquier
 /// objeto elegido y falla después; aquí se exige que lo elegido sea lo que dicen.
 pub fn enabled(uid: u64, command: &str) -> bool {

@@ -30,10 +30,12 @@ mod recent;
 mod recovery;
 mod review;
 mod search;
+mod sections;
 #[cfg(test)]
 mod sessions;
 mod shadow;
 mod show;
+mod shows;
 mod sidebar;
 mod slide_size;
 mod spacing;

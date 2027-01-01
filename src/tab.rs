@@ -25,7 +25,8 @@ use crate::{
     passwords::Password,
     placeholder, recent,
     review::{self, Reviewer},
-    search,
+    search, sections,
+    shows::Shows,
     sidebar::{self, Sidebar},
     start, structure, t, theme,
     toolbar::{self, Run, Toolbar},
@@ -56,7 +57,7 @@ pub struct Tab {
     /// Aún enseña Inicio, porque no se ha escrito ni abierto nada.
     pub starting: Cell<bool>,
     window: RefCell<std::rc::Weak<Window>>,
-    sidebar: Rc<Sidebar>,
+    pub sidebar: Rc<Sidebar>,
     toolbar: Rc<Toolbar>,
     title: adw::WindowTitle,
     modified: gtk::Label,
@@ -71,6 +72,8 @@ pub struct Tab {
     alt: gio::SimpleAction,
     /// Poner un enlace en lo elegido, y en el objeto aunque se esté escribiendo en él.
     links: [gio::SimpleAction; 2],
+    section: gio::SimpleAction,
+    shows: Shows,
     notes: gtk::TextView,
     notes_area: gtk::Box,
     search: Search,
@@ -148,6 +151,8 @@ impl Tab {
                 action("link", |tab| links::open(tab, false)),
                 action("link-object", |tab| links::open(tab, true)),
             ];
+            let section = sections::install(weak, &group);
+            let shows = Shows::new(weak, &group);
             action("comment", review::comment);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
@@ -292,6 +297,7 @@ impl Tab {
             });
             let ways = gio::Menu::new();
             ways.append_item(&present_here());
+            ways.append_section(None, &shows.menu);
             let present = adw::SplitButton::builder()
                 .icon_name("petal-present-symbolic")
                 .tooltip_text(t!("Present"))
@@ -477,10 +483,11 @@ impl Tab {
                 }
                 if width <= 400.0 {
                     point.add_setter(&present, "visible", Some(&false.to_value()));
-                    let menu = show_menu.clone();
+                    let (menu, options) = (show_menu.clone(), shows.menu.clone());
                     point.connect_apply(move |_| {
                         menu.append(Some(t!("Present")), Some("win.present"));
                         menu.append_item(&present_here());
+                        menu.append_section(None, &options);
                     });
                     let menu = show_menu.clone();
                     point.connect_unapply(move |_| menu.remove_all());
@@ -532,6 +539,8 @@ impl Tab {
                 image,
                 alt,
                 links,
+                section,
+                shows,
                 notes,
                 notes_area,
                 search,
@@ -811,6 +820,8 @@ impl Tab {
         for (action, object) in self.links.iter().zip([false, true]) {
             action.set_enabled(links::possible(uid, object));
         }
+        self.section.set_enabled(sections::can_add(uid));
+        self.shows.sync(uid);
         let (name, dirty) = (self.name(), self.is_dirty());
         let path = self.path();
         if self.folder.borrow().0 != path {

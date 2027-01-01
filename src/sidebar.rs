@@ -1,6 +1,7 @@
 //! El panel de diapositivas: miniaturas, orden, y el botón de diapositiva nueva.
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
     sync::Arc,
 };
@@ -11,7 +12,7 @@ use serde_json::json;
 
 use crate::{
     drawing::{self, Lane},
-    engine, footers, t,
+    engine, footers, sections, t,
 };
 
 const WIDTH: f64 = 172.0;
@@ -35,6 +36,9 @@ pub struct Sidebar {
     uid: Cell<u64>,
     pub list: gtk::ListBox,
     rows: RefCell<Vec<Rc<Row>>>,
+    /// El documento cuyas secciones se ven, y su última fila: las que no tienen diapositivas detrás.
+    headed: RefCell<Option<Arc<Presentation>>>,
+    end: RefCell<Option<gtk::ListBoxRow>>,
     syncing: Cell<bool>,
     drawing: Cell<bool>,
     changed: Rc<dyn Fn()>,
@@ -50,6 +54,8 @@ impl Sidebar {
             uid: Cell::new(uid),
             list,
             rows: RefCell::default(),
+            headed: RefCell::default(),
+            end: RefCell::default(),
             syncing: Cell::new(false),
             drawing: Cell::new(false),
             changed,
@@ -101,7 +107,13 @@ impl Sidebar {
         self.uid.set(uid);
     }
 
-    fn focus_current(&self) {
+    /// Las miniaturas, para enseñarlas también en otro sitio.
+    pub fn pictures(&self) -> HashMap<SlideId, gtk::Picture> {
+        let rows = self.rows.borrow();
+        rows.iter().map(|r| (r.id, r.picture.clone())).collect()
+    }
+
+    pub fn focus_current(&self) {
         if let Some(row) = self.list.selected_row() {
             row.grab_focus();
         }
@@ -135,7 +147,10 @@ impl Sidebar {
                 self.list.append(&row.row);
             }
             self.rows.replace(rows);
+            self.headed.take();
+            self.end.take();
         }
+        self.head(&doc);
         let ratio = doc.slide_size.height / doc.slide_size.width.max(1.0);
         for (i, (row, slide)) in self.rows.borrow().iter().zip(&doc.slides).enumerate() {
             row.number.set_label(&(i + 1).to_string());
@@ -161,6 +176,77 @@ impl Sidebar {
         }
         self.syncing.set(false);
         self.draw(doc);
+    }
+
+    /// Pone el nombre de cada sección encima de su primera miniatura.
+    fn head(self: &Rc<Self>, doc: &Arc<Presentation>) {
+        let old = self.headed.replace(Some(doc.clone()));
+        if old.is_some_and(|old| sections::same(&old, doc)) {
+            return;
+        }
+        if let Some(end) = self.end.take() {
+            self.list.remove(&end);
+        }
+        let groups = sections::groups(doc);
+        // Lo normal es no tener ninguna, y entonces no se hace nada.
+        if groups.is_empty() {
+            self.list.unset_header_func();
+            return;
+        }
+        // Una sección vacía se ve delante de la siguiente; las del final necesitan una fila suya.
+        if groups.last().is_some_and(|g| g.count == 0) {
+            let end = gtk::ListBoxRow::builder()
+                .selectable(false)
+                .activatable(false)
+                .can_focus(false)
+                .css_classes(["sections-end"])
+                .build();
+            self.list.append(&end);
+            self.end.replace(Some(end));
+        }
+        let this = Rc::downgrade(self);
+        self.list.set_header_func(move |row, _| {
+            let (Some(this), index) = (this.upgrade(), row.index() as usize) else {
+                return;
+            };
+            let mut header = None::<gtk::Box>;
+            for (i, _) in groups.iter().enumerate().filter(|(_, g)| g.start == index) {
+                let heading = sections::heading(&groups, i);
+                this.accept(&heading, i);
+                header
+                    .get_or_insert_with(|| gtk::Box::new(gtk::Orientation::Vertical, 0))
+                    .append(&heading);
+            }
+            row.set_header(header.as_ref());
+        });
+    }
+
+    /// Una miniatura que se suelta sobre el nombre de una sección pasa a ser la primera suya.
+    fn accept(self: &Rc<Self>, heading: &gtk::MenuButton, section: usize) {
+        let drop = gtk::DropTarget::new(glib::Type::U32, gdk::DragAction::MOVE);
+        drop.connect_drop(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[upgrade_or]
+            false,
+            move |_, value, _, _| {
+                let Ok(id) = value.get::<u32>() else {
+                    return false;
+                };
+                this.place(SlideId(id), None, section)
+            }
+        ));
+        heading.add_controller(drop);
+    }
+
+    fn place(&self, id: SlideId, to: Option<usize>, section: usize) -> bool {
+        let moved = engine::change(self.uid.get(), "Move Slide", |doc, selection| {
+            sections::place(doc, selection, id, to, section);
+        });
+        // La lista no se puede rehacer mientras suelta una de sus filas.
+        let changed = self.changed.clone();
+        glib::idle_add_local_once(move || changed());
+        moved.is_some()
     }
 
     fn reveal(&self, row: &gtk::ListBoxRow) {
@@ -323,6 +409,13 @@ impl Sidebar {
                 let Some(from) = from else { return false };
                 // El motor cuenta el destino sin la diapositiva que se mueve.
                 let to = if from < at { at - 1 } else { at };
+                // Con secciones, va a la de la miniatura sobre la que se suelta.
+                let section = engine::read(this.uid.get(), |d| {
+                    sections::at(&sections::groups(&d.doc), row.index() as usize)
+                });
+                if let Some(section) = section.flatten() {
+                    return this.place(SlideId(moved), Some(to), section);
+                }
                 let ok = engine::run(
                     this.uid.get(),
                     "slide.move",
@@ -374,6 +467,7 @@ fn slide_menu() -> gio::Menu {
     main.append(Some(t!("New Slide")), Some("deck.slide-new"));
     main.append(Some(t!("Duplicate")), Some("deck.slide-duplicate"));
     main.append(Some(t!("Hide or Show")), Some("deck.slide-hide"));
+    main.append(Some(t!("New Section from Here…")), Some("deck.section-add"));
     menu.append_section(None, &main);
     let end = gio::Menu::new();
     end.append(Some(t!("Delete")), Some("deck.slide-delete"));
