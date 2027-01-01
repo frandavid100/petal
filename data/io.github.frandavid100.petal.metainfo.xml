@@ -66,6 +66,8 @@
           <li xml:lang="es">Los .ppt antiguos conservan mucho más al guardarse como .pptx: comentarios, transiciones, animaciones, tablas, líneas unidas, objetos incrustados, sonidos, vídeos y letras. Petal avisa de lo que aún puede perderse.</li>
           <li>Alt+↑ and Alt+↓ move the selected slide in the panel.</li>
           <li xml:lang="es">Alt+↑ y Alt+↓ mueven la diapositiva elegida en el panel.</li>
+          <li>Redo works every time right after Undo.</li>
+          <li xml:lang="es">Rehacer funciona siempre justo después de Deshacer.</li>
           <li>Fixes a rare crash when loading an icon.</li>
           <li xml:lang="es">Corrige un cierre poco frecuente al cargar un icono.</li>
           <li>Uses less memory, and opens the slowest files sooner.</li>
