@@ -164,6 +164,8 @@ fn description(label: &str) -> &str {
         "Line Spacing" => t!("Line Spacing"),
         "Align Text" => t!("Vertical Alignment"),
         "Paste Formatting" => t!("Copy Formatting"),
+        "Theme Colors" => t!("Colors"),
+        "Theme Fonts" => t!("Fonts"),
         "Themes" => t!("Theme"),
         "Format Background" => t!("Background"),
         "Animation" => t!("Animation"),

@@ -32,6 +32,7 @@
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |
+| `looks.rs` | Otros colores u otras letras para toda la presentación. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal looks_from_disk -- --ignored` |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |

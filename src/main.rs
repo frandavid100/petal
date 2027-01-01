@@ -13,6 +13,7 @@ mod graphics;
 mod history;
 mod hits;
 mod i18n;
+mod looks;
 mod losses;
 mod motion;
 mod passwords;

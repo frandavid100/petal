@@ -40,7 +40,7 @@ pub fn name(color: Color) -> Option<String> {
     }
 }
 
-fn master(doc: &DocState) -> Option<&Master> {
+pub fn master(doc: &DocState) -> Option<&Master> {
     let slide = doc.doc.slides.get(doc.selection.slide)?;
     doc.doc
         .masters

@@ -21,7 +21,7 @@ use crate::{
     canvas::Canvas,
     engine, files,
     history::{self, Repeat},
-    losses,
+    looks, losses,
     passwords::Password,
     placeholder, recent,
     review::{self, Reviewer},
@@ -268,7 +268,7 @@ impl Tab {
             header.pack_start(&steps.root);
             let compact_main = main_menu();
             header.pack_end(&compact_main);
-            let (menu, zoom, show_menu) = document_menu(&steps.menu);
+            let (menu, zoom, show_menu) = document_menu(&steps.menu, weak);
             header.pack_end(&menu);
             // Ajustado a la ventana, el zoom cambia con ella: se pone al día al abrir el menú.
             menu.connect_active_notify({
@@ -1224,7 +1224,10 @@ fn present_here() -> gio::MenuItem {
 
 /// El menú del documento, su zoom y la sección de presentar, que cambia con el ancho.
 /// `steps` es la sección de deshacer, que está vacía mientras los botones quepan en la cabecera.
-fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
+fn document_menu(
+    steps: &gio::Menu,
+    tab: &std::rc::Weak<Tab>,
+) -> (gtk::MenuButton, Zoom, gio::Menu) {
     let menu = gio::Menu::new();
     let first = gio::Menu::new();
     first.append_item(&Zoom::item());
@@ -1239,6 +1242,7 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
     menu.append_section(None, &file);
     let deck = gio::Menu::new();
     deck.append_submenu(Some(t!("Theme")), &toolbar::themes());
+    deck.append_submenu(Some(t!("Colors and Fonts")), &looks::submenu());
     deck.append(Some(t!("Speaker Notes")), Some("win.notes"));
     menu.append_section(None, &deck);
     let show = gio::Menu::new();
@@ -1251,6 +1255,7 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
         |percent| format!("win.zoom({percent})"),
     );
     zoom.attach(&popover);
+    popover.add_child(&looks::menu(tab), "looks");
     let button = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
         .tooltip_text(t!("Document Menu"))
