@@ -35,11 +35,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: gtk-accesskit
-          key: gtk-accesskit-windows-c3cc189ff033
+          key: gtk-accesskit-windows-559ef0e6c98e
       - name: GTK con AccessKit
         shell: msys2 {0}
         run: |
-          curl -fsSLO --retry 3 https://raw.githubusercontent.com/frandavid100/posy-ui/c3cc189ff033b8e0516381766b01a2a81ff2cfa3/packaging/gtk-accesskit.sh
+          curl -fsSLO --retry 3 https://raw.githubusercontent.com/frandavid100/posy-ui/559ef0e6c98ecc842d861bb453e7dd6cce97e2bd/packaging/gtk-accesskit.sh
           bash gtk-accesskit.sh gtk-accesskit
           bash gtk-accesskit.sh gtk-accesskit
       - name: Mirar las tres apps
@@ -77,12 +77,16 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: gtk-accesskit
-          key: gtk-accesskit-mac-c3cc189ff033
+          key: gtk-accesskit-mac-559ef0e6c98e
       - name: GTK con AccessKit
         run: |
-          curl -fsSLO --retry 3 https://raw.githubusercontent.com/frandavid100/posy-ui/c3cc189ff033b8e0516381766b01a2a81ff2cfa3/packaging/gtk-accesskit.sh
+          curl -fsSLO --retry 3 https://raw.githubusercontent.com/frandavid100/posy-ui/559ef0e6c98ecc842d861bb453e7dd6cce97e2bd/packaging/gtk-accesskit.sh
+          l=$(pkg-config --variable=libdir gtk4)/libgtk-4.1.dylib
+          otool -l "$l" | grep -A4 LC_BUILD_VERSION
           bash gtk-accesskit.sh gtk-accesskit
           bash gtk-accesskit.sh gtk-accesskit
+          otool -l "$l" | grep -A4 LC_BUILD_VERSION
+          python3 -c "import ctypes,sys; l=ctypes.CDLL(sys.argv[1]); print('CARGA', l.gtk_get_minor_version())" "$l"
       - name: Mirar las tres apps
         if: ${{ !cancelled() }}
         run: |
