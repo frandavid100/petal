@@ -57,5 +57,8 @@ jobs:
           else:
               sys.exit("La versión no está en metainfo.xml")
           FIN
-          gh release create "v$version" --prerelease --target "$SOURCE" --title "Petal $version" \
+          # Alphas, betas y candidatas son previas. La final pasa a ser la última en GitHub.
+          kind=--latest
+          [[ $version != *-* ]] || kind=--prerelease
+          gh release create "v$version" "$kind" --target "$SOURCE" --title "Petal $version" \
             --notes-file ../notes.md -- *

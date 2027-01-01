@@ -109,6 +109,31 @@ def key(*keys):
     time.sleep(1)
 
 
+said = []
+bus.signal_subscribe(
+    None, ATSPI + "Event.Object", "Announcement", None, None, Gio.DBusSignalFlags.NONE,
+    lambda *signal: said.append(signal[5].unpack()[3]),
+)
+
+
+def announced():
+    """Lo anunciado desde la última vez."""
+    while GLib.MainContext.default().iteration(False):
+        pass
+    words = said.copy()
+    said.clear()
+    return words
+
+
+def hear(keys, *expected):
+    """Pulsa un atajo y comprueba lo que se anuncia."""
+    announced()
+    key(keys)
+    words = announced()
+    assert words in [[text] for text in expected], (keys, words, expected)
+    print(f"Dicho con {keys}: {words[0]!r}")
+
+
 def write(text):
     subprocess.run(["xdotool", "type", "--delay", "60", text], check=True)
     time.sleep(1)
@@ -139,8 +164,19 @@ try:
     key("ctrl+a")
     write("Hola")
     read("al editar", "Hola")
+    key("ctrl+a")
+    for keys, spanish_name, english in [
+        ("ctrl+b", "Negrita", "Bold"),
+        ("ctrl+i", "Cursiva", "Italic"),
+        ("ctrl+u", "Subrayado", "Underline"),
+    ]:
+        hear(keys, f"{spanish_name}: sí", f"{english}: on")
+        hear(keys, f"{spanish_name}: no", f"{english}: off")
     key("ctrl+a", "BackSpace")
     read("al editar, vacío", "")
+    # Sin nada elegido, es lo que tendrá lo que se escriba.
+    hear("ctrl+b", "Negrita: sí", "Bold: on")
+    hear("ctrl+b", "Negrita: no", "Bold: off")
     assert app.poll() is None, "Petal se ha cerrado"
 finally:
     if command[0] == "flatpak":
