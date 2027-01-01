@@ -59,6 +59,23 @@ craft-pptx = { path = "vendor/craft-pptx" }
 craft-drawingml = { path = "vendor/craft-drawingml" }
 
 # El motor dibuja en la CPU: sin optimizar sería inutilizable.
+# Las herramientas de `examples/` se piden aparte. Si no, `cargo test --release` las enlaza todas a la
+# vez, cada una con `lto = "fat"`, y agota la memoria de los equipos de GitHub. `media` la usa la CI.
+[features]
+herramientas = []
+
+[[example]]
+name = "commands"
+required-features = ["herramientas"]
+
+[[example]]
+name = "play"
+required-features = ["herramientas"]
+
+[[example]]
+name = "render"
+required-features = ["herramientas"]
+
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"
