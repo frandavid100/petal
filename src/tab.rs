@@ -56,7 +56,7 @@ pub struct Tab {
     /// Aún enseña Inicio, porque no se ha escrito ni abierto nada.
     pub starting: Cell<bool>,
     window: RefCell<std::rc::Weak<Window>>,
-    sidebar: Rc<Sidebar>,
+    pub sidebar: Rc<Sidebar>,
     toolbar: Rc<Toolbar>,
     title: adw::WindowTitle,
     modified: gtk::Label,
@@ -68,7 +68,7 @@ pub struct Tab {
     gates: Vec<(gio::SimpleAction, &'static str)>,
     image: gio::SimpleAction,
     alt: gio::SimpleAction,
-    notes: gtk::TextView,
+    pub notes: gtk::TextView,
     notes_area: gtk::Box,
     search: Search,
     /// Los resultados de la búsqueda, como los da el motor, y el documento en el que se buscó.

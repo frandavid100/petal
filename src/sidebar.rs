@@ -182,6 +182,13 @@ impl Sidebar {
         self.draw(doc);
     }
 
+    /// Cuántas filas hay y cuál está elegida.
+    #[cfg(test)]
+    pub fn state(&self) -> (usize, Option<i32>) {
+        let row = self.list.selected_row().map(|r| r.index());
+        (self.rows.borrow().len(), row)
+    }
+
     fn reveal(&self, row: &gtk::ListBoxRow) {
         let row = row.downgrade();
         let placed = Cell::new(false);
