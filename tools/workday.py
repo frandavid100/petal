@@ -131,6 +131,8 @@ def worker(number, program, options):
                 os.killpg(app.pid, signal.SIGKILL)
                 app.wait()
         errors.close()
+        # El corte puede pillar una tecla a medio pulsar, y seguiría escribiendo en la próxima.
+        subprocess.run(["xdotool", "keyup", *map(str, range(9, 136)), "mouseup", "1"], env=env, **quiet)
         if app.returncode and not killed:
             dump(folder, run, program)
         text = (folder / f"{run}.txt").read_text(errors="replace")
