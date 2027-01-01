@@ -1,0 +1,488 @@
+diff --git a/crates/drawingml/src/style.rs b/crates/drawingml/src/style.rs
+index a5ee178..847d60f 100644
+--- a/crates/drawingml/src/style.rs
++++ b/crates/drawingml/src/style.rs
+@@ -204,6 +204,19 @@ pub struct PictureFill {
+     /// What else the file says `media` was made from.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub layer: Option<Box<PictureLayer>>,
++    /// The copy in PDF that PowerPoint for Mac keeps of a picture, for itself.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub pdf: Option<PdfCopy>,
++}
++
++/// A picture PowerPoint for Mac has twice: in PDF, which it shows, and as the `media` the other
++/// programs read. We don't show the PDF: it is kept for a save.
++#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub struct PdfCopy {
++    pub pdf: MediaId,
++    /// The picture it is a copy of. With another one in its place, this is no longer true.
++    pub of: MediaId,
+ }
+ 
+ /// An applied artistic effect: its `a14` name (e.g. `artisticBlur`) and the original picture.
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+index ceb5310..befb4b8 100644
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -163,6 +163,16 @@ pub fn export_as(p: &Presentation, defaults: &dyn Defaults, ext: &str) -> Result
+     write::export(p, defaults, ct)
+ }
+ 
++/// Is it `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`?
++pub(crate) fn is_guid(s: &str) -> bool {
++    let Some(s) = s.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else { return false };
++    s.len() == 36 && s.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() })
++}
++
++/// The extension of a `p:cSld` with its `p14:creationId`, which tells a slide, layout or master apart
++/// from any other, in any file. It is kept with those of the part itself (`raw_ext`).
++pub(crate) const CREATION_URI: &str = "{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}";
++
+ /// Content type for a file name's extension.
+ pub(crate) fn mime_for(name: &str) -> &'static str {
+     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+@@ -173,6 +183,7 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
+         "bmp" => "image/bmp",
+         "tif" | "tiff" => "image/tiff",
+         "svg" => "image/svg+xml",
++        "pdf" => "application/pdf",
+         "emf" => "image/x-emf",
+         "wmf" => "image/x-wmf",
+         "webp" => "image/webp",
+@@ -512,7 +523,8 @@ pub struct Shape {
+     /// Add-in tags (`p:custDataLst` → `ppt/tags/tagN.xml`): name/value pairs kept for round trip.
+     #[serde(skip_serializing_if = "Vec::is_empty")]
+     pub tags: Vec<(String, String)>,
+-    /// Unmodelled XML kept for round-trip (extension lists etc.).
++    /// What tells the object apart from any other, in any file (`a16:creationId`): a GUID. A copy
++    /// has the same one.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub raw_ext: Option<String>,
+     /// On a SmartArt group: the diagram's text outline, from which its shapes are regenerated.
+diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
+index 2206e30..7d048ff 100644
+--- a/crates/pptx/src/read.rs
++++ b/crates/pptx/src/read.rs
+@@ -393,6 +393,7 @@ fn load(pkg: &Package, name: &str) -> Option<Doc> {
+     let mut d = pkg.xml(name)?;
+     let rels = pkg.rels(name);
+     note_equation_pictures(&mut d.root, 0);
++    note_pdf_copies(&mut d.root, 0);
+     // A 3-D model or ink choice stays (even when its `Requires` prefix is not otherwise
+     // understood), so the shape reader can keep it and its fallback picture.
+     xmlx::resolve_mc_keeping(&mut d.root, &|ac| {
+@@ -402,6 +403,30 @@ fn load(pkg: &Package, name: &str) -> Option<Doc> {
+     Some(d)
+ }
+ 
++/// The name under which [`note_pdf_copies`] leaves a picture in its other copy.
++const PDF_COPY: &str = "pdfCopy";
++
++/// PowerPoint for Mac has some pictures twice: in PDF, for itself (`Requires="ma"`), and in a
++/// format the others know. The second is the one read. This leaves the first in it.
++fn note_pdf_copies(el: &mut El, depth: usize) {
++    if depth > 64 {
++        return;
++    }
++    if el.is(Local("AlternateContent")) {
++        let mac = el.children(Local("Choice")).find(|c| c.attr_local("Requires") == Some("ma"));
++        let pdf = mac.and_then(|c| c.path(&[Local("blipFill"), Local("blip")])).cloned();
++        let other = el.elements_mut().find(|c| c.is(Local("Fallback"))).and_then(|c| c.elements_mut().find(|f| f.is(Local("blipFill"))));
++        if let (Some(mut pdf), Some(other)) = (pdf, other) {
++            pdf.name = PDF_COPY.into();
++            other.children.push(Node::El(pdf));
++            return;
++        }
++    }
++    for c in el.elements_mut() {
++        note_pdf_copies(c, depth + 1);
++    }
++}
++
+ /// The name under which [`note_equation_pictures`] leaves a picture in its shape.
+ const EQUATION_PICTURE: &str = "equationPicture";
+ 
+@@ -1280,6 +1305,7 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
+     if let Some(ext) = root.child(Local("extLst")).filter(|e| !has_rel_refs(e)) {
+         m.raw_ext = Some(ext.elements().map(|e| part.keep(e)).collect());
+     }
++    keep_creation_id(&part, root, &mut m.raw_ext);
+     m
+ }
+ 
+@@ -1319,6 +1345,7 @@ fn read_layout(imp: &mut Imp, part: &Part, doc: &Doc) -> Layout {
+     if let Some(ext) = root.child(Local("extLst")).filter(|e| !has_rel_refs(e)) {
+         l.raw_ext = Some(ext.elements().map(|e| part.keep(e)).collect());
+     }
++    keep_creation_id(part, root, &mut l.raw_ext);
+     l
+ }
+ 
+@@ -1347,6 +1374,15 @@ fn theme_override(imp: &mut Imp, part: &Part) -> Option<craft_drawingml::color::
+     craft_drawingml::theme::read_override_colors(&imp.pkg.xml(&rel.target)?.root)
+ }
+ 
++/// Keeps the [`crate::CREATION_URI`] of the slide, layout or master with its other extensions.
++fn keep_creation_id(part: &Part, root: &El, raw: &mut Option<String>) {
++    let exts = root.path(&[Local("cSld"), Local("extLst")]);
++    let id = exts.and_then(|x| x.children(Local("ext")).find(|e| e.attr_local("uri") == Some(crate::CREATION_URI)));
++    if let Some(id) = id {
++        raw.get_or_insert_default().push_str(&part.keep(id));
++    }
++}
++
+ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: LayoutId) -> Slide {
+     let root = &doc.root;
+     let mut s = Slide {
+@@ -1382,6 +1418,7 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
+     if let Some(ext) = root.child(Local("extLst")).filter(|e| !has_rel_refs(e)) {
+         s.raw_ext = Some(ext.elements().map(|e| part.keep(e)).collect());
+     }
++    keep_creation_id(part, root, &mut s.raw_ext);
+     s
+ }
+ 
+diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
+index 1d56fcd..902ad0e 100644
+--- a/crates/pptx/src/read/shapes.rs
++++ b/crates/pptx/src/read/shapes.rs
+@@ -174,6 +174,12 @@ fn base(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, nv: Option<&El>) -> Shape {
+         s.hidden = c.attr_local("hidden").and_then(value::to_bool).unwrap_or(false);
+         s.click = c.child(Local("hlinkClick")).and_then(|h| dml::hyperlink(&mut Src(imp, part), h));
+         s.hover = c.child(Local("hlinkHover")).and_then(|h| dml::hyperlink(&mut Src(imp, part), h));
++        s.raw_ext = c
++            .child(Local("extLst"))
++            .and_then(|x| x.children(Local("ext")).find_map(|e| e.child(Local("creationId"))))
++            .and_then(|i| i.attr_local("id"))
++            .filter(|i| crate::is_guid(i))
++            .map(Into::into);
+         s.decorative = c.find(Local("decorative")).and_then(|d| d.attr_local("val").and_then(value::to_bool)).unwrap_or(false);
+     }
+     if let Some(nv) = nv {
+@@ -422,7 +428,13 @@ fn pic(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Shape {
+     // A picture in a picture placeholder is cut into the layout's shape (a circle, say).
+     mark_inherited_geometry(&mut s, e.child(Local("spPr")));
+     s.style = e.child(Local("style")).map(style);
+-    let pf = e.child(Local("blipFill")).and_then(|b| dml::blip_fill(&mut Src(imp, part), b));
++    let mut pf = e.child(Local("blipFill")).and_then(|b| dml::blip_fill(&mut Src(imp, part), b));
++    if let Some(pf) = &mut pf
++        && let Some(copy) = e.path(&[Local("blipFill"), Local(super::PDF_COPY)])
++        && let Some(pdf) = dml::media_ref(&mut Src(imp, part), copy)
++    {
++        pf.pdf = Some(craft_drawingml::style::PdfCopy { pdf, of: pf.media });
++    }
+     let nvpr = e.path(&[Local("nvPicPr"), Local("nvPr")]);
+     let vf = nvpr.and_then(|n| n.child(Local("videoFile")));
+     let af = nvpr.and_then(|n| n.child(Local("audioFile")).or_else(|| n.child(Local("wavAudioFile"))));
+diff --git a/crates/pptx/src/write.rs b/crates/pptx/src/write.rs
+index 1dd76e2..a33c6da 100644
+--- a/crates/pptx/src/write.rs
++++ b/crates/pptx/src/write.rs
+@@ -417,7 +417,16 @@ fn background(w: &mut Writer, x: &mut Exp, o: &mut Out, bg: &Background) {
+ 
+ type Tags = [(String, String)];
+ 
+-fn csld(w: &mut Writer, x: &mut Exp, o: &mut Out, name: &str, bg: Option<&Background>, list: &[Shape], tags: &Tags) -> shapes::IdMap {
++fn csld(
++    w: &mut Writer,
++    x: &mut Exp,
++    o: &mut Out,
++    name: &str,
++    bg: Option<&Background>,
++    list: &[Shape],
++    tags: &Tags,
++    raw: Option<&str>,
++) -> shapes::IdMap {
+     w.tag("p:cSld").attr_opt("name", (!name.is_empty()).then_some(name)).open();
+     if let Some(bg) = bg {
+         background(w, x, o, bg);
+@@ -437,10 +446,31 @@ fn csld(w: &mut Writer, x: &mut Exp, o: &mut Out, name: &str, bg: Option<&Backgr
+         w.raw(&controls);
+         w.close();
+     }
++    creation_id(w, raw);
+     w.close();
+     ids
+ }
+ 
++/// The `p14:creationId` among the kept extensions of a slide, a layout or a master. Files do have
++/// slides with the same one: copies of each other.
++fn creation_id(w: &mut Writer, raw: Option<&str>) {
++    let Some(raw) = raw.filter(|r| r.contains(crate::CREATION_URI)) else { return };
++    let Ok(d) = crate::package::parse(format!("<x>{raw}</x>").as_bytes()) else { return };
++    let ext = d.root.elements().find(|e| e.attr_local("uri") == Some(crate::CREATION_URI));
++    let id = ext.and_then(|e| e.child(Local("creationId"))?.attr_local("val")?.parse::<u32>().ok());
++    let Some(id) = id else { return };
++    w.open("p:extLst", &[]);
++    w.tag("p:ext").attr("uri", crate::CREATION_URI).open();
++    w.tag("p14:creationId").attr("xmlns:p14", "http://schemas.microsoft.com/office/powerpoint/2010/main").attr("val", id).empty();
++    w.close();
++    w.close();
++}
++
++/// Does this kept extension go at the end of its part, and not in its `p:cSld`?
++fn of_the_part(e: &craft_xml::El) -> bool {
++    e.is(Local("ext")) && e.attr_local("uri").is_some_and(|u| u != crate::CREATION_URI)
++}
++
+ const CLR_KEYS: [(&str, &str); 12] = [
+     ("bg1", "lt1"),
+     ("tx1", "dk1"),
+@@ -498,7 +528,7 @@ fn ext_list(w: &mut Writer, raw: Option<&str>) {
+     let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else { return };
+     // Only keep well-formed extension elements.
+     let Ok(d) = crate::package::parse(format!("<x>{raw}</x>").as_bytes()) else { return };
+-    let exts: Vec<String> = d.root.elements().filter(|e| e.is(Local("ext")) && e.attr_local("uri").is_some()).map(|e| e.to_xml()).collect();
++    let exts: Vec<String> = d.root.elements().filter(|e| of_the_part(e)).map(|e| e.to_xml()).collect();
+     if exts.is_empty() {
+         return;
+     }
+@@ -512,8 +542,9 @@ fn ext_list(w: &mut Writer, raw: Option<&str>) {
+ /// Strip an `<p:extLst>` wrapper (masters/layouts keep the whole element).
+ fn ext_children(raw: Option<&str>) -> Option<String> {
+     let raw = raw?;
+-    let d = crate::package::parse(raw.as_bytes()).ok()?;
+-    if d.root.is(Local("extLst")) {
++    if let Ok(d) = crate::package::parse(raw.as_bytes())
++        && d.root.is(Local("extLst"))
++    {
+         let ns = d.ns_decls();
+         return Some(d.root.elements().map(|e| xmlx::keep_xml(e, &ns)).collect());
+     }
+@@ -754,7 +785,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
+         x.pkg.rels(&tname, &to.rels);
+         let mut w = Writer::document();
+         root_open(&mut w, "p:notesMaster", A::new());
+-        csld(&mut w, &mut x, &mut no, "", nm.background.as_ref(), &nm.shapes, &[]);
++        csld(&mut w, &mut x, &mut no, "", nm.background.as_ref(), &nm.shapes, &[], None);
+         clr_map(&mut w, &nm.color_map);
+         dml::list_style(&mut w, &mut Snk(&mut x, &mut no), "p:notesStyle", &nm.style);
+         w.close();
+@@ -778,7 +809,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
+         x.pkg.rels(&tname, &to.rels);
+         let mut w = Writer::document();
+         root_open(&mut w, "p:handoutMaster", A::new());
+-        csld(&mut w, &mut x, &mut ho, &hm.name, hm.background.as_ref(), &hm.shapes, &[]);
++        csld(&mut w, &mut x, &mut ho, &hm.name, hm.background.as_ref(), &hm.shapes, &[], None);
+         clr_map(&mut w, &hm.color_map);
+         w.close();
+         x.pkg.xml_part(handout_path, CT_HANDOUT_MASTER, w.into_bytes());
+@@ -920,7 +951,7 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
+         "p:sldLayout",
+         A::new().o("showMasterSp", (!l.show_master_shapes).then_some("0")).a("type", l.kind.xml()).t("preserve", l.preserve),
+     );
+-    let ids = csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[]);
++    let ids = csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[], l.raw_ext.as_deref());
+     clr_map_ovr(&mut w, l.color_map.as_deref());
+     theme_override(x, o, l.theme_colors.as_ref());
+     if let Some(t) = &l.transition {
+@@ -938,7 +969,7 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
+ fn master_xml(x: &mut Exp, o: &mut Out, m: &Master, layouts: &[(u64, String)]) -> Vec<u8> {
+     let mut w = Writer::document();
+     root_open(&mut w, "p:sldMaster", A::new().t("preserve", m.preserve));
+-    let ids = csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[]);
++    let ids = csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[], m.raw_ext.as_deref());
+     clr_map(&mut w, &m.color_map);
+     w.open("p:sldLayoutIdLst", &[]);
+     for (id, rid) in layouts {
+@@ -967,7 +998,7 @@ fn master_xml(x: &mut Exp, o: &mut Out, m: &Master, layouts: &[(u64, String)]) -
+ fn slide_xml(x: &mut Exp, o: &mut Out, s: &Slide, comment_rel: Option<&str>) -> Vec<u8> {
+     let mut w = Writer::document();
+     root_open(&mut w, "p:sld", A::new().o("showMasterSp", (!s.show_master_shapes).then_some("0")).o("show", s.hidden.then_some("0")));
+-    let ids = csld(&mut w, x, o, &s.name, s.background.as_ref(), &s.shapes, &s.tags);
++    let ids = csld(&mut w, x, o, &s.name, s.background.as_ref(), &s.shapes, &s.tags, s.raw_ext.as_deref());
+     clr_map_ovr(&mut w, s.color_map.as_deref());
+     theme_override(x, o, s.theme_colors.as_ref());
+     if let Some(t) = &s.transition {
+@@ -1007,7 +1038,7 @@ fn notes_xml(x: &mut Exp, o: &mut Out, s: &Slide) -> Vec<u8> {
+     }
+     let mut w = Writer::document();
+     root_open(&mut w, "p:notes", A::new().o("showMasterSp", (!page.show_master_shapes).then_some("0")));
+-    csld(&mut w, x, o, "", page.background.as_ref(), &page.shapes, &[]);
++    csld(&mut w, x, o, "", page.background.as_ref(), &page.shapes, &[], None);
+     clr_map_ovr(&mut w, page.color_map.as_deref());
+     w.close();
+     w.into_bytes()
+@@ -1147,7 +1178,7 @@ fn slide_ext_list(w: &mut Writer, raw: Option<&str>, comment_rel: Option<&str>)
+     let mut exts: Vec<String> = raw
+         .filter(|r| !r.trim().is_empty())
+         .and_then(|raw| crate::package::parse(format!("<x>{raw}</x>").as_bytes()).ok())
+-        .map(|d| d.root.elements().filter(|e| e.is(Local("ext")) && e.attr_local("uri").is_some()).map(|e| e.to_xml()).collect())
++        .map(|d| d.root.elements().filter(|e| of_the_part(e)).map(|e| e.to_xml()).collect())
+         .unwrap_or_default();
+     if let Some(rid) = comment_rel {
+         let mut e = Writer::new();
+diff --git a/crates/pptx/src/write/shapes.rs b/crates/pptx/src/write/shapes.rs
+index 64822f2..94cb3c5 100644
+--- a/crates/pptx/src/write/shapes.rs
++++ b/crates/pptx/src/write/shapes.rs
+@@ -3,7 +3,7 @@
+ use std::collections::{HashMap, HashSet};
+ 
+ use crate::chart::ChartType;
+-use crate::style::Fill;
++use crate::style::{Fill, PictureFill};
+ use crate::table::Table;
+ use crate::{Geom, PhType, Shape, ShapeId, ShapeKind, ShapeStyle, walk};
+ use craft_drawingml::Xfrm;
+@@ -141,7 +141,8 @@ fn cnvpr(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
+         .o("descr", (!s.descr.is_empty()).then_some(s.descr.as_str()))
+         .t("hidden", s.hidden)
+         .o("title", (!s.title.is_empty()).then_some(s.title.as_str()));
+-    if s.click.is_none() && s.hover.is_none() && !s.decorative {
++    let guid = s.raw_ext.as_deref().filter(|g| crate::is_guid(g));
++    if s.click.is_none() && s.hover.is_none() && !s.decorative && guid.is_none() {
+         w.tag("p:cNvPr").list(a).empty();
+         return;
+     }
+@@ -152,11 +153,20 @@ fn cnvpr(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
+     if let Some(h) = &s.hover {
+         dml::hyperlink(w, &mut Snk(x, o), "a:hlinkHover", h);
+     }
+-    if s.decorative {
++    if s.decorative || guid.is_some() {
+         w.open("a:extLst", &[]);
++    }
++    if let Some(guid) = guid {
++        w.tag("a:ext").attr("uri", "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}").open();
++        w.tag("a16:creationId").attr("xmlns:a16", "http://schemas.microsoft.com/office/drawing/2014/main").attr("id", guid).empty();
++        w.close();
++    }
++    if s.decorative {
+         w.tag("a:ext").attr("uri", "{C183D7F6-B498-43B3-948B-1728B52AA6E4}").open();
+         w.tag("adec:decorative").attr("xmlns:adec", "http://schemas.microsoft.com/office/drawing/2017/decorative").attr("val", "1").empty();
+         w.close();
++    }
++    if s.decorative || guid.is_some() {
+         w.close();
+     }
+     w.close();
+@@ -302,6 +312,20 @@ pub fn shapes(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, list: &[Sh
+     }
+ }
+ 
++/// The `p:blipFill` of a picture, or both when PowerPoint for Mac has a copy of its own of it.
++fn picture_fill(w: &mut Writer, x: &mut Exp, o: &mut Out, fill: &PictureFill) {
++    let copy = fill.pdf.filter(|c| c.of == fill.media && x.media(c.pdf).is_some());
++    let Some(copy) = copy else { return dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", fill) };
++    w.tag("mc:AlternateContent").attr("xmlns:mc", NS_MC).open();
++    w.tag("mc:Choice").attr("xmlns:ma", "http://schemas.microsoft.com/office/mac/drawingml/2008/main").attr("Requires", "ma").open();
++    dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", &PictureFill { media: copy.pdf, svg: None, artistic: None, layer: None, ..fill.clone() });
++    w.close();
++    w.open("mc:Fallback", &[]);
++    dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", fill);
++    w.close();
++    w.close();
++}
++
+ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, depth: usize) {
+     match &s.kind {
+         ShapeKind::Shape => {
+@@ -339,7 +363,7 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape,
+             w.close();
+             nv_pr(w, x, o, s);
+             w.close();
+-            dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", fill);
++            picture_fill(w, x, o, fill);
+             let mut s2 = s.clone();
+             if matches!(s2.fill, Some(Fill::Background | Fill::Group)) {
+                 s2.fill = None;
+@@ -546,7 +570,7 @@ fn write_model(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape
+         id: ShapeId(0),
+         name: s.name.clone(),
+         xfrm: s.xfrm,
+-        kind: ShapeKind::Picture { fill: crate::style::PictureFill { media: poster, ..Default::default() } },
++        kind: ShapeKind::Picture { fill: PictureFill { media: poster, ..Default::default() } },
+         ..Default::default()
+     };
+     let pid = cx.ids.fresh();
+@@ -882,7 +906,7 @@ fn media(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &crate
+     }
+     w.close();
+     w.close();
+-    let poster = crate::style::PictureFill { media: m.poster.unwrap_or_default(), crop: m.crop, ..Default::default() };
++    let poster = PictureFill { media: m.poster.unwrap_or_default(), crop: m.crop, ..Default::default() };
+     dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", &poster);
+     let mut s2 = s.clone();
+     if matches!(s2.fill, Some(Fill::Background | Fill::Group)) {
+@@ -949,7 +973,7 @@ fn opaque(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, pre
+     }
+     match preview {
+         Some(m) if x.media(m).is_some() => {
+-            p.kind = ShapeKind::Picture { fill: crate::style::PictureFill { media: m, ..Default::default() } };
++            p.kind = ShapeKind::Picture { fill: PictureFill { media: m, ..Default::default() } };
+             p.ph = None;
+             shape_with_id(w, x, o, cx, &p, id);
+         }
+diff --git a/crates/pptx/tests/it/untouched.rs b/crates/pptx/tests/it/untouched.rs
+index 8c3e9ca..bf7c463 100644
+--- a/crates/pptx/tests/it/untouched.rs
++++ b/crates/pptx/tests/it/untouched.rs
+@@ -170,6 +170,65 @@ fn a_corrected_picture_keeps_its_original() {
+     assert!(!part(&export(&p), SLIDE).contains("imgEffect"));
+ }
+ 
++/// PowerPoint for Mac has some pictures twice: in PDF, for itself, and in PNG, for the others.
++#[test]
++fn a_picture_keeps_the_pdf_of_powerpoint_for_mac() {
++    let fill = |rel: &str| format!(r#"<p:blipFill><a:blip r:embed="{rel}"/><a:srcRect l="10000"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>"#);
++    let pic = format!(
++        r#"<p:pic><p:nvPicPr><p:cNvPr id="70" name="Pasted"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:ma="http://schemas.microsoft.com/office/mac/drawingml/2008/main" Requires="ma">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent><p:spPr>{XFRM}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree>"#,
++        fill("rId71"),
++        fill("rId72")
++    );
++    let image = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
++    let rels = format!(
++        r#"<Relationship Id="rId71" Type="{image}" Target="../media/image71.pdf"/><Relationship Id="rId72" Type="{image}" Target="../media/image72.png"/></Relationships>"#
++    );
++    let types = r#"<Default Extension="pdf" ContentType="application/pdf"/><Default Extension="png" ContentType="image/png"/></Types>"#;
++    let rels_part = "ppt/slides/_rels/slide1.xml.rels";
++    let pptx = changed(&[(SLIDE, "</p:spTree>", &pic), (rels_part, "</Relationships>", &rels), ("[Content_Types].xml", "</Types>", types)]);
++    let pptx = rewrite(&pptx, |_, data| Some(data.to_vec()), &[("ppt/media/image71.pdf", "%PDF"), ("ppt/media/image72.png", "png")]);
++    let mut p = import(&export(&import(&pptx)));
++    let fill_of = |p: &mut craft_pptx::Presentation| {
++        let slide = std::sync::Arc::make_mut(&mut p.slides[0]);
++        let Some(ShapeKind::Picture { fill }) = slide.shapes.iter().find(|s| s.name == "Pasted").map(|s| s.kind.clone()) else { panic!("a picture") };
++        fill
++    };
++    let fill = fill_of(&mut p);
++    let copy = fill.pdf.unwrap();
++    assert_eq!((copy.of, fill.crop[0]), (fill.media, 0.1));
++    assert_eq!(&p.media(fill.media).unwrap().data[..], b"png");
++    assert_eq!(&p.media(copy.pdf).unwrap().data[..], b"%PDF");
++    let saved = export(&p);
++    assert!(part(&saved, rels_part).contains(".pdf\""), "{}", part(&saved, rels_part));
++    assert!(part(&saved, "[Content_Types].xml").contains("application/pdf"));
++    let xml = part(&saved, SLIDE);
++    assert_eq!(xml.matches(r#"<a:srcRect l="10000""#).count(), 2, "{xml}");
++
++    // With another picture in its place, it is no longer a copy.
++    let slide = std::sync::Arc::make_mut(&mut p.slides[0]);
++    let Some(ShapeKind::Picture { fill }) = slide.shapes.iter_mut().find(|s| s.name == "Pasted").map(|s| &mut s.kind) else { panic!("a picture") };
++    fill.media = copy.pdf;
++    assert!(!part(&export(&p), SLIDE).contains("drawingml/2008/main"));
++}
++
++/// What tells each object and each slide apart is kept.
++#[test]
++fn objects_and_slides_keep_their_creation_id() {
++    let guid = "{0D7E4C1A-5B2F-4B6E-9C3D-1F2A3B4C5D6E}";
++    let shape = format!(
++        r#"<p:sp><p:nvSpPr><p:cNvPr id="70" name="Known"><a:extLst><a:ext uri="{{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}}"><a16:creationId xmlns:a16="http://schemas.microsoft.com/office/drawing/2014/main" id="{guid}"/></a:ext></a:extLst></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{XFRM}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:sp></p:spTree><p:extLst><p:ext uri="{{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}}"><p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="3141592653"/></p:ext></p:extLst>"#
++    );
++    let mut p = import(&export(&import(&changed(&[(SLIDE, "</p:spTree>", &shape)]))));
++    let count = |p: &craft_pptx::Presentation, what: &str| {
++        let saved = export(p);
++        (1..=p.slides.len()).map(|n| part(&saved, &format!("ppt/slides/slide{n}.xml")).matches(what).count()).collect::<Vec<_>>()
++    };
++    p.slides.truncate(1);
++    assert_eq!((count(&p, guid), count(&p, "val=\"3141592653\"")), (vec![1], vec![1]));
++    let saved = part(&export(&p), SLIDE);
++    assert!(saved.find("3141592653") < saved.find("</p:cSld>"), "{saved}");
++}
++
+ /// Colours a slide or a layout has instead of its theme's.
+ #[test]
+ fn a_slide_keeps_its_own_theme_colours() {
