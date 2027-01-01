@@ -32,6 +32,8 @@
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |
+| `sections.rs` | Secciones: el reparto de las diapositivas, sus cambios y su nombre encima de las miniaturas |
+| `shows.rs` | Qué se presenta (todas o una selección con nombre) y si se repite |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |
@@ -46,7 +48,7 @@
 | `graphics.rs` | Sin tarjeta gráfica, dibujar sin cargar OpenGL, y el estilo que eso pide |
 | `updates.rs` | Actualizar desde dentro en Mac, con Sparkle (pieza de posy-ui): órdenes y sección del menú. La lista de versiones la escribe `packaging/appcast.py` |
 | `check.rs` | `petal --check-package`: prueba un paquete abriendo, editando, guardando y reproduciendo |
-| `print.rs` | Imprimir con el diálogo del sistema |
+| `print.rs` | Imprimir con el diálogo del sistema, que ya sabe poner varias diapositivas por hoja |
 
 ## De otras aplicaciones
 
