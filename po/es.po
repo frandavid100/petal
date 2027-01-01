@@ -309,9 +309,6 @@ msgstr "Usar el fondo del tema"
 msgid "Basic"
 msgstr "Básico"
 
-msgid "Seconds"
-msgstr "Segundos"
-
 msgid "Use on All Slides"
 msgstr "Usar en todas"
 
@@ -1235,3 +1232,69 @@ msgstr "Buscar actualizaciones…"
 
 msgid "Check for Updates Automatically"
 msgstr "Buscar actualizaciones automáticamente"
+
+msgid "Start"
+msgstr "Inicio"
+
+msgid "Section"
+msgstr "Sección"
+
+msgid "New Section"
+msgstr "Nueva sección"
+
+msgid "New Section from Here…"
+msgstr "Nueva sección desde aquí…"
+
+msgid "Rename Section"
+msgstr "Cambiar el nombre de la sección"
+
+msgid "Move Section"
+msgstr "Mover sección"
+
+msgid "Remove Section"
+msgstr "Quitar sección"
+
+msgid "Rename…"
+msgstr "Cambiar nombre…"
+
+msgid "Move Up"
+msgstr "Subir"
+
+msgid "Move Down"
+msgstr "Bajar"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Slides to Present"
+msgstr "Diapositivas que se presentan"
+
+msgid "Repeat Until Esc"
+msgstr "Repetir hasta pulsar Esc"
+
+msgid "All"
+msgstr "Todas"
+
+msgid "From {first} to {last}"
+msgstr "De la {first} a la {last}"
+
+msgid "New Selection…"
+msgstr "Nueva selección…"
+
+msgid "Edit Selection…"
+msgstr "Editar selección…"
+
+msgid "New Selection"
+msgstr "Nueva selección"
+
+msgid "Edit Selection"
+msgstr "Editar selección"
+
+msgid "Delete Selection"
+msgstr "Eliminar selección"
+
+msgid "Selection"
+msgstr "Selección"
+
+msgid "Next slide after (s)"
+msgstr "Pasar sola a los (s)"

@@ -20,7 +20,7 @@ use std::{
 use adw::subclass::prelude::*;
 use controls::Controls;
 use deckcraft_anim::{
-    AnimState, Click, Layer, ShowAction, ShowState, Source, Timeline, transition_frame,
+    AnimState, Click, Layer, ShowAction, ShowState, Source, Timeline, looping, transition_frame,
     uses_slide_parts,
 };
 use deckcraft_engine::{
@@ -1110,7 +1110,12 @@ impl Show {
 
     /// Deja dibujada la diapositiva siguiente para que el cambio sea inmediato.
     fn prepare_next(self: &Rc<Self>, width: u32) {
-        let next = self.state.borrow().peek_next(&self.doc);
+        let next = {
+            let state = self.state.borrow();
+            // Si se repite, detrás de la última va la primera.
+            let again = || state.first_index(&self.doc).filter(|_| looping(&self.doc));
+            state.peek_next(&self.doc).or_else(again)
+        };
         let Some(next) = next else { return };
         let key = (next, 0, width);
         if self.ready.borrow().as_ref().is_some_and(|(k, _)| *k == key) {

@@ -111,6 +111,7 @@ struct State {
     banded: bool,
     transition: String,
     seconds: f64,
+    wait: f64,
     anchor: String,
 }
 
@@ -132,6 +133,8 @@ pub struct Toolbar {
     fonts: gtk::StringList,
     size: gtk::SpinButton,
     duration: gtk::SpinButton,
+    /// Los segundos tras los que pasa sola a la siguiente, o 0.
+    wait: gtk::SpinButton,
     transitions: RefCell<Vec<(String, gtk::Image)>>,
     spacings: RefCell<Vec<(f64, gtk::ToggleButton)>>,
     textbox: gtk::ToggleButton,
@@ -173,6 +176,7 @@ impl Toolbar {
             fonts,
             size: gtk::SpinButton::with_range(1.0, 400.0, 1.0),
             duration: gtk::SpinButton::with_range(0.1, 20.0, 0.1),
+            wait: gtk::SpinButton::with_range(0.0, 86_400.0, 1.0),
             transitions: RefCell::default(),
             spacings: RefCell::default(),
             textbox: ui::icon_toggle("petal-textbox-symbolic", t!("Text Box")),
@@ -548,14 +552,42 @@ impl Toolbar {
             self.transitions.borrow_mut().push((id.into(), check));
             page.widget(&row);
         }
-        let time = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let label = gtk::Label::new(Some(t!("Seconds")));
-        label.set_hexpand(true);
-        label.set_xalign(0.0);
-        label.set_margin_start(10);
-        time.append(&label);
+        let seconds = |text: &str, spin: &gtk::SpinButton| {
+            let time = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let label = gtk::Label::new(Some(text));
+            label.set_hexpand(true);
+            label.set_xalign(0.0);
+            label.set_margin_start(10);
+            time.append(&label);
+            spin.set_width_chars(5);
+            spin.update_property(&[gtk::accessible::Property::Label(text)]);
+            time.append(spin);
+            page.widget(&time);
+        };
         self.duration.set_digits(1);
-        time.append(&self.duration);
+        seconds(t!("Duration (s)"), &self.duration);
+        seconds(t!("Next slide after (s)"), &self.wait);
+        self.wait.connect_output(|spin| {
+            let on = spin.value() > 0.0;
+            if !on {
+                spin.set_text("—");
+            }
+            (!on).into()
+        });
+        self.wait.connect_value_changed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |spin| {
+                let after = milliseconds(spin.value());
+                let after = if after > 0 { json!(after) } else { Value::Null };
+                let unused = engine::read(this.uid.get(), |d| !d.doc.show.use_timings);
+                if unused == Some(true) && !after.is_null() {
+                    // El archivo decía que no se hiciera caso de los tiempos.
+                    this.send("show.setup", json!({"useTimings": true}));
+                }
+                this.send("transition.timing", json!({"after": after}));
+            }
+        ));
         self.duration.connect_value_changed(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -564,7 +596,6 @@ impl Toolbar {
                 json!({"duration": milliseconds(spin.value())})
             )
         ));
-        page.widget(&time);
         self.order(&page, t!("Use on All Slides"), |this| {
             this.send("transition.applyAll", json!({}));
         });
@@ -1045,6 +1076,9 @@ impl Toolbar {
                 banded: table.is_some_and(|t| t.band_row),
                 transition: transition.map_or("none".into(), |t| t.kind.clone()),
                 seconds: transition.map_or(0.7, |t| f64::from(t.duration_ms) / 1000.0),
+                wait: transition
+                    .and_then(|t| t.advance_after_ms)
+                    .map_or(0.0, |ms| f64::from(ms) / 1000.0),
                 anchor,
             }
         }) else {
@@ -1098,6 +1132,10 @@ impl Toolbar {
             self.size.set_value(size);
         }
         self.duration.set_value(state.seconds.max(0.1));
+        if (self.wait.value() - state.wait).abs() > 1e-6 {
+            self.wait.set_digits(u32::from(state.wait.fract() != 0.0));
+            self.wait.set_value(state.wait);
+        }
         self.duration.set_sensitive(state.transition != "none");
         for (id, check) in self.transitions.borrow().iter() {
             check.set_visible(*id == state.transition);
