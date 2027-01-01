@@ -234,7 +234,10 @@ fn leaves(
             {
                 out.insert(format!("{path} = objeto {n}"));
             } else if let Some(m) = whole
-                .filter(|_| FILES.contains(&key.split('[').next().unwrap_or_default()))
+                .filter(|_| {
+                    let name = key.split('[').next().unwrap_or_default();
+                    FILES.contains(&name) || name == "data" && path.contains(".diagram.")
+                })
                 .and_then(|n| media.get(&n))
             {
                 out.insert(format!("{path} = archivo de {}", m.data.len()));
