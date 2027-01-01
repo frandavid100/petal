@@ -129,11 +129,11 @@ jobs:
           python packaging/test-keys.py "$folder\bin\petal.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Los atajos no funcionan' }
       - name: Probar el lector de pantalla
-        # Windows PowerShell trae UI Automation, pero lee mal las eñes: la carpeta se busca sin ella.
-        shell: powershell
+        if: ${{ !cancelled() }}
+        shell: pwsh
         run: |
-          $app = Get-ChildItem "$env:RUNNER_TEMP\zip*con espacios\Petal-*\bin\petal.exe"
-          ./packaging/windows/test-reader.ps1 $app.FullName
+          python -m pip install --quiet python-pptx comtypes
+          python packaging/windows/test-reader.py "$env:RUNNER_TEMP\zip ñ con espacios\Petal-$(Get-Content dist/VERSION)-x86_64\bin\petal.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Un lector de pantalla no ve Petal' }
       - name: Probar el instalador
         shell: pwsh

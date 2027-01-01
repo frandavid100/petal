@@ -20,9 +20,6 @@ presentation.save(deck)
 subprocess.run(["open", "-a", sys.argv[1], "--env", "GSK_RENDERER=cairo", deck], check=True)
 time.sleep(20)
 pid = subprocess.run(["pgrep", "-x", "petal"], capture_output=True, text=True).stdout.split()[0]
-print("Memoria sin lector, en KB:", subprocess.check_output(["ps", "-o", "rss=", "-p", pid], text=True).strip())
-footprint = subprocess.run(["footprint", pid], capture_output=True, text=True).stdout
-print("\n".join(line for line in footprint.splitlines() if "ootprint:" in line))
 app = AXUIElementCreateApplication(int(pid))
 # Como hace VoiceOver al empezar a leer una aplicación.
 AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface", True)
@@ -58,7 +55,8 @@ for key in ("key code 97", "key code 48", "key code 48", "key code 36", 'keystro
     if not running():
         sys.exit(f"Se ha cerrado tras {key}")
 subprocess.run(["kill", pid])
-buttons = sum(role == "AXButton" and bool(label) for role, label in first)
-print(len(first), "elementos,", buttons, "botones con nombre")
-if len(first) < 30 or buttons < 5:
-    sys.exit("Un lector de pantalla no ve lo que hay en la ventana")
+# Sin AccessKit solo salen la ventana y su marco.
+named = [label for _, label in first if label]
+if len(named) < 15 or not any(label.endswith("1. Prueba") for label in named):
+    sys.exit(f"Un lector de pantalla no ve lo que hay en la ventana: {named}")
+print(f"Bien: {len(first)} elementos, {len(named)} con nombre")
