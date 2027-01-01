@@ -18,6 +18,7 @@ use posy_ui::{
 use serde_json::{Value, json};
 
 use crate::{
+    bring,
     canvas::Canvas,
     engine, files,
     history::{self, Repeat},
@@ -143,6 +144,8 @@ impl Tab {
             action("comment", review::comment);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
+            action("slide-cut", |t| t.copy_from(true, true));
+            action("slide-copy", |t| t.copy_from(false, true));
             action("paste", Tab::paste);
             let reveal = gio::SimpleAction::new("reveal", Some(glib::VariantTy::STRING));
             reveal.connect_activate({
@@ -697,6 +700,10 @@ impl Tab {
             .use_markup(false)
             .timeout(4)
             .build();
+        self.show_toast(toast);
+    }
+
+    fn show_toast(&self, toast: adw::Toast) {
         if let Some(old) = self.toast.replace(Some(toast.clone())) {
             old.dismiss();
         }
@@ -995,12 +1002,14 @@ impl Tab {
         } else {
             json!({})
         };
+        let chosen = bring::chosen(self.uid.get());
         match engine::run(
             self.uid.get(),
             if cut { "edit.cut" } else { "edit.copy" },
             params,
         ) {
             Ok(copied) => {
+                bring::remember(self.uid.get(), chosen);
                 let mut parts = vec![];
                 if let Some(html) = copied["html"].as_str().filter(|h| !h.is_empty()) {
                     parts.push(gdk::ContentProvider::for_bytes(
@@ -1024,6 +1033,10 @@ impl Tab {
         let clipboard = self.canvas.clipboard();
         // Lo copiado en Petal lo guarda el motor entero, con objetos y formato.
         if clipboard.is_local() {
+            if bring::is_foreign(self.uid.get()) {
+                self.paste_slides();
+                return;
+            }
             self.command("edit.paste", json!({}));
             return;
         }
@@ -1054,6 +1067,43 @@ impl Tab {
                 );
             }
         });
+    }
+
+    /// Pega diapositivas de otra presentación. Toman el aspecto de esta, como en PowerPoint, y un
+    /// aviso deja conservar el suyo.
+    fn paste_slides(self: &Rc<Self>) {
+        let uid = self.uid.get();
+        let different = bring::looks_different(uid);
+        if let Err(error) = bring::paste(uid, false) {
+            self.refuse(&error);
+        } else if different {
+            let pasted = engine::read(uid, |d| d.doc.clone());
+            let toast = adw::Toast::builder()
+                .title(t!("Pasted with the look of this presentation"))
+                .button_label(t!("Keep Original Look"))
+                .timeout(8)
+                .build();
+            toast.connect_button_clicked(glib::clone!(
+                #[weak(rename_to = tab)]
+                self,
+                move |_| {
+                    // Si después se ha cambiado algo, deshacer quitaría otra cosa.
+                    let now = engine::read(uid, |d| d.doc.clone());
+                    if let (Some(a), Some(b)) = (&pasted, &now)
+                        && Arc::ptr_eq(a, b)
+                    {
+                        let result = engine::run(uid, "edit.undo", json!({}))
+                            .and_then(|_| bring::paste(uid, true));
+                        if let Err(error) = result {
+                            tab.refuse(&error);
+                        }
+                        tab.changed();
+                    }
+                }
+            ));
+            self.show_toast(toast);
+        }
+        self.changed();
     }
 
     fn choose_image(self: &Rc<Self>, command: &'static str) {

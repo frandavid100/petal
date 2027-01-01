@@ -372,6 +372,11 @@ fn slide_menu() -> gio::Menu {
     main.append(Some(t!("Duplicate")), Some("deck.slide-duplicate"));
     main.append(Some(t!("Hide or Show")), Some("deck.slide-hide"));
     menu.append_section(None, &main);
+    let clip = gio::Menu::new();
+    clip.append(Some(t!("Cut")), Some("deck.slide-cut"));
+    clip.append(Some(t!("Copy")), Some("deck.slide-copy"));
+    clip.append(Some(t!("Paste")), Some("deck.paste"));
+    menu.append_section(None, &clip);
     let end = gio::Menu::new();
     end.append(Some(t!("Delete")), Some("deck.slide-delete"));
     menu.append_section(None, &end);
