@@ -30,6 +30,7 @@
 | `pins.rs` | Marcas de los comentarios sobre la diapositiva |
 | `reader.rs` | Lo que lee un lector de pantalla en el lienzo |
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
+| `crop.rs` | Recortar una imagen sobre la diapositiva. Con archivos reales: `PETAL_CROPS=<carpeta> cargo test crops_from_real -- --ignored` |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |
 | `sidebar.rs` | Diapositivas y diseños |

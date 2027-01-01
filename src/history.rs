@@ -133,6 +133,7 @@ fn description(label: &str) -> &str {
         "Shape Outline" => t!("Outline"),
         "Alt Text" => t!("Alternative Text"),
         "Change Picture" => t!("Replace Image"),
+        "Crop" => t!("Crop"),
         "Reset Picture" => t!("Reset Image"),
         "Bring to Front" => t!("Bring to Front"),
         "Bring Forward" => t!("Bring Forward"),

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
-    engine, files,
+    crop, engine, files,
     history::{self, Repeat},
     losses,
     passwords::Password,
@@ -66,6 +66,7 @@ pub struct Tab {
     toasts: adw::ToastOverlay,
     toast: RefCell<Option<adw::Toast>>,
     gates: Vec<(gio::SimpleAction, &'static str)>,
+    crop: gio::SimpleAction,
     image: gio::SimpleAction,
     alt: gio::SimpleAction,
     notes: gtk::TextView,
@@ -138,6 +139,7 @@ impl Tab {
                 action
             };
             action("image-add", |t| t.choose_image("insert.picture"));
+            let crop = action("image-crop", |t| t.canvas.start_crop());
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
             action("comment", review::comment);
@@ -517,6 +519,7 @@ impl Tab {
                 toasts,
                 toast: RefCell::default(),
                 gates,
+                crop,
                 image,
                 alt,
                 notes,
@@ -727,7 +730,14 @@ impl Tab {
                 _ => None,
             };
             let spot = kind.and_then(|kind| placeholder::find(uid, kind));
+            let uncut = match command {
+                "picture.reset" => crop::uncut_frames(uid),
+                _ => vec![],
+            };
             let result = engine::run(uid, command, params.clone());
+            if result.is_ok() && !uncut.is_empty() {
+                crop::set_frames(uid, &uncut);
+            }
             if let (Some(spot), Ok(new)) = (spot, &result) {
                 let id = new["id"].as_u64().unwrap_or(0) as u32;
                 placeholder::fill(uid, spot, ShapeId(id));
@@ -781,6 +791,8 @@ impl Tab {
             .show_repeat(last.is_some() && !engine::enabled(uid, "edit.redo"));
         self.image
             .set_enabled(engine::enabled(uid, "picture.change"));
+        self.crop
+            .set_enabled(engine::read(uid, |d| crop::chosen(d).is_some()) == Some(true));
         self.alt
             .set_enabled(engine::read(uid, |d| d.selection.shapes.len() == 1) == Some(true));
         let (name, dirty) = (self.name(), self.is_dirty());

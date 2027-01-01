@@ -1,8 +1,12 @@
 //! La única sesión del motor, compartida por todas las pestañas para que se pueda
 //! copiar de una presentación a otra. El documento, el historial y la selección son suyos.
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
-use deckcraft_engine::{DocState, Session, UiRequest, model::ShapeKind};
+use deckcraft_engine::{
+    DocState, EngineError, HistoryEntry, Selection, Session, UiRequest,
+    model::{Presentation, ShapeKind},
+    undo_cost,
+};
 use serde_json::Value;
 
 thread_local! {
@@ -36,6 +40,33 @@ pub fn with<T>(uid: u64, f: impl FnOnce(&mut Session) -> T) -> T {
 /// Lee el estado del documento `uid` sin activarlo.
 pub fn read<T>(uid: u64, f: impl FnOnce(&DocState) -> T) -> Option<T> {
     session(|s| s.documents().iter().find(|d| d.uid == uid).map(f))
+}
+
+/// Cambia el documento `uid` sin una orden del motor, como un paso que se puede deshacer.
+pub fn edit(uid: u64, label: &str, f: impl FnOnce(&mut Presentation, &Selection)) {
+    let result = with(uid, |s| {
+        let before = s.doc()?;
+        let (doc, selection) = (before.doc.clone(), before.selection.clone());
+        s.edit(|doc, selection| {
+            f(doc, selection);
+            Ok(())
+        })?;
+        let state = s.doc_mut()?;
+        let cost = undo_cost(&doc, &state.doc);
+        let history = &mut state.history;
+        history.costs.insert(Arc::as_ptr(&doc) as usize, cost);
+        history.redo.clear();
+        history.undo.push(HistoryEntry {
+            label: label.into(),
+            doc,
+            selection,
+            vertex_kind: None,
+        });
+        Ok::<_, EngineError>(())
+    });
+    if let Err(error) = result {
+        eprintln!("petal: {error}");
+    }
 }
 
 /// Ejecuta una orden sobre el documento `uid`.

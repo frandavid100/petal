@@ -6,6 +6,7 @@ mod canvas;
 mod chart;
 mod check;
 mod colors;
+mod crop;
 mod drawing;
 mod engine;
 mod files;
