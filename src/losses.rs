@@ -152,7 +152,9 @@ fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
     };
     let bytes = passwords::open(bytes, password).ok()?;
     // Un `.ppt` guardado con una versión nueva lleva dentro un tema comprimido: se mira antes.
-    let before = old::count(&bytes).or_else(|| count(&bytes))?;
+    let old = old::count(&bytes);
+    let same_format = old.is_none();
+    let before = old.or_else(|| count(&bytes))?;
     let name = path.to_string_lossy();
     let read = file::loaded_file(&name, &bytes).ok()?.doc;
     let saved = file::save_bytes(&read, "pptx").ok()?;
@@ -160,11 +162,14 @@ fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
     let left = |part: &Part| after.get(part).copied().unwrap_or(0);
     let lost = before.iter().filter(|(part, n)| **n > left(part));
     let mut lost: Vec<Part> = lost.map(|(part, _)| *part).collect();
-    // Lo que se conserva puede volver algo distinto.
-    let mut again = file::loaded_file(&name, &saved).ok()?.doc;
-    compare::align(&read, &mut again);
-    if lost.is_empty() && !compare::diff(&read, &again, true, &Default::default()).is_empty() {
-        lost.push(Part::Details);
+    // Lo que se conserva puede volver algo distinto. De un `.ppt` a un `.pptx` siempre cambia cómo
+    // está escrito (medidas redondeadas, lo que se hereda), sin que se note: no se avisa de eso.
+    if lost.is_empty() && same_format {
+        let mut again = file::loaded_file(&name, &saved).ok()?.doc;
+        compare::align(&read, &mut again);
+        if !compare::diff(&read, &again, true, &Default::default()).is_empty() {
+            lost.push(Part::Details);
+        }
     }
     Some(lost)
 }
