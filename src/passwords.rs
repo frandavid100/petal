@@ -7,7 +7,7 @@ use gtk::prelude::*;
 use posy_ui::dialogs::{self, Protection};
 use zeroize::Zeroizing;
 
-use crate::{recovery, t, tab::Tab};
+use crate::{files, recovery, t, tab::Tab};
 
 pub type Password = Rc<Zeroizing<String>>;
 
@@ -49,6 +49,9 @@ impl Error {
             Self::Unsupported => {
                 t!("It is protected in a way Petal can’t read, like old PowerPoint files.")
             }
+            _ if files::is_open_document(path) => t!(
+                "Petal can’t open OpenDocument presentations (.odp) yet. Save it as .pptx in another app to open it here."
+            ),
             _ => t!("The file may be damaged, or not be a presentation."),
         }
     }
@@ -137,6 +140,24 @@ mod tests {
         assert_eq!(open(sealed, Some("ñandú")).unwrap(), b"PK\x03\x04 hola");
         let plain = seal(b"hola".to_vec(), None).unwrap();
         assert_eq!(open(plain, Some("sobra")).unwrap(), b"hola");
+    }
+
+    #[test]
+    fn open_document_is_not_damaged() {
+        let folder = std::env::temp_dir().join(format!("petal-odp-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let other = Error::Other(String::new());
+        let detail = |name: &str, bytes: &[u8]| {
+            let path = folder.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            other.detail(&path)
+        };
+        let odp = b"PK\x03\x04 mimetypeapplication/vnd.oasis.opendocument.presentationPK";
+        let yet = detail("a.ODP", b"PK");
+        assert!(yet.contains(".odp"), "{yet}");
+        assert_eq!(detail("otro nombre.pptx", odp), yet);
+        assert!(!detail("a.pptx", b"PK").contains(".odp"));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Si el motor cambia su aviso, los `.ppt` cifrados se darían por dañados.

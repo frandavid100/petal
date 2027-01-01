@@ -1,5 +1,7 @@
 //! Abrir, guardar y exportar. Leer y escribir se hace fuera del hilo de la interfaz.
 use std::{
+    fs::File,
+    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -222,6 +224,19 @@ pub fn is_presentation(path: &Path) -> bool {
         "deckcraft",
     ];
     has_extension(path, &known)
+}
+
+/// ¿Es una presentación de OpenDocument, como las de LibreOffice? Se mira el nombre y, por si lo
+/// han cambiado, el principio del archivo, donde ese formato dice lo que es.
+pub fn is_open_document(path: &Path) -> bool {
+    let named = path.extension().is_some_and(|e| {
+        let known = ["odp", "otp", "fodp"];
+        known.iter().any(|k| e.eq_ignore_ascii_case(k))
+    });
+    let mut start = vec![];
+    let read = File::open(path).and_then(|file| file.take(200).read_to_end(&mut start));
+    let kind = b"application/vnd.oasis.opendocument.presentation";
+    named || read.is_ok() && start.windows(kind.len()).any(|at| at == kind)
 }
 
 /// ¿Sabe Petal escribir este tipo de archivo?

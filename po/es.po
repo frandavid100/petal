@@ -663,6 +663,9 @@ msgstr "Eliminar imagen"
 msgid "Insert Image…"
 msgstr "Insertar imagen…"
 
+msgid "Petal can’t open OpenDocument presentations (.odp) yet. Save it as .pptx in another app to open it here."
+msgstr "Petal todavía no puede abrir presentaciones de OpenDocument (.odp). Guárdala como .pptx en otra aplicación para abrirla aquí."
+
 msgid "The file may be damaged, or not be a presentation."
 msgstr "El archivo puede estar dañado o no ser una presentación."
 
