@@ -114,6 +114,11 @@ impl Window {
         this.connect_actions();
         this.connect_moves();
         posy_ui::keys::free_digits(&this.tabs);
+        let weak = Rc::downgrade(&this);
+        posy_ui::access::cycle_zones(&this.window, move || {
+            let tab = weak.upgrade().and_then(|window| window.current());
+            tab.map(|tab| tab.zones()).unwrap_or_default()
+        });
         for (action, keys) in SHORTCUTS {
             posy_ui::keys::set_accels(app, action, keys);
         }

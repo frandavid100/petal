@@ -130,16 +130,10 @@ pub fn close(uid: u64) {
             s.close_document(i);
         }
     });
-    // Las imágenes sueltas de una presentación grande dejan cientos de MB sin devolver al sistema.
-    // Se espera a que la pestaña haya desaparecido.
+    // Las imágenes de una presentación grande dejan cientos de MB sin devolver al sistema. Se espera
+    // a que la pestaña haya desaparecido.
     gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(1), || {
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        std::thread::spawn(|| {
-            unsafe extern "C" {
-                fn malloc_trim(pad: usize) -> i32;
-            }
-            // Función de glibc sin requisitos: vale desde cualquier hilo.
-            unsafe { malloc_trim(0) }
-        });
+        deckcraft_engine::render::forget_unused_images();
+        crate::memory::used();
     });
 }
