@@ -4,18 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <channel>
 <title>Petal</title>
 <item>
-<title>0.1.0-beta.4</title>
-<pubDate>Fri, 01 Jan 2027 15:38:05 -0000</pubDate>
-<sparkle:version>10020401</sparkle:version>
-<sparkle:shortVersionString>0.1.0-beta.4</sparkle:shortVersionString>
+<title>0.1.0-beta.5</title>
+<pubDate>Fri, 01 Jan 2027 17:31:30 -0000</pubDate>
+<sparkle:version>10020501</sparkle:version>
+<sparkle:shortVersionString>0.1.0-beta.5</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
 <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-<description xml:lang="en"><![CDATA[<ul><li>Fixes a loss when saving: some SmartArt diagrams lost part of their data.</li><li>Text copied from the notes or the search box is pasted into the slide. Petal used to paste what had been copied before from a slide.</li><li>Connectors stay where they were when you edit something else.</li><li>Uses less memory after opening, presenting and closing presentations.</li><li>With a screen reader, each slide is read out while presenting, and controls have clearer names. F6 leaves the slide, and the Menu key or Shift+F10 opens its menu.</li></ul>]]></description>
-<description xml:lang="es"><![CDATA[<ul><li>Corrige una pérdida al guardar: algunos SmartArt perdían parte de sus datos.</li><li>El texto copiado en las notas o en la búsqueda se pega en la diapositiva. Antes se pegaba lo último copiado de una diapositiva.</li><li>Los conectores ya no se mueven al editar otra cosa.</li><li>Ocupa menos memoria después de abrir, presentar y cerrar presentaciones.</li><li>Con un lector de pantalla, al presentar se lee cada diapositiva y los controles tienen nombres más claros. F6 sale de la diapositiva, y la tecla Menú o Mayús+F10 abre su menú.</li></ul>]]></description>
-<enclosure url="https://github.com/frandavid100/petal/releases/download/v0.1.0-beta.4-macos.1/Petal-0.1.0-beta.4-macos.1-arm64.zip" length="52314746" type="application/octet-stream" sparkle:edSignature="aMvitBBvkcNbHAu2hDRaiowzS6XX3OLrieMNatwCDDCrjzZffhULKBpoUQzu0C0O5hkhLHHVoioprDItRLiWAw=="></enclosure>
+<description xml:lang="en"><![CDATA[<ul><li>Notes that were missing when opening some old .ppt presentations are now read.</li><li>Undoing with a dialog open no longer changes the presentation behind it.</li><li>Comments in Review open across the whole panel, with the replies as a conversation.</li><li>With GNOME’s “Reduce motion”, nothing moves on the slides, not even when presenting. Videos and sounds play as usual.</li><li>With a screen reader, bold, italic and underline say whether they are on.</li></ul>]]></description>
+<description xml:lang="es"><![CDATA[<ul><li>Se leen las notas que faltaban al abrir algunas presentaciones .ppt antiguas.</li><li>Deshacer con un diálogo abierto ya no cambia la presentación de detrás.</li><li>Los comentarios de Revisión se abren a todo el panel, con las respuestas como una conversación.</li><li>Con «Reducir movimiento» de GNOME, nada se mueve en las diapositivas, tampoco al presentar. Los vídeos y los sonidos se reproducen como siempre.</li><li>Con un lector de pantalla, la negrita, la cursiva y el subrayado dicen si quedan puestos.</li></ul>]]></description>
+<enclosure url="https://github.com/frandavid100/petal/releases/download/v0.1.0-beta.5-macos.1/Petal-0.1.0-beta.5-macos.1-arm64.zip" length="52355303" type="application/octet-stream" sparkle:edSignature="jpPj7WStA6/5FlKZ6b3TXC/mX/U8gpFG1PQv+LBkadIGvY62SeBGCSY+RY0K1ARO2W4acyM+FGprZPbOQ+XnAQ=="></enclosure>
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 8mnA4ne/sjNYu6ehnfD69kezxS2Edqq1j32Y2dMOLOJFIvtJ9vxHNCJckHgLJceoCuGSluwK7iDA2SvpdyezBg==
-length: 2297
+edSignature: QhqiVswuSe+quBbrwYPA5vxN9neIXBieJHNl1vK27w7o80LIUQ2fz30K9YD/fntf8WR4hufWvRPd0EXfB0XGCQ==
+length: 2203
 -->
