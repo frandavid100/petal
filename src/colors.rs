@@ -10,6 +10,8 @@ use deckcraft_engine::{
 use gtk::gdk;
 use posy_ui::{Color, palette::Theme};
 
+use crate::layouts;
+
 /// Los colores del tema en el orden de la paleta: su nombre en el archivo, para que sigan al tema si
 /// este cambia, y su sitio en el tema del motor.
 const THEME: [(&str, usize); 10] = [
@@ -41,6 +43,9 @@ pub fn name(color: Color) -> Option<String> {
 }
 
 fn master(doc: &DocState) -> Option<&Master> {
+    if let Some(place) = layouts::place(doc.selection.target) {
+        return doc.doc.masters.get(place.master).map(|m| &**m);
+    }
     let slide = doc.doc.slides.get(doc.selection.slide)?;
     doc.doc
         .masters
@@ -68,12 +73,29 @@ pub fn theme(doc: &DocState) -> Option<Theme> {
 /// El color que `command` cambiaría en la selección, para marcarlo en su paleta. Un degradado, una
 /// imagen o un color del tema aclarado no son ninguno de la paleta.
 pub fn current(doc: &DocState, command: &str) -> Option<Color> {
-    let slide = doc.doc.slides.get(doc.selection.slide)?;
-    let ctx = Ctx::for_slide(&doc.doc, slide)?;
+    // La diapositiva, o el diseño o el patrón que se cambia.
+    let (ctx, slide, own) = match layouts::place(doc.selection.target) {
+        None => {
+            let slide = doc.doc.slides.get(doc.selection.slide)?;
+            let ctx = Ctx::for_slide(&doc.doc, slide)?;
+            (ctx, Some(&**slide), slide.background.is_some())
+        }
+        Some(place) => {
+            let master = doc.doc.masters.get(place.master)?;
+            match place.layout {
+                None => (Ctx::for_master(&doc.doc, master), None, true),
+                Some(at) => {
+                    let layout = master.layouts.get(at)?;
+                    let ctx = Ctx::for_layout(&doc.doc, master, layout);
+                    (ctx, None, layout.background.is_some())
+                }
+            }
+        }
+    };
     if command == "design.background" {
-        return match &slide.background {
-            None => Some(Color::None),
-            Some(_) => paint(&resolve::background(&ctx, Some(slide)).0, None),
+        return match own {
+            false => Some(Color::None),
+            true => paint(&resolve::background(&ctx, slide).0, None),
         };
     }
     let text = doc.selection.text.as_ref();

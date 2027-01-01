@@ -1235,3 +1235,72 @@ msgstr "Buscar actualizaciones…"
 
 msgid "Check for Updates Automatically"
 msgstr "Buscar actualizaciones automáticamente"
+
+msgid "Edit Layouts"
+msgstr "Editar diseños"
+
+msgid "Layouts"
+msgstr "Diseños"
+
+msgid "All Slides"
+msgstr "Todas las diapositivas"
+
+msgid "New Layout"
+msgstr "Diseño nuevo"
+
+msgid "Duplicate Layout"
+msgstr "Duplicar diseño"
+
+msgid "Rename Layout"
+msgstr "Cambiar el nombre del diseño"
+
+msgid "Delete Layout"
+msgstr "Eliminar diseño"
+
+msgid "Rename…"
+msgstr "Cambiar nombre…"
+
+msgid "Rename"
+msgstr "Cambiar nombre"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Back to Slides"
+msgstr "Volver a las diapositivas"
+
+msgid "No slide uses this layout yet."
+msgstr "Ninguna diapositiva usa aún este diseño."
+
+msgid "What you change here changes on every slide."
+msgstr "Lo que cambies aquí cambia en todas las diapositivas."
+
+msgid "What you change here changes on the slide that uses this layout."
+msgstr "Lo que cambies aquí cambia en la diapositiva que usa este diseño."
+
+msgid "What you change here changes on the {count} slides that use this layout."
+msgstr "Lo que cambies aquí cambia en las {count} diapositivas que usan este diseño."
+
+msgid "Use the Background of All Slides"
+msgstr "Usar el fondo de todas"
+
+msgid "Include What’s on All Slides"
+msgstr "Incluir lo de todas las diapositivas"
+
+msgid "Add a Gap"
+msgstr "Añadir un hueco"
+
+msgid "Any Content"
+msgstr "Cualquier contenido"
+
+msgid "Click to change the title"
+msgstr "Haz clic para cambiar el título"
+
+msgid "Click to change the text"
+msgstr "Haz clic para cambiar el texto"
+
+msgid "Click to add a table"
+msgstr "Haz clic para añadir una tabla"
+
+msgid "Click to add a chart"
+msgstr "Haz clic para añadir un gráfico"

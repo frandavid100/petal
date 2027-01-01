@@ -21,6 +21,7 @@ use crate::{
     canvas::Canvas,
     engine, files,
     history::{self, Repeat},
+    layouts::{self, Layouts},
     losses,
     passwords::Password,
     placeholder, recent,
@@ -70,6 +71,13 @@ pub struct Tab {
     alt: gio::SimpleAction,
     notes: gtk::TextView,
     notes_area: gtk::Box,
+    /// Los diseños ocupan el sitio de las diapositivas mientras se cambian; no se hacen hasta entonces.
+    layouts: OnceCell<Rc<Layouts>>,
+    layouts_shown: Cell<bool>,
+    layout_actions: [gio::SimpleAction; 5],
+    comment: gio::SimpleAction,
+    bars: gtk::Box,
+    add: adw::SplitButton,
     search: Search,
     /// Los resultados de la búsqueda, como los da el motor, y el documento en el que se buscó.
     found: RefCell<Vec<Value>>,
@@ -140,7 +148,27 @@ impl Tab {
             action("image-add", |t| t.choose_image("insert.picture"));
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
-            action("comment", review::comment);
+            let comment = action("comment", review::comment);
+            action("layouts", |tab| {
+                tab.leave_start();
+                tab.panel.show(View::Pages);
+                layouts::open(tab.uid.get());
+                tab.changed();
+            });
+            let layout_actions = [
+                action("layouts-close", |tab| {
+                    layouts::close(tab.uid.get());
+                    tab.changed();
+                }),
+                action("layout-new", |tab| {
+                    tab.change_layout(|uid, _| layouts::add(uid))
+                }),
+                action("layout-duplicate", |tab| {
+                    tab.change_layout(layouts::duplicate);
+                }),
+                action("layout-rename", layouts::rename_dialog),
+                action("layout-delete", |tab| tab.change_layout(layouts::delete)),
+            ];
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
@@ -157,6 +185,7 @@ impl Tab {
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
+            group.add_action(&toolbar.shared);
             toolbar.chart.install(&weak, &group);
             // La misma acción, en gris cuando lo elegido no es un gráfico.
             group.add_action(&toolbar.chart.alt);
@@ -521,6 +550,12 @@ impl Tab {
                 alt,
                 notes,
                 notes_area,
+                layouts: OnceCell::new(),
+                layouts_shown: Cell::new(false),
+                layout_actions,
+                comment,
+                bars,
+                add,
                 search,
                 found: RefCell::default(),
                 searched: RefCell::default(),
@@ -727,7 +762,12 @@ impl Tab {
                 _ => None,
             };
             let spot = kind.and_then(|kind| placeholder::find(uid, kind));
-            let result = engine::run(uid, command, params.clone());
+            let order = || engine::run(uid, command, params.clone());
+            let result = match command {
+                // Estas ya dejan también las diapositivas como estaban.
+                "edit.undo" | "edit.redo" => order(),
+                _ => layouts::keep_places(uid, order),
+            };
             if let (Some(spot), Ok(new)) = (spot, &result) {
                 let id = new["id"].as_u64().unwrap_or(0) as u32;
                 placeholder::fill(uid, spot, ShapeId(id));
@@ -768,6 +808,7 @@ impl Tab {
         self.canvas.refresh();
         self.canvas.show_pins();
         self.canvas.update_reading();
+        self.sync_layouts();
         self.sidebar.sync();
         self.toolbar.sync();
         for (action, command) in &self.gates {
@@ -825,6 +866,54 @@ impl Tab {
         self.show_zoom();
     }
 
+    fn change_layout(self: &Rc<Self>, f: impl FnOnce(u64, layouts::Place) -> Result<(), String>) {
+        let uid = self.uid.get();
+        if let Some(Err(error)) = layouts::current(uid).map(|place| f(uid, place)) {
+            self.refuse(&error);
+        }
+        self.changed();
+    }
+
+    /// Cambia las diapositivas por los diseños en el panel, o al revés, según lo que se edite. Lo
+    /// decide el documento: también al deshacer o al ir a una diapositiva desde la búsqueda.
+    fn sync_layouts(self: &Rc<Self>) {
+        let uid = self.uid.get();
+        let place = layouts::current(uid);
+        let open = place.is_some();
+        if self.layouts_shown.replace(open) != open {
+            if open {
+                let layouts = self.layouts.get_or_init(|| {
+                    let layouts = Layouts::new(self);
+                    self.bars.append(&layouts.banner);
+                    layouts
+                });
+                let new = gtk::Button::with_label(t!("New Layout"));
+                new.set_action_name(Some("deck.layout-new"));
+                self.panel.set_pages(&layouts.list);
+                self.panel.set_add(&new);
+            } else {
+                self.panel.set_pages(&self.sidebar.list);
+                self.panel.set_add(&self.add);
+            }
+            let notes = self.window().is_some_and(|window| window.shows_notes());
+            self.show_notes(notes);
+        }
+        if let Some(layouts) = self.layouts.get() {
+            layouts.sync(uid);
+        }
+        self.comment.set_enabled(!open);
+        let layout = place.filter(|p| p.layout.is_some());
+        let deletable = layout.is_some_and(|place| {
+            engine::read(uid, |d| layouts::can_delete(&d.doc, place)) == Some(true)
+        });
+        let [close, new, duplicate, rename, delete] = &self.layout_actions;
+        close.set_enabled(open);
+        new.set_enabled(open);
+        duplicate.set_enabled(layout.is_some());
+        rename.set_enabled(layout.is_some());
+        delete.set_enabled(deletable);
+    }
+
     pub fn show_zoom(self: &Rc<Self>) {
         self.zoom.set(self.canvas.zoom() * 100.0);
         // Las acciones son de la ventana: valen para la pestaña que está a la vista.
@@ -851,7 +940,8 @@ impl Tab {
     }
 
     pub fn show_notes(&self, on: bool) {
-        self.notes_area.set_visible(on);
+        // Un diseño no tiene notas.
+        self.notes_area.set_visible(on && !self.layouts_shown.get());
     }
 
     fn write_notes(self: &Rc<Self>) {
@@ -995,11 +1085,10 @@ impl Tab {
         } else {
             json!({})
         };
-        match engine::run(
-            self.uid.get(),
-            if cut { "edit.cut" } else { "edit.copy" },
-            params,
-        ) {
+        let uid = self.uid.get();
+        match layouts::keep_places(uid, || {
+            engine::run(uid, if cut { "edit.cut" } else { "edit.copy" }, params)
+        }) {
             Ok(copied) => {
                 let mut parts = vec![];
                 if let Some(html) = copied["html"].as_str().filter(|h| !h.is_empty()) {
@@ -1239,6 +1328,7 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
     menu.append_section(None, &file);
     let deck = gio::Menu::new();
     deck.append_submenu(Some(t!("Theme")), &toolbar::themes());
+    deck.append(Some(t!("Edit Layouts")), Some("deck.layouts"));
     deck.append(Some(t!("Speaker Notes")), Some("win.notes"));
     menu.append_section(None, &deck);
     let show = gio::Menu::new();
