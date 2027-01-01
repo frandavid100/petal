@@ -11,7 +11,7 @@ use deckcraft_text::Pos;
 use gtk::AccessibleTextGranularity as Granularity;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{t, toolbar};
+use crate::{layouts, t, toolbar};
 
 /// Las posiciones se cuentan en caracteres, como hacen el motor y los lectores de pantalla.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,9 +38,13 @@ impl Reading {
     pub fn new(st: &DocState) -> Self {
         let slide = st.doc.slides.get(st.selection.slide);
         let number = (st.selection.slide + 1).to_string();
+        let design = layouts::place(st.selection.target);
         let mut reading = Self {
-            name: t!("Slide {number}").replace("{number}", &number),
-            place: slide.map(|slide| slide.id),
+            name: match design {
+                Some(place) => layouts::name(&st.doc, place).into(),
+                None => t!("Slide {number}").replace("{number}", &number),
+            },
+            place: slide.filter(|_| design.is_none()).map(|slide| slide.id),
             ..Default::default()
         };
         let writing = st.selection.text.as_ref().filter(|t| !t.notes);
@@ -55,17 +59,20 @@ impl Reading {
             }
             return reading;
         }
-        let Some(slide) = slide else {
+        if slide.is_none() && design.is_none() {
             return reading;
-        };
-        let all: Vec<String> = slide.shapes.iter().filter_map(describe).collect();
+        }
+        let all: Vec<String> = st.shapes().iter().filter_map(describe).collect();
         reading.set_text(&all.join("\n"));
         let chosen = st.selection.shapes.iter().filter_map(|id| st.shape(*id));
         let chosen: Vec<String> = chosen
             .map(|shape| describe(shape).unwrap_or_else(|| label(shape).into()))
             .collect();
         reading.summary = if chosen.is_empty() {
-            format!("{}. {}", reading.name, slide.title())
+            let title = slide
+                .filter(|_| design.is_none())
+                .map(|slide| slide.title());
+            format!("{}. {}", reading.name, title.unwrap_or_default())
         } else {
             chosen.join("\n")
         };

@@ -3,7 +3,7 @@
 use std::{cell::RefCell, sync::Arc};
 
 use deckcraft_engine::{
-    DocState, HistoryEntry, Selection, Session, UiRequest,
+    DocState, HistoryEntry, Selection, Session, Target, UiRequest,
     model::{Presentation, ShapeKind},
     undo_cost,
 };
@@ -129,6 +129,11 @@ pub fn change(
 /// objeto elegido y falla después; aquí se exige que lo elegido sea lo que dicen.
 pub fn enabled(uid: u64, command: &str) -> bool {
     let kind = read(uid, |d| {
+        // Mientras se cambia un diseño, estas irían a la diapositiva que no se ve.
+        let of_slide = ["slide.", "transition.", "animation."];
+        if d.selection.target != Target::Slides && of_slide.iter().any(|c| command.starts_with(c)) {
+            return false;
+        }
         let mut kinds = d
             .selection
             .shapes
@@ -161,12 +166,16 @@ fn holds_foreign(kind: &ShapeKind) -> bool {
     }
 }
 
-pub fn close(uid: u64) {
+pub fn close_now(uid: u64) {
     session(|s| {
         if let Some(i) = s.documents().iter().position(|d| d.uid == uid) {
             s.close_document(i);
         }
     });
+}
+
+pub fn close(uid: u64) {
+    close_now(uid);
     // Las imágenes sueltas de una presentación grande dejan cientos de MB sin devolver al sistema.
     // Se espera a que la pestaña haya desaparecido.
     gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(1), || {

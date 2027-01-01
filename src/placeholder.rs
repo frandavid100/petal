@@ -1,7 +1,7 @@
 //! Lo que se inserta ocupa un marcador vacío de la diapositiva, si hay uno que lo admita, como en
 //! PowerPoint. Se usa en dos pasos: `find` antes de insertar y `fill` después.
 use deckcraft_engine::{
-    cmd,
+    Target, cmd,
     geom::Xfrm,
     model::{PhType, Shape, ShapeId, ShapeKind},
     shapes_mut,
@@ -15,6 +15,12 @@ use crate::engine;
 pub fn find(uid: u64, kind: PhType) -> Option<(ShapeId, Xfrm)> {
     engine::with(uid, |s| {
         let d = s.doc_mut().ok()?;
+        // En un diseño los huecos son para las diapositivas: lo que se inserta va aparte.
+        if d.selection.target != Target::Slides {
+            d.selection.shapes.clear();
+            d.selection.text = None;
+            return None;
+        }
         let empty = |shape: &&Shape| {
             let text = shape.text.as_ref();
             matches!(shape.kind, ShapeKind::Shape)

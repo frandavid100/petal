@@ -4,14 +4,13 @@ use deckcraft_engine::{
     DocState,
     model::{
         ColorRef, ColorTransform, Effects, Rgba, Shape, ShapeId, ShapeKind, find_shape_mut,
-        resolve::{self, Ctx},
-        style::Shadow,
+        resolve, style::Shadow,
     },
     shapes_mut,
 };
 use serde_json::Value;
 
-use crate::engine;
+use crate::{engine, layouts};
 
 pub const SHADOWS: [&str; 5] = ["none", "around", "below", "corner", "inner"];
 
@@ -63,7 +62,7 @@ pub fn can(doc: &DocState) -> bool {
 
 /// La sombra de lo elegido, o nada si es otra o no todas son iguales.
 pub fn current(doc: &DocState) -> Option<&'static str> {
-    let ctx = Ctx::for_slide(&doc.doc, doc.doc.slides.get(doc.selection.slide)?)?;
+    let ctx = layouts::context(doc)?;
     let mut names = targets(doc).into_iter().map(|shape| {
         let effects = resolve::effects(&ctx, shape).0.unwrap_or_default();
         name(effects.outer_shadow.as_ref(), effects.inner_shadow.as_ref())
@@ -101,7 +100,7 @@ pub fn set(uid: u64, params: &Value) -> Result<(), String> {
         .filter(|name| SHADOWS.contains(name))
         .ok_or("shape.effects: unknown `shadow`")?;
     let plan: Vec<(ShapeId, Effects)> = engine::read(uid, |doc| {
-        let ctx = Ctx::for_slide(&doc.doc, doc.doc.slides.get(doc.selection.slide)?)?;
+        let ctx = layouts::context(doc)?;
         let plan = targets(doc).into_iter().map(|shape| {
             // Los efectos de la forma sustituyen a los del tema y a los de su diseño: se parte de
             // los que se ven. Los que usan el color del estilo no se pueden escribir en la forma.

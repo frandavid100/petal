@@ -8,11 +8,11 @@ use std::{
 
 use adw::subclass::prelude::*;
 use deckcraft_engine::{
-    DocState, Mods, PointerEvent, PointerKind, Selection, Session, ToolKind,
+    DocState, Mods, PointerEvent, PointerKind, Selection, Session, Target, ToolKind,
     cmd::{self, text},
     geom::{Affine, Point, Rect, Vec2},
     model::{Presentation, ShapeId, ShapeKind},
-    render::{RenderOpts, render_slide},
+    render::{RenderOpts, render_layout, render_slide},
     tools::{Hit, box_handles},
 };
 use deckcraft_text::Pos;
@@ -23,7 +23,7 @@ use posy_ui::keys;
 use crate::{
     crop::{self, Crop},
     drawing::{self, Lane},
-    engine,
+    engine, layouts,
     motion::{self, Motion},
     pins::{self, Pin},
     reader::Reading,
@@ -42,6 +42,8 @@ const ACTUAL: f64 = 96.0 / 72.0;
 struct Frame {
     doc: Arc<Presentation>,
     slide: usize,
+    /// La diapositiva, o el diseño o el patrón que se cambia.
+    target: Target,
     editing: Option<ShapeId>,
     /// La imagen que se está recortando: la dibuja el lienzo.
     cropping: Option<ShapeId>,
@@ -52,6 +54,7 @@ impl Frame {
     fn same(&self, other: &Frame) -> bool {
         Arc::ptr_eq(&self.doc, &other.doc)
             && self.slide == other.slide
+            && self.target == other.target
             && self.editing == other.editing
             && self.cropping == other.cropping
             && self.scale == other.scale
@@ -552,6 +555,7 @@ impl Canvas {
         let Some(frame) = engine::read(imp.uid.get(), |d| Frame {
             doc: d.doc.clone(),
             slide: d.selection.slide,
+            target: d.selection.target,
             editing: d
                 .selection
                 .text
@@ -563,7 +567,7 @@ impl Canvas {
         }) else {
             return;
         };
-        if frame.doc.slides.is_empty() {
+        if frame.doc.slides.is_empty() && frame.target == Target::Slides {
             imp.drawn.take();
             return;
         }
@@ -584,21 +588,24 @@ impl Canvas {
                 let size = job.doc.slide_size;
                 let side = |v: f64| (v * job.scale + 2.0 * margin).ceil().max(1.0) as u32;
                 let prompt = |text: &str| crate::prompt(text);
-                let mut image = render_slide(
-                    &job.doc,
-                    job.slide,
-                    &RenderOpts {
-                        scale: job.scale,
-                        edit: true,
-                        prompt: Some(&prompt),
-                        editing_text: job.editing,
-                        skip: job.cropping.as_slice(),
-                        offset: (margin, margin),
-                        size: Some((side(size.width), side(size.height))),
-                        threads: drawing::threads(),
-                        ..Default::default()
-                    },
-                );
+                let opts = RenderOpts {
+                    scale: job.scale,
+                    edit: true,
+                    prompt: Some(&prompt),
+                    editing_text: job.editing,
+                    skip: job.cropping.as_slice(),
+                    offset: (margin, margin),
+                    size: Some((side(size.width), side(size.height))),
+                    threads: drawing::threads(),
+                    ..Default::default()
+                };
+                let mut image = match layouts::place(job.target) {
+                    Some(at) => {
+                        let doc = layouts::with_prompts(&job.doc, at, job.editing);
+                        render_layout(&doc, at.master, at.layout, &opts)
+                    }
+                    None => render_slide(&job.doc, job.slide, &opts),
+                };
                 let page = (size.width * job.scale, size.height * job.scale);
                 drawing::round_corners(&mut image, margin, page, corner);
                 image
@@ -688,6 +695,21 @@ impl Canvas {
             return;
         }
         let view = self.to_widget();
+        if layouts::place(st.selection.target).is_some() {
+            // Hasta dónde llega cada hueco: su texto no lo dice.
+            let gaps = st.shapes().iter().filter(|s| s.ph.is_some() && !s.hidden);
+            for gap in gaps.filter(|s| !st.selection.shapes.contains(&s.id)) {
+                let x = cmd::xfrm_of(&st.doc, &st.selection, gap);
+                let a = view * x.affine();
+                let corners = [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)];
+                polygon(cr, corners.map(|(px, py)| a * Point::new(px, py)));
+                color(cr, accent, 0.55);
+                cr.set_line_width(1.0);
+                cr.set_dash(&[3.0, 3.0], 0.0);
+                let _ = cr.stroke();
+                cr.set_dash(&[], 0.0);
+            }
+        }
         for id in &st.selection.shapes {
             let Some(shape) = st.shape(*id) else { continue };
             let x = cmd::xfrm_of(&st.doc, &st.selection, shape);
@@ -1331,9 +1353,21 @@ impl Canvas {
             self.notify_changed();
             return glib::Propagation::Stop;
         }
-        let result = engine::with(self.imp().uid.get(), |s| {
-            s.ui_requests.clear();
-            s.key(&name, mods).map_err(|e| e.to_string())
+        let uid = self.imp().uid.get();
+        let writing = engine::read(uid, |d| d.selection.text.is_some()) == Some(true);
+        if let "PageUp" | "PageDown" = &*name
+            && !writing
+            && layouts::is_open(uid)
+        {
+            layouts::step(uid, name == "PageDown");
+            self.notify_changed();
+            return glib::Propagation::Stop;
+        }
+        let result = layouts::keep_places(uid, || {
+            engine::with(uid, |s| {
+                s.ui_requests.clear();
+                s.key(&name, mods).map_err(|e| e.to_string())
+            })
         });
         self.wake_caret();
         match result {

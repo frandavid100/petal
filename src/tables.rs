@@ -18,7 +18,7 @@ use deckcraft_engine::{
 };
 use serde_json::Value;
 
-use crate::{colors, engine, t};
+use crate::{colors, engine, layouts, t};
 
 /// Los bordes que se cambian a la vez.
 pub const EDGES: [&str; 5] = ["all", "outside", "inside", "top", "bottom"];
@@ -296,7 +296,7 @@ fn visible(
 /// Lo que tienen en común los bordes pedidos: el color, si es de la paleta, y el grosor.
 pub fn current(doc: &DocState, which: &str) -> (Option<posy_ui::Color>, Option<f64>) {
     let look = || {
-        let ctx = Ctx::for_slide(&doc.doc, doc.doc.slides.get(doc.selection.slide)?)?;
+        let ctx = layouts::context(doc)?;
         let (_, table, block) = chosen(doc)?;
         let style = definition(&ctx, &table.style);
         let mut lines = borders(table, block, which)
@@ -329,7 +329,7 @@ pub fn set_borders(uid: u64, params: &Value) -> Result<(), String> {
         return Err("table.borders: nothing to set".into());
     }
     let plan = engine::read(uid, |doc| {
-        let ctx = Ctx::for_slide(&doc.doc, doc.doc.slides.get(doc.selection.slide)?)?;
+        let ctx = layouts::context(doc)?;
         let (id, table, block) = chosen(doc)?;
         let style = definition(&ctx, &table.style);
         let change = |sides: Vec<Side>| {
@@ -481,7 +481,7 @@ pub struct Sample {
 pub const SAMPLE: (usize, usize) = (4, 3);
 
 pub fn sample(doc: &DocState, id: &str) -> Option<Sample> {
-    let ctx = Ctx::for_slide(&doc.doc, doc.doc.slides.get(doc.selection.slide)?)?;
+    let ctx = layouts::context(doc)?;
     let style = definition(&ctx, id)?;
     let mut table = Table::new(SAMPLE.0, SAMPLE.1, 30.0, 10.0);
     // Con las mismas filas y columnas destacadas que la tabla elegida.

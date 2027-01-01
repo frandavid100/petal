@@ -2,17 +2,15 @@
 use deckcraft_engine::{
     DocState,
     cmd::text::body_of,
-    model::{
-        ShapeKind, edit,
-        resolve::{self, Ctx},
-        text::Spacing,
-    },
+    model::{ShapeKind, edit, resolve, text::Spacing},
 };
+
+use crate::layouts;
 
 /// El espacio antes y después del párrafo del cursor, o del primero de lo elegido. El que un diseño
 /// pone en tanto por ciento de la línea se dice en los puntos que ocupa.
 pub fn current(doc: &DocState) -> Option<(f64, f64)> {
-    let ctx = Ctx::for_slide(&doc.doc, doc.doc.slides.get(doc.selection.slide)?)?;
+    let ctx = layouts::context(doc)?;
     let text = doc.selection.text.as_ref();
     let shape = match text {
         Some(text) => doc.shape(text.shape)?,
