@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::chart::ChartType;
-use crate::style::Fill;
+use crate::style::{Fill, PictureFill};
 use crate::table::Table;
 use crate::{Geom, PhType, Shape, ShapeId, ShapeKind, ShapeStyle, walk};
 use craft_drawingml::Xfrm;
@@ -141,7 +141,8 @@ fn cnvpr(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
         .o("descr", (!s.descr.is_empty()).then_some(s.descr.as_str()))
         .t("hidden", s.hidden)
         .o("title", (!s.title.is_empty()).then_some(s.title.as_str()));
-    if s.click.is_none() && s.hover.is_none() && !s.decorative {
+    let guid = s.raw_ext.as_deref().filter(|g| crate::is_guid(g));
+    if s.click.is_none() && s.hover.is_none() && !s.decorative && guid.is_none() {
         w.tag("p:cNvPr").list(a).empty();
         return;
     }
@@ -152,11 +153,20 @@ fn cnvpr(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
     if let Some(h) = &s.hover {
         dml::hyperlink(w, &mut Snk(x, o), "a:hlinkHover", h);
     }
-    if s.decorative {
+    if s.decorative || guid.is_some() {
         w.open("a:extLst", &[]);
+    }
+    if let Some(guid) = guid {
+        w.tag("a:ext").attr("uri", "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}").open();
+        w.tag("a16:creationId").attr("xmlns:a16", "http://schemas.microsoft.com/office/drawing/2014/main").attr("id", guid).empty();
+        w.close();
+    }
+    if s.decorative {
         w.tag("a:ext").attr("uri", "{C183D7F6-B498-43B3-948B-1728B52AA6E4}").open();
         w.tag("adec:decorative").attr("xmlns:adec", "http://schemas.microsoft.com/office/drawing/2017/decorative").attr("val", "1").empty();
         w.close();
+    }
+    if s.decorative || guid.is_some() {
         w.close();
     }
     w.close();
@@ -302,6 +312,20 @@ pub fn shapes(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, list: &[Sh
     }
 }
 
+/// The `p:blipFill` of a picture, or both when PowerPoint for Mac has a copy of its own of it.
+fn picture_fill(w: &mut Writer, x: &mut Exp, o: &mut Out, fill: &PictureFill) {
+    let copy = fill.pdf.filter(|c| c.of == fill.media && x.media(c.pdf).is_some());
+    let Some(copy) = copy else { return dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", fill) };
+    w.tag("mc:AlternateContent").attr("xmlns:mc", NS_MC).open();
+    w.tag("mc:Choice").attr("xmlns:ma", "http://schemas.microsoft.com/office/mac/drawingml/2008/main").attr("Requires", "ma").open();
+    dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", &PictureFill { media: copy.pdf, svg: None, artistic: None, layer: None, ..fill.clone() });
+    w.close();
+    w.open("mc:Fallback", &[]);
+    dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", fill);
+    w.close();
+    w.close();
+}
+
 pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, depth: usize) {
     match &s.kind {
         ShapeKind::Shape => {
@@ -339,7 +363,7 @@ pub fn shape(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, 
             w.close();
             nv_pr(w, x, o, s);
             w.close();
-            dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", fill);
+            picture_fill(w, x, o, fill);
             let mut s2 = s.clone();
             if matches!(s2.fill, Some(Fill::Background | Fill::Group)) {
                 s2.fill = None;
@@ -546,7 +570,7 @@ fn write_model(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape
         id: ShapeId(0),
         name: s.name.clone(),
         xfrm: s.xfrm,
-        kind: ShapeKind::Picture { fill: crate::style::PictureFill { media: poster, ..Default::default() } },
+        kind: ShapeKind::Picture { fill: PictureFill { media: poster, ..Default::default() } },
         ..Default::default()
     };
     let pid = cx.ids.fresh();
@@ -882,7 +906,7 @@ fn media(w: &mut Writer, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &crate
     }
     w.close();
     w.close();
-    let poster = crate::style::PictureFill { media: m.poster.unwrap_or_default(), crop: m.crop, ..Default::default() };
+    let poster = PictureFill { media: m.poster.unwrap_or_default(), crop: m.crop, ..Default::default() };
     dml::blip_fill(w, &mut Snk(x, o), "p:blipFill", &poster);
     let mut s2 = s.clone();
     if matches!(s2.fill, Some(Fill::Background | Fill::Group)) {
@@ -949,7 +973,7 @@ fn opaque(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, pre
     }
     match preview {
         Some(m) if x.media(m).is_some() => {
-            p.kind = ShapeKind::Picture { fill: crate::style::PictureFill { media: m, ..Default::default() } };
+            p.kind = ShapeKind::Picture { fill: PictureFill { media: m, ..Default::default() } };
             p.ph = None;
             shape_with_id(w, x, o, cx, &p, id);
         }

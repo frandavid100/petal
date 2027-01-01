@@ -73,6 +73,9 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/damaged-pictures` | Las imágenes PNG y JPEG dañadas que PowerPoint sí enseña | deckcraft |
 | `fix/frame-size` | Los objetos incrustados no giran ni se voltean, y las flechas no llevan texto: el archivo no puede guardarlo | deckcraft |
 | `fix/slide-number-text` | El número de una diapositiva y el de su página de notas: al mover diapositivas se guardaba el que tenían antes. PowerPoint y LibreOffice lo recalculan; quien solo lee el texto, no | craft-libs, y deckcraft con `fix/compare-pptx` |
+| `fix/mac-pdf-pictures` | La copia en PDF que PowerPoint para Mac guarda de algunas imágenes: se perdía sin aviso | craft-libs, y después deckcraft |
+| no se propone: craft-libs 11044, de otra persona | Los identificadores de creación de diapositivas, diseños, patrones y objetos | craft-libs y deckcraft |
+| espera a craft-libs 12957 | Un SmartArt sin dibujo en el archivo se recoloca al cambiar de tamaño, en vez de verse estirado hasta volver a abrirlo | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
@@ -104,6 +107,7 @@ todos aceptados, borra `vendor` y sus `[patch]` y vuelve a apuntar a storytold/d
 - La posición del texto en el dibujo de algún SmartArt y el espaciado de algún texto que se ajusta solo.
 - Las iniciales y la fecha de un comentario que no las tenía.
 - Los sonidos WAV incrustados a la manera antigua pasan a guardarse como los de ahora.
+- Los identificadores de creación de las páginas de notas y de las filas y columnas de las tablas. PowerPoint los vuelve a crear.
 - El nombre del sonido de una transición, y las miniaturas y los datos de impresora del archivo.
 - Las imágenes PICT de Mac de los .ppt, que no se ven.
 
