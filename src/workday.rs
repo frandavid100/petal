@@ -20,7 +20,7 @@ use std::{
 };
 
 use adw::prelude::*;
-use deckcraft_engine::model::Presentation;
+use deckcraft_engine::{cmd::file, model::Presentation};
 use gtk::{gio, glib};
 use posy_ui::{Stamp, View, start::Choice};
 use serde_json::{Value, json};
@@ -211,6 +211,10 @@ impl Day {
 
     /// Un objeto de la diapositiva y dónde está en la pantalla.
     fn target(&self, tab: &Rc<Tab>, text: bool) -> Option<(u32, (String, String))> {
+        // En Inicio no hay lienzo: el ratón daría en sus botones.
+        if tab.starting.get() {
+            return None;
+        }
         let mut all = sessions::objects(tab.uid.get());
         all.retain(|o| !text || o.1 || o.2.is_some());
         if all.is_empty() {
@@ -378,6 +382,7 @@ impl Day {
         let changed = (0..a.slides.len()).filter(|i| !old.contains(&Arc::as_ptr(&a.slides[*i])));
         for i in changed.take(6) {
             let (a, b) = (a.clone(), b.clone());
+            let kept = (a.clone(), b.clone());
             let points = gio::spawn_blocking(move || {
                 sessions::different(
                     &drawing::thumbnail(&a, i, 240.0),
@@ -387,7 +392,20 @@ impl Day {
             if let Ok(points) = points.await
                 && points > 12
             {
-                self.wrong(&format!("dibujo distinto {when}"), format!("{i}: {points}"));
+                let name = format!("dibujo-{}", ms());
+                self.wrong(
+                    &format!("dibujo distinto {when}"),
+                    format!("{i}: {points}, {name}"),
+                );
+                for (side, doc) in [("antes", &kept.0), ("despues", &kept.1)] {
+                    let image = drawing::thumbnail(doc, i, 960.0);
+                    let mut all = format!("P6 {} {} 255\n", image.width, image.height).into_bytes();
+                    all.extend(image.pixels.chunks(4).flat_map(|p| &p[..3]));
+                    let _ = std::fs::write(self.folder.join(format!("{name}-{side}.ppm")), all);
+                }
+                if let Ok(file) = file::save_bytes(&kept.0, "pptx") {
+                    let _ = std::fs::write(self.folder.join(format!("{name}.pptx")), file);
+                }
             }
         }
     }
