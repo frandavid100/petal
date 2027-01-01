@@ -63,6 +63,11 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-sassc
+            mingw-w64-ucrt-x86_64-shaderc
+            mingw-w64-ucrt-x86_64-vulkan-headers
+            patch
             mingw-w64-ucrt-x86_64-libadwaita
             mingw-w64-ucrt-x86_64-librsvg
             mingw-w64-ucrt-x86_64-adwaita-icon-theme
@@ -84,6 +89,14 @@ jobs:
         with:
           name: common
           path: common
+      - uses: actions/cache@v4
+        with:
+          path: gtk-accesskit
+          key: gtk-accesskit-windows-83a4a1d798ff
+      - name: GTK que ve el lector de pantalla
+        run: |
+          curl -fsSL --retry 3 -o /tmp/gtk-accesskit.sh https://raw.githubusercontent.com/frandavid100/posy-ui/83a4a1d798ff6659115f61e029a529980a8093ba/packaging/gtk-accesskit.sh
+          bash /tmp/gtk-accesskit.sh gtk-accesskit
       - name: FFmpeg
         run: bash packaging/ffmpeg.sh "$PWD/ffmpeg-petal"
       - name: Compilar
@@ -115,6 +128,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'La ventana no conserva su tamaño' }
           python packaging/test-keys.py "$folder\bin\petal.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Los atajos no funcionan' }
+      - name: Probar el lector de pantalla
+        shell: powershell
+        run: |
+          $folder = "$env:RUNNER_TEMP\zip ñ con espacios\Petal-$(Get-Content dist/VERSION)-x86_64"
+          ./packaging/windows/test-reader.ps1 "$folder\bin\petal.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Un lector de pantalla no ve Petal' }
       - name: Probar el instalador
         shell: pwsh
         run: |
@@ -159,7 +178,7 @@ jobs:
       - name: Dependencias
         run: |
           brew update --quiet
-          brew install --quiet pkgconf gettext gtk4 libadwaita adwaita-icon-theme hicolor-icon-theme librsvg gstreamer meson ninja
+          brew install --quiet pkgconf gettext gtk4 libadwaita adwaita-icon-theme hicolor-icon-theme librsvg gstreamer meson ninja sassc
           echo "LIBRARY_PATH=$(brew --prefix gettext)/lib" >> "$GITHUB_ENV"
           echo "RUSTFLAGS=-L native=$(brew --prefix gettext)/lib -C link-arg=-Wl,-headerpad_max_install_names" >> "$GITHUB_ENV"
           rustup toolchain install stable --profile minimal
@@ -172,6 +191,14 @@ jobs:
         with:
           name: common
           path: common
+      - uses: actions/cache@v4
+        with:
+          path: gtk-accesskit
+          key: gtk-accesskit-mac-83a4a1d798ff
+      - name: GTK que ve el lector de pantalla
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gtk-accesskit.sh" https://raw.githubusercontent.com/frandavid100/posy-ui/83a4a1d798ff6659115f61e029a529980a8093ba/packaging/gtk-accesskit.sh
+          bash "$RUNNER_TEMP/gtk-accesskit.sh" gtk-accesskit
       - name: FFmpeg
         run: PATH="$(brew --prefix ffmpeg)/bin:$PATH" bash packaging/ffmpeg.sh "$PWD/ffmpeg-petal"
       - name: Compilar
@@ -195,6 +222,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet python-pptx cryptography
           "$RUNNER_TEMP/python/bin/python" packaging/test-keys.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app/Contents/MacOS/petal"
+      - name: Probar el lector de pantalla
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-ApplicationServices
+          "$RUNNER_TEMP/python/bin/python" packaging/test-reader-mac.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app"
       - name: Probar a abrir desde el Finder
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/python/bin/python" packaging/test-finder.py "$RUNNER_TEMP/prueba ñ con espacios/Petal.app"'
