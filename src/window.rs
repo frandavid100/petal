@@ -14,7 +14,7 @@ use posy_ui::{
 use serde_json::json;
 
 use crate::{
-    app_id, engine, files, icons, losses,
+    app_id, engine, files, losses,
     passwords::{self, Password},
     print, recent, show, start, steady, t,
     tab::Tab,
@@ -519,7 +519,6 @@ impl Window {
         tab.update();
         start::fill(&tab);
         self.tabs.set_selected_page(&page);
-        icons::keep(&self.window);
         self.window.insert_action_group("deck", Some(&tab.group));
         tab.canvas.grab_focus();
         tab

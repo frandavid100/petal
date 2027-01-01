@@ -118,6 +118,7 @@ fn main() -> glib::ExitCode {
             return;
         };
         load_icons(&display);
+        icons::keep(&display);
         platform::translate();
         let css = gtk::CssProvider::new();
         css.load_from_string(concat!(
