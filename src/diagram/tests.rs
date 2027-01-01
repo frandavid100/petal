@@ -1,187 +1,220 @@
 use super::*;
 
-/// Cambia el texto, añade y quita un elemento en todos los diagramas de una carpeta, guarda y vuelve
-/// a abrir: `PETAL_DIAGRAMS=<lista> cargo test diagrams_from_real -- --ignored --nocapture`.
+const SPACES: &str = concat!(
+    r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" "#,
+    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#
+);
+
+/// Una diapositiva con una fila de casillas: `one` y `two`.
+fn row(one: &str, two: &str) -> (Presentation, ShapeId) {
+    let layout = format!(
+        r#"<dgm:layoutDef {SPACES} uniqueId="urn:row"><dgm:layoutNode name="row"><dgm:alg type="lin"/><dgm:shape/><dgm:constrLst><dgm:constr type="w" for="ch" forName="box" refType="w"/></dgm:constrLst><dgm:forEach axis="ch" ptType="node"><dgm:layoutNode name="box"><dgm:alg type="tx"/><dgm:shape type="rect"/><dgm:presOf axis="desOrSelf" ptType="node"/><dgm:constrLst><dgm:constr type="h" refType="w" fact="0.5"/></dgm:constrLst><dgm:ruleLst><dgm:rule type="primFontSz" val="5"/></dgm:ruleLst></dgm:layoutNode></dgm:forEach></dgm:layoutNode></dgm:layoutDef>"#
+    );
+    let data = format!(
+        r#"<dgm:dataModel {SPACES}><dgm:ptLst><dgm:pt modelId="doc" type="doc"/></dgm:ptLst><dgm:cxnLst/></dgm:dataModel>"#
+    );
+    let mut doc = defaults::new_presentation(None);
+    let id = doc.next_id;
+    doc.next_id += 1;
+    let mut parts = vec![];
+    for (rel, kind, xml) in [
+        ("dm", "Data", data),
+        ("lo", "Layout", layout),
+        ("qs", "QuickStyle", format!("<dgm:styleDef {SPACES}/>")),
+        ("cs", "Colors", format!("<dgm:colorsDef {SPACES}/>")),
+    ] {
+        let media = add_part(&mut doc, kind, xml.into_bytes()).unwrap();
+        parts.push((rel.into(), format!("{OFFICE}/diagram{kind}"), media));
+    }
+    let shape = Shape {
+        id: ShapeId(id),
+        xfrm: Some(deckcraft_engine::model::Xfrm {
+            x: 10.0,
+            y: 10.0,
+            w: 600.0,
+            h: 300.0,
+            ..Default::default()
+        }),
+        kind: ShapeKind::Opaque {
+            xml: FRAME.into(),
+            preview: None,
+            label: "SmartArt".into(),
+            parts,
+        },
+        ..Default::default()
+    };
+    Arc::make_mut(&mut doc.slides[0]).shapes = vec![shape];
+    let new = [one, two].map(|text| Item {
+        text: text.into(),
+        ..Default::default()
+    });
+    assert!(set_items(&mut doc, 0, ShapeId(id), &new));
+    again(&doc)
+}
+
+/// Como queda al guardarla y volver a abrirla.
+fn again(doc: &Presentation) -> (Presentation, ShapeId) {
+    let doc = deckcraft_pptx::import(&deckcraft_pptx::export(doc).unwrap()).unwrap();
+    let id = diagrams(&doc.slides[0].shapes)[0];
+    (doc, id)
+}
+
+fn texts(doc: &Presentation, id: ShapeId) -> Vec<String> {
+    let items = items(doc, 0, id).unwrap();
+    items.into_iter().map(|i| i.text).collect()
+}
+
+/// Los diagramas, también los de dentro de un grupo.
+fn diagrams(shapes: &[Shape]) -> Vec<ShapeId> {
+    let inside = |s: &Shape| match &s.kind {
+        _ if is_diagram(s) => vec![s.id],
+        ShapeKind::Group { children, .. } => diagrams(children),
+        _ => vec![],
+    };
+    shapes.iter().flat_map(inside).collect()
+}
+
+/// Escribe delante de la primera forma con texto del diagrama, como al escribir en el lienzo.
+fn write(doc: &mut Presentation, slide: usize, id: ShapeId, new: &str) -> bool {
+    let shapes = &mut Arc::make_mut(&mut doc.slides[slide]).shapes;
+    let Some(ShapeKind::Group { children, .. }) = find_shape_mut(shapes, id).map(|s| &mut s.kind)
+    else {
+        return false;
+    };
+    let bodies = children.iter_mut().filter_map(|c| c.text.as_mut());
+    let mut runs = bodies
+        .flat_map(|t| &mut t.paragraphs)
+        .flat_map(|p| &mut p.runs);
+    let run = runs.find(|r| !r.text.trim().is_empty());
+    run.map(|r| r.text.insert_str(0, new)).is_some()
+}
+
+/// El diagrama de la primera diapositiva, como el de un archivo que trae su dibujo: con sus formas
+/// sueltas.
+fn with_drawing(doc: &mut Presentation) {
+    let layout = match &parts(&doc.slides[0].shapes, doc.slides[0].shapes[0].id) {
+        Some(Parts {
+            layout: Layout::Part(id),
+            ..
+        }) => String::from_utf8(doc.media(*id).unwrap().data.to_vec()).unwrap(),
+        _ => unreachable!(),
+    };
+    let shape = &mut Arc::make_mut(&mut doc.slides[0]).shapes[0];
+    let drawing = shape.drawing.take().unwrap();
+    let ShapeKind::Opaque { parts, .. } = std::mem::replace(&mut shape.kind, drawing.kind) else {
+        unreachable!()
+    };
+    let data = parts.into_iter().find(|p| p.1.ends_with("/diagramData"));
+    let (_, kind, media) = data.unwrap();
+    shape.diagram = Some(Diagram {
+        layout_xml: Some(layout),
+        data: vec![("data".into(), kind, media)],
+        ..Default::default()
+    });
+}
+
+#[test]
+fn items_are_added_and_come_back() {
+    let (mut doc, id) = row("Sembrar", "Regar");
+    assert_eq!(texts(&doc, id), ["Sembrar", "Regar"]);
+    let mut more = items(&doc, 0, id).unwrap();
+    more.insert(
+        1,
+        Item {
+            text: "Abonar".into(),
+            ..Default::default()
+        },
+    );
+    assert!(set_items(&mut doc, 0, id, &more));
+    let (doc, id) = again(&doc);
+    assert_eq!(texts(&doc, id), ["Sembrar", "Abonar", "Regar"]);
+}
+
+#[test]
+fn what_is_written_on_a_shape_gets_to_the_items() {
+    let (mut doc, id) = row("Sembrar", "Regar");
+    with_drawing(&mut doc);
+    let whole = Arc::new(doc.clone());
+    assert!(Arc::ptr_eq(&settle(&whole), &whole), "sin escribir, igual");
+    assert!(write(&mut doc, 0, id, "Volver a "));
+    let doc = settle(&Arc::new(doc));
+    assert_eq!(texts(&doc, id), ["Volver a Sembrar", "Regar"]);
+}
+
+/// Cambia el texto, añade y quita un elemento en todos los diagramas de unas presentaciones, guarda y
+/// vuelve a abrir: `PETAL_DIAGRAMS=<lista de archivos> cargo test diagrams_from_real -- --ignored
+/// --nocapture`. Con `PETAL_OUT=<carpeta>` deja un dibujo de cada cosa.
 #[test]
 #[ignore]
 fn diagrams_from_real() {
     let Ok(list) = std::env::var("PETAL_DIAGRAMS") else {
         return;
     };
+    let out = std::env::var("PETAL_OUT").ok();
     let list = std::fs::read_to_string(list).unwrap();
+    let mut wrong = 0;
     for path in list.lines() {
-        let Ok(bytes) = std::fs::read(path) else {
-            continue;
-        };
-        let Ok(doc) = deckcraft_pptx::import(&bytes) else {
-            println!("ZZ {path} no se abre");
-            continue;
-        };
+        let name = path.rsplit('/').next().unwrap();
+        let doc = deckcraft_pptx::import(&std::fs::read(path).unwrap()).unwrap();
         for (n, slide) in doc.slides.iter().enumerate() {
-            let mut found = vec![];
-            fn look(shapes: &[Shape], out: &mut Vec<ShapeId>) {
-                for s in shapes {
-                    if is_diagram(s) {
-                        out.push(s.id);
-                    } else if let ShapeKind::Group { children, .. } = &s.kind {
-                        look(children, out);
-                    }
-                }
-            }
-            look(&slide.shapes, &mut found);
-            for id in found {
-                let name = path.rsplit('/').next().unwrap();
-                let shape = find_shape(&slide.shapes, id).unwrap();
-                let kind = if shape.diagram.is_some() {
-                    "grupo"
-                } else {
-                    "opaco"
+            for (k, id) in diagrams(&slide.shapes).into_iter().enumerate() {
+                let mut fail = |what: &str| {
+                    println!("MAL {name} {n} {k}: {what}");
+                    wrong += 1;
                 };
-                let Some(items) = items(&doc, n, id) else {
-                    println!("AA {name} {n} {kind} sin elementos");
+                let Some(had) = items(&doc, n, id) else {
+                    fail("no se puede editar");
                     continue;
                 };
-                let layout = shape
-                    .diagram
-                    .as_ref()
-                    .map(|d| d.layout_id.rsplit('/').next().unwrap_or("").to_owned())
-                    .unwrap_or_default();
-                if let ShapeKind::Group { children, .. } = &shape.kind {
-                    let p = parts(&slide.shapes, id).unwrap();
-                    let (data, lo) = p.bytes(&doc).unwrap();
-                    let boxes = outline::boxes(&data, &lo).unwrap();
-                    let pairs = text::pair(children, &boxes, &items);
-                    let lost = pairs.iter().filter(|p| p.is_none()).count();
-                    println!(
-                        "PP {name} {n} {layout} casillas {} sin forma {lost}",
-                        boxes.len()
-                    );
-                }
-                println!("OK {name} {n} {kind} {}", items.len());
-                if items.is_empty() {
+                println!("BIEN {name} {n} {k}: {} elementos", had.len());
+                if had.is_empty() {
                     continue;
                 }
-                let drawn = |d: &Presentation, what: &str| {
-                    if let Ok(out) = std::env::var("PETAL_OUT") {
-                        let (png, ..) = deckcraft_engine::cmd::file::render_png(
-                            &std::sync::Arc::new(d.clone()),
-                            n,
-                            0.5,
-                            true,
-                        );
-                        std::fs::write(format!("{out}/{name}-{n}-{}-{what}.png", id.0), png)
-                            .unwrap();
-                    }
+                let draw = |d: &Presentation, what: &str| {
+                    let Some(out) = &out else { return };
+                    let doc = Arc::new(d.clone());
+                    let (png, ..) = deckcraft_engine::cmd::file::render_png(&doc, n, 0.5, true);
+                    std::fs::write(format!("{out}/{name}-{n}-{}-{what}.png", id.0), png).unwrap();
                 };
-                drawn(&doc, "0");
-                // Sin escribir nada, los datos no cambian; al escribir en una forma, la siguen.
-                let whole = Arc::new(doc.clone());
-                let now = super::items(&settle(&whole), n, id);
-                if now.as_ref() != Some(&items) {
-                    println!(
-                        "SS {name} {n} {layout} cambia sin tocarlo {:?} {:?}",
-                        items.iter().map(|i| &i.text).collect::<Vec<_>>(),
-                        now.map(|v| v.into_iter().map(|i| i.text).collect::<Vec<_>>())
-                    );
+                draw(&doc, "0");
+                if items(&settle(&Arc::new(doc.clone())), n, id).as_ref() != Some(&had) {
+                    fail("cambia sin tocarlo");
                 }
-                let mut typed = doc.clone();
-                let mut done = false;
-                if let Some(ShapeKind::Group { children, .. }) =
-                    find_shape_mut(&mut Arc::make_mut(&mut typed.slides[n]).shapes, id)
-                        .map(|s| &mut s.kind)
-                {
-                    for c in children.iter_mut() {
-                        if let Some(run) = c.text.as_mut().and_then(|t| {
-                            t.paragraphs
-                                .iter_mut()
-                                .flat_map(|p| p.runs.iter_mut())
-                                .find(|r| !r.text.trim().is_empty())
-                        }) {
-                            run.text.insert_str(0, "Escrito ");
-                            done = true;
-                            break;
-                        }
-                    }
-                }
-                if done {
-                    let after = super::items(&settle(&Arc::new(typed)), n, id).unwrap();
-                    let differ = after.iter().zip(&items).filter(|(a, b)| a != b).count();
-                    let good = differ == 1 && after.iter().any(|i| i.text.contains("Escrito "));
-                    println!(
-                        "TT {name} {n} {layout} {}",
-                        if good { "sigue" } else { "no sigue" }
-                    );
-                }
-                let mut text = items.clone();
-                text[items.len() / 2].text += " y más";
-                let mut more = items.clone();
-                more.insert(
-                    1,
-                    Item {
-                        level: items.get(1).map_or(0, |i| i.level),
-                        text: "Elemento nuevo".into(),
-                        ..Default::default()
-                    },
-                );
-                let mut less = items.clone();
+                let mut text = had.clone();
+                text[had.len() / 2].text += " y más";
+                let mut more = had.clone();
+                let new = Item {
+                    level: had.get(1).map_or(0, |i| i.level),
+                    text: "Elemento nuevo".into(),
+                    ..Default::default()
+                };
+                more.insert(1, new);
+                let mut less = had.clone();
                 less.pop();
-                for (what, want) in [("texto", text), ("más", more), ("menos", less)] {
+                for (step, want) in [("1", text), ("2", more), ("3", less)] {
+                    let mut new = doc.clone();
                     if want.is_empty() {
                         continue;
                     }
-                    let mut new = doc.clone();
                     if !set_items(&mut new, n, id, &want) {
-                        println!("EE {name} {n} {kind} {layout} {what} no se puede");
+                        fail("no se puede cambiar");
                         continue;
                     }
-                    let now = find_shape(&new.slides[n].shapes, id).unwrap();
-                    drawn(
-                        &new,
-                        match what {
-                            "texto" => "1",
-                            "más" => "2",
-                            _ => "3",
-                        },
-                    );
-                    let count = |s: &Shape| match (&s.kind, &s.drawing) {
-                        (ShapeKind::Group { children, .. }, _) => children.len(),
-                        (_, Some(d)) => match &d.kind {
-                            ShapeKind::Group { children, .. } => children.len(),
-                            _ => 0,
-                        },
-                        _ => 0,
-                    };
-                    let same = match (&now.kind, &shape.kind) {
-                        (
-                            ShapeKind::Group { children: a, .. },
-                            ShapeKind::Group { children: b, .. },
-                        ) => kept_size(a, b),
-                        _ => false,
-                    };
-                    println!(
-                        "CC {name} {n} {kind} {layout} {what} {} {} {}",
-                        if same { "conservado" } else { "nuevo" },
-                        count(shape),
-                        count(now)
-                    );
-                    let back =
-                        deckcraft_pptx::import(&deckcraft_pptx::export(&new).unwrap()).unwrap();
-                    let mut all = vec![];
-                    look(&back.slides[n].shapes, &mut all);
-                    let k = {
-                        let mut v = vec![];
-                        look(&new.slides[n].shapes, &mut v);
-                        v.iter().position(|i| *i == id).unwrap()
-                    };
-                    let read = all
+                    draw(&new, step);
+                    let bytes = deckcraft_pptx::export(&new).unwrap();
+                    let back = deckcraft_pptx::import(&bytes).unwrap();
+                    let same = diagrams(&back.slides[n].shapes)
                         .get(k)
-                        .and_then(|id| super::items(&back, n, *id))
-                        .map(|v| v.into_iter().map(|i| (i.level, i.text)).collect::<Vec<_>>());
-                    if read != Some(want.iter().map(|i| (i.level, i.text.clone())).collect()) {
-                        println!("EE {name} {n} {kind} {layout} {what} no vuelve igual");
+                        .and_then(|id| items(&back, n, *id));
+                    let plain = |v: &[Item]| -> Vec<_> {
+                        v.iter().map(|i| (i.level, i.text.clone())).collect()
+                    };
+                    if same.map(|v| plain(&v)) != Some(plain(&want)) {
+                        fail("no vuelve igual");
                     }
                 }
             }
         }
     }
+    assert_eq!(wrong, 0);
 }

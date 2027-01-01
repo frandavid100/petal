@@ -16,6 +16,8 @@ use crate::t;
 const LINE: char = '\u{2028}';
 const INDENT: i32 = 24;
 
+type Unseen = Box<dyn Fn(&[Item]) -> Vec<bool>>;
+
 pub struct Editor {
     dialog: adw::Dialog,
     list: gtk::ListBox,
@@ -23,7 +25,7 @@ pub struct Editor {
     views: RefCell<Vec<gtk::TextView>>,
     at: Cell<usize>,
     /// Cuáles no caben en el diseño del diagrama.
-    unseen: Box<dyn Fn(&[Item]) -> Vec<bool>>,
+    unseen: Unseen,
     note: gtk::Revealer,
     buttons: [gtk::Button; 6],
 }

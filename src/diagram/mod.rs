@@ -238,9 +238,9 @@ fn add_part(doc: &mut Presentation, kind: &str, bytes: Vec<u8>) -> Option<MediaI
 /// PowerPoint volvería al texto de antes al cambiar algo en ellos.
 pub fn settle(doc: &Arc<Presentation>) -> Arc<Presentation> {
     let mut new = doc.clone();
-    for slide in 0..doc.slides.len() {
+    for (slide, now) in doc.slides.iter().enumerate() {
         let mut ids = vec![];
-        walk(&doc.slides[slide].shapes, &mut |s, _| {
+        walk(&now.shapes, &mut |s, _| {
             if s.diagram.is_some() && is_diagram(s) {
                 ids.push(s.id);
             }

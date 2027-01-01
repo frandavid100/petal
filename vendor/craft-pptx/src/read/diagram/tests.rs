@@ -304,3 +304,20 @@ fn a_diagram_with_too_many_points_is_known_to_be_cut() {
     assert_eq!(cut(&pres[..MAX_NODES]), (MAX_NODES, false));
     assert_eq!(cut(&pres), (MAX_NODES, true));
 }
+
+/// Where the layout lets it, a box gets wider before its text gets too small to read.
+#[test]
+fn a_box_widens_for_its_text() {
+    let lo = |rule: &str| {
+        layout(&format!(
+            r#"<dgm:alg type="lin"><dgm:param type="linDir" val="fromT"/></dgm:alg><dgm:shape/><dgm:constrLst><dgm:constr type="h" for="ch" forName="box" refType="h"/></dgm:constrLst><dgm:forEach axis="ch" ptType="node"><dgm:layoutNode name="box"><dgm:alg type="tx"/><dgm:shape type="rect"/><dgm:presOf axis="self"/><dgm:constrLst><dgm:constr type="w" refType="h" fact="1.5"/></dgm:constrLst><dgm:ruleLst><dgm:rule type="primFontSz" val="18"/>{rule}<dgm:rule type="primFontSz" val="5"/></dgm:ruleLst></dgm:layoutNode></dgm:forEach>"#
+        ))
+    };
+    let long = "A text that is far too long for such a small box at a size that can be read. ".repeat(3);
+    let d = data(&[&long, "Two"], &[ROW[0], ROW[1], ROW[3]]);
+    let (tight, loose) = (lo(""), lo(r#"<dgm:rule type="w" fact="5"/>"#));
+    let (kept, wide) = (draw(&d, &tight, 600.0, 200.0), draw(&d, &loose, 600.0, 200.0));
+    assert!(wide[0].w > kept[0].w * 1.2, "{} {}", wide[0].w, kept[0].w);
+    assert!(wide[0].look.size > kept[0].look.size);
+    assert!((wide[0].w - wide[1].w).abs() < 0.01);
+}
