@@ -698,7 +698,7 @@ impl Day {
                     .join(format!("{}-copia.pdf", std::process::id()));
                 let saved = files::export_pdf(doc(uid), to.clone()).await;
                 let good = std::fs::read(&to).is_ok_and(|b| b.starts_with(b"%PDF-"));
-                if (saved.is_err() || !good) && !doc(uid).slides.is_empty() {
+                if (saved.is_err() || !good) && doc(uid).slides.iter().any(|s| !s.hidden) {
                     self.wrong("PDF", format!("{saved:?}"));
                 }
                 let _ = std::fs::remove_file(to);
