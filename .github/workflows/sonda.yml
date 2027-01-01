@@ -1,0 +1,27 @@
+name: Lector en Windows y Mac (temporal)
+on: { push: { branches: [claude/sonda-lector] } }
+permissions: { contents: read }
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          gh release download v0.1.0-beta.2-windows.1 -p '*portable.zip' -D z; Expand-Archive z/*.zip -DestinationPath app
+          pip install -q python-pptx; python sonda/deck.py "$pwd\l.pptx"
+      - shell: powershell
+        run: ./sonda/win.ps1 (Get-ChildItem app -Recurse -Filter petal.exe)[0].FullName "$pwd\l.pptx"
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gh release download v0.1.0-beta.2-macos.1 -p '*arm64.zip' -D z; ditto -x -k z/*.zip app; find app -maxdepth 2
+          python3 -m venv v; v/bin/pip install -q python-pptx pyobjc-framework-ApplicationServices
+          v/bin/python sonda/deck.py "$PWD/l.pptx"
+          v/bin/python sonda/mac.py "$(find "$PWD/app" -maxdepth 2 -name Petal.app)" "$PWD/l.pptx"
