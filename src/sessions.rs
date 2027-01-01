@@ -20,7 +20,7 @@ use deckcraft_engine::{
     cmd::file,
     geom::Point,
     model::{
-        PhType, Presentation, ShapeId, ShapeKind,
+        PhType, Presentation, ShapeId, ShapeKind, Slide,
         anim::TextBuild,
         text::{Action, RunKind},
         walk,
@@ -430,6 +430,16 @@ fn different(a: &Image, b: &Image) -> usize {
         .count()
 }
 
+/// Si algo de la diapositiva lleva a otra que se ha borrado: al guardar se quita ese enlace.
+fn leads_nowhere(doc: &Presentation, slide: &Slide) -> bool {
+    let all = format!("{slide:?}");
+    let mut ids = all.split("SlideId(").skip(1);
+    ids.any(|rest| {
+        let id = rest.split(')').next().and_then(|id| id.parse::<u32>().ok());
+        id.is_some_and(|id| doc.slides.iter().all(|s| s.id.0 != id))
+    })
+}
+
 type Notes = BTreeMap<String, usize>;
 
 fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
@@ -466,12 +476,19 @@ fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
         let first = doc(uid);
         // Cada paso de deshacer, con la presentación que tiene que devolver.
         let mut steps: Vec<(Arc<Presentation>, String)> = vec![];
+        // Con presentaciones grandes, el motor olvida los pasos más antiguos.
+        let mut forgotten = false;
         for _ in 0..EDITS {
             let before = doc(uid);
             let depth = engine::read(uid, |d| d.history.undo.len()).unwrap();
             let done = edit(uid, &mut dice);
             let after = doc(uid);
-            let grown = engine::read(uid, |d| d.history.undo.len()).unwrap();
+            let (grown, added) = engine::read(uid, |d| {
+                let last = d.history.undo.last();
+                let added = last.is_some_and(|step| Arc::ptr_eq(&step.doc, &before));
+                (d.history.undo.len(), added)
+            })
+            .unwrap();
             if trace {
                 println!("{done:?} {depth}->{grown}");
                 let i = engine::read(uid, |d| d.selection.slide).unwrap();
@@ -507,12 +524,16 @@ fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
             let what = done.unwrap_or("rechazada".into());
             if !Arc::ptr_eq(&before, &after) && *before != *after {
                 note("cambios", String::new());
-                if grown == depth && depth < 100 {
+                if grown == depth && !added {
                     note("MAL cambio sin paso de deshacer", what.clone());
                 }
             }
-            if grown > depth {
+            if grown > depth || added {
                 steps.push((before, what));
+            }
+            if steps.len() > grown {
+                steps.drain(..steps.len() - grown);
+                forgotten = true;
             }
             for problem in after.validate() {
                 note("MAL presentación no válida", format!("{problem:?}"));
@@ -527,7 +548,7 @@ fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
                 break;
             }
         }
-        if count < 100 && *doc(uid) != *first {
+        if !forgotten && *doc(uid) != *first {
             note("MAL deshacer todo", format!("ronda {round}"));
         }
         for _ in 0..count {
@@ -566,7 +587,7 @@ fn session(path: &Path, seed: u64, rounds: usize, notes: &mut Notes) {
             .slides
             .iter()
             .enumerate()
-            .filter(|(_, s)| !old.contains(&Arc::as_ptr(s)));
+            .filter(|(_, s)| !old.contains(&Arc::as_ptr(s)) && !leads_nowhere(&last, s));
         for (i, _) in touched.take(8).filter(|(i, _)| *i < back.slides.len()) {
             let (a, b) = (
                 drawing::thumbnail(&last, i, 240.0),

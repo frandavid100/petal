@@ -499,6 +499,7 @@ mod tests {
                 cell: None,
                 notes: false,
                 line_end: None,
+                typing: None,
             });
         });
     }
@@ -707,6 +708,7 @@ mod tests {
                                 cell,
                                 notes: false,
                                 line_end: None,
+                                typing: None,
                             };
                             found.push((shape.id, Some(sel)));
                         }
