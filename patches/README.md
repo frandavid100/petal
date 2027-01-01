@@ -91,7 +91,8 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/ppt-shows` | Cómo se presenta un .ppt (en bucle, en un quiosco, sin tiempos, solo unas diapositivas) y sus selecciones | deckcraft |
 | `fix/ppt-tables` | Las tablas de un .ppt, que llegaban como un grupo de rectángulos y líneas | deckcraft |
 | `fix/ppt-embedded` | Los objetos incrustados de un `.ppt` (hojas de cálculo, documentos) conservan sus datos, y no solo su imagen. | deckcraft |
-| `fix/ppt-fonts` | Las letras incrustadas en un `.ppt`, que se perdían al guardarlo como `.pptx` |
+| `fix/ppt-fonts` | Las letras incrustadas en un `.ppt`, que se perdían al guardarlo como `.pptx` | deckcraft |
+| `fix/embedded-fonts-scope` | Las letras que trae una presentación solo valen para ella y se liberan al cerrarla; antes se quedaban para todas. Las que no permiten ir incrustadas no se usan para dibujar. | deckcraft |
 | espera a craft-libs 4280 y 2890 | Las animaciones de un `.ppt`, que se perdían enteras | deckcraft |
 | espera a la propuesta 65 y a craft-libs 4280 y 2890 | Los sonidos y los vídeos de un `.ppt`, que se quedaban en su imagen | deckcraft |
 
