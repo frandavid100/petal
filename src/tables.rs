@@ -368,8 +368,8 @@ pub fn set_borders(uid: u64, params: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// `{style}` cambia el estilo; `{clear: true}` quita de las celdas el relleno y los bordes puestos a
-/// mano, que lo tapan.
+/// `{style}` cambia el estilo; `{clear: true}` quita de las celdas el relleno, los bordes y el color de
+/// la letra puestos a mano, que lo tapan.
 pub fn set_style(uid: u64, params: &Value) -> Result<(), String> {
     let id = engine::read(uid, |doc| chosen(doc).map(|(id, ..)| id)).flatten();
     let id = id.ok_or("table.style: no table is selected")?;
@@ -379,6 +379,11 @@ pub fn set_style(uid: u64, params: &Value) -> Result<(), String> {
                 cell.fill = None;
                 cell.borders = Default::default();
                 (cell.diag_down, cell.diag_up) = (None, None);
+                // El color de la letra va con el del relleno: un encabezado blanco no se leería.
+                for paragraph in &mut cell.text.paragraphs {
+                    paragraph.end_props.fill = None;
+                    paragraph.runs.iter_mut().for_each(|r| r.props.fill = None);
+                }
             }
         });
         return Ok(());

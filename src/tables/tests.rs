@@ -1,6 +1,6 @@
 use super::*;
 use crate::files;
-use deckcraft_engine::model::Presentation;
+use deckcraft_engine::model::{Presentation, Shape};
 use serde_json::json;
 
 const CUSTOM: &str = "{11111111-2222-3333-4444-555555555555}";
@@ -185,4 +185,195 @@ fn clearing_leaves_the_text_and_the_style() {
     engine::run(uid, "edit.undo", json!({})).unwrap();
     assert_eq!(table(uid), before);
     engine::close(uid);
+}
+
+/// Con archivos reales: cada función cambia solo lo suyo, y lo guardado vuelve a abrirse igual.
+/// `PETAL_LOOKS=<carpeta> cargo test looks_from_real -- --ignored`
+#[test]
+#[ignore = "necesita archivos reales"]
+fn looks_from_real_files() {
+    let folder = std::env::var("PETAL_LOOKS").unwrap();
+    let mut paths: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| files::is_presentation(p))
+        .collect();
+    paths.sort();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let totals = std::sync::Mutex::new(([0; 3], vec![]));
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(path) = paths.get(at) else { break };
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    let (done, wrong) = looks_of(path);
+                    let mut totals = totals.lock().unwrap();
+                    (0..3).for_each(|i| totals.0[i] += done[i]);
+                    totals
+                        .1
+                        .extend(wrong.iter().map(|w| format!("{name}: {w}")));
+                }
+            });
+        }
+    });
+    let (done, wrong) = totals.into_inner().unwrap();
+    println!(
+        "{} archivos; párrafos, tablas y sombras: {done:?}",
+        paths.len()
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn looks_of(path: &std::path::Path) -> ([usize; 3], Vec<String>) {
+    let (mut done, mut wrong) = ([0; 3], vec![]);
+    let Ok(loaded) = files::read(path, None) else {
+        return (done, wrong);
+    };
+    let uid = engine::session(|s| {
+        let token = s.stage_loaded(loaded);
+        let params = json!({"path": path.to_string_lossy(), "token": token});
+        s.execute("file.adopt", &params).unwrap();
+        s.active().unwrap().uid
+    });
+    let plain = files::reread(uid);
+    // Todas las tablas; de los párrafos y las sombras, una diapositiva de cada diez.
+    for (slide, page) in plain.slides.iter().enumerate() {
+        for (i, command, params) in [
+            (0, "format.paragraph", json!({"spaceBefore": 7})),
+            (
+                1,
+                "table.borders",
+                json!({"which": "bottom", "color": "accent2"}),
+            ),
+            (2, "shape.effects", json!({"shadow": "corner"})),
+        ] {
+            let target = page.shapes.iter().enumerate().find(|(_, s)| match i {
+                0 => s.text.as_ref().is_some_and(|t| !t.is_empty()),
+                1 => matches!(s.kind, ShapeKind::Table(_)),
+                _ => matches!(s.kind, ShapeKind::Shape | ShapeKind::Picture { .. }),
+            });
+            let Some((place, _)) = target else {
+                continue;
+            };
+            if i != 1 && slide % 10 != 0 {
+                continue;
+            }
+            engine::run(uid, "slide.go", json!({"index": slide})).unwrap();
+            let id = engine::read(uid, |d| d.doc.slides[slide].shapes[place].id.0).unwrap();
+            engine::run(uid, "edit.select", json!({"ids": [id]})).unwrap();
+            if let Err(error) = engine::run(uid, command, params) {
+                wrong.push(format!("{slide} {command}: {error}"));
+                continue;
+            }
+            done[i] += 1;
+            let after = files::reread(uid);
+            let memory = engine::read(uid, |d| d.doc.slides[slide].shapes[place].clone()).unwrap();
+            for (s, page) in plain.slides.iter().enumerate() {
+                for (k, before) in page.shapes.iter().enumerate() {
+                    let mut now = after.slides[s].shapes[k].clone();
+                    if (s, k) != (slide, place) {
+                        // El motor vuelve a unir los conectores de la diapositiva con cualquier
+                        // cambio, y mueve los que el archivo traía en otro sitio.
+                        if matches!(now.kind, ShapeKind::Connector { .. }) {
+                            continue;
+                        }
+                        if now != *before {
+                            wrong.push(format!(
+                                "{slide} {command}: cambia {s}/{k}: {}",
+                                difference(before, &now)
+                            ));
+                        }
+                        continue;
+                    }
+                    // Lo pedido está, y sin ello queda lo de antes.
+                    let asked = match (&mut now.kind, &before.kind, i) {
+                        (ShapeKind::Table(t), ShapeKind::Table(old), 1) => {
+                            let ShapeKind::Table(wanted) = &memory.kind else {
+                                unreachable!()
+                            };
+                            let same = t.style == old.style
+                                && t.rows.iter().zip(&wanted.rows).all(|(a, b)| {
+                                    a.cells
+                                        .iter()
+                                        .zip(&b.cells)
+                                        .all(|(a, b)| a.borders.map_ref() == b.borders.map_ref())
+                                });
+                            for (row, old) in t.rows.iter_mut().zip(&old.rows) {
+                                for (cell, old) in row.cells.iter_mut().zip(&old.cells) {
+                                    cell.borders = old.borders.clone();
+                                }
+                            }
+                            same
+                        }
+                        (_, _, 0) => {
+                            // Un cuadro que se ajusta al texto crece o mengua con cualquier formato.
+                            now.xfrm = before.xfrm;
+                            let fit = before.text.as_ref().map(|t| t.body.autofit.clone());
+                            if let (Some(text), Some(fit)) = (&mut now.text, fit) {
+                                text.body.autofit = fit;
+                            }
+                            let mut all = true;
+                            let old = before.text.as_ref().unwrap();
+                            let text = now.text.as_mut().unwrap();
+                            for (p, old) in text.paragraphs.iter_mut().zip(&old.paragraphs) {
+                                let space = deckcraft_engine::model::text::Spacing::Pts(7.0);
+                                all &= p.props.space_before == Some(space);
+                                p.props.space_before = old.props.space_before;
+                            }
+                            all
+                        }
+                        _ => {
+                            let asked = now.effects.as_ref().is_some_and(|e| {
+                                e.outer_shadow.as_ref().is_some_and(|s| s.dir == 45.0)
+                            });
+                            now.effects = before.effects.clone();
+                            asked
+                        }
+                    };
+                    if !asked {
+                        wrong.push(format!("{slide} {command}: no queda puesto"));
+                    }
+                    if now != *before {
+                        wrong.push(format!(
+                            "{slide} {command}: cambia algo más del objeto: {}",
+                            difference(before, &now)
+                        ));
+                    }
+                }
+            }
+            if after.table_styles != plain.table_styles {
+                wrong.push(format!(
+                    "{slide} {command}: cambian los estilos del archivo"
+                ));
+            }
+            engine::run(uid, "edit.undo", json!({})).unwrap();
+        }
+    }
+    engine::close(uid);
+    (done, wrong)
+}
+
+/// El primer sitio en que dos objetos no son iguales.
+fn difference(a: &Shape, b: &Shape) -> String {
+    let [a, b] = [a, b].map(|s| serde_json::to_string(s).unwrap());
+    let same = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
+    let near = |s: &str| {
+        let part = &s.as_bytes()[same.saturating_sub(60)..s.len().min(same + 80)];
+        String::from_utf8_lossy(part).into_owned()
+    };
+    format!("{} -> {}", near(&a), near(&b))
+}
+
+/// El color y el grosor de cada lado: lo que se ve.
+trait Seen {
+    fn map_ref(&self) -> Vec<Option<(Option<Fill>, Option<f64>)>>;
+}
+impl Seen for [Option<Line>; 4] {
+    fn map_ref(&self) -> Vec<Option<(Option<Fill>, Option<f64>)>> {
+        self.iter()
+            .map(|l| l.as_ref().map(|l| (l.fill.clone(), l.width)))
+            .collect()
+    }
 }

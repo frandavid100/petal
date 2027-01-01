@@ -159,8 +159,9 @@ impl Toolbar {
                 group.get_or_insert(button);
             }
             // Cada vez se empieza por todos: lo que se eligió para otra tabla no se recuerda.
+            // Al abrir y no al cerrar: la paleta cierra el menú antes de decir el color.
             if let Some(all) = group {
-                popover.connect_closed(move |_| all.set_active(true));
+                popover.connect_show(move |_| all.set_active(true));
             }
             page.widget(&row);
             let weak = Rc::downgrade(this);
@@ -262,8 +263,8 @@ impl Toolbar {
 
     fn style_tile(self: &Rc<Self>, id: &str, label: &str) -> gtk::Button {
         let area = gtk::DrawingArea::new();
-        area.set_content_width(32);
-        area.set_content_height(26);
+        area.set_content_width(35);
+        area.set_content_height(28);
         let (weak, style) = (Rc::downgrade(self), id.to_owned());
         area.set_draw_func(move |_, cr, w, h| {
             let uid = weak.upgrade().map(|this| this.uid.get());
@@ -398,7 +399,7 @@ fn shadow_icon(cr: &Context, kind: &str) {
             side + 2.0 * grow,
         );
     };
-    let steps = 5;
+    let steps = 7;
     let shift = match kind {
         "around" => Some((0.0, 0.0)),
         "below" => Some((0.0, 3.0)),
@@ -406,9 +407,9 @@ fn shadow_icon(cr: &Context, kind: &str) {
         _ => None,
     };
     if let Some((dx, dy)) = shift {
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.16);
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.085);
         for i in 0..steps {
-            paper(f64::from(i) * 0.9, dx, dy);
+            paper(f64::from(i) * 0.8, dx, dy);
             let _ = cr.fill();
         }
     }
@@ -416,9 +417,9 @@ fn shadow_icon(cr: &Context, kind: &str) {
     paper(0.0, 0.0, 0.0);
     let _ = cr.fill();
     if kind == "inner" {
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.14);
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.11);
         for i in 1..=steps {
-            let depth = f64::from(i) * 1.1;
+            let depth = f64::from(i) * 0.9;
             cr.rectangle(x, y, side, depth);
             cr.rectangle(x, y + depth, depth, side - depth);
             let _ = cr.fill();
@@ -460,7 +461,7 @@ fn draw_sample(cr: &Context, (w, h): (f64, f64), sample: &tables::Sample, paper:
             let _ = cr.fill();
         }
         // El texto, como una raya.
-        ink(text, 0.6);
+        ink(text, 0.45);
         cr.rectangle(x + 2.5, (y + ch / 2.0).round() - 0.5, cw - 5.0, 1.0);
         let _ = cr.fill();
     }
