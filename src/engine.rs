@@ -1,8 +1,12 @@
 //! La única sesión del motor, compartida por todas las pestañas para que se pueda
 //! copiar de una presentación a otra. El documento, el historial y la selección son suyos.
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
-use deckcraft_engine::{DocState, Session, UiRequest, model::ShapeKind};
+use deckcraft_engine::{
+    DocState, HistoryEntry, Selection, Session, UiRequest,
+    model::{Presentation, ShapeKind},
+    undo_cost,
+};
 use serde_json::Value;
 
 thread_local! {
@@ -53,6 +57,43 @@ pub fn run(uid: u64, command: &str, params: Value) -> Result<Value, String> {
         }
     }
     result
+}
+
+/// Un cambio que el motor no tiene como orden, en un paso que se puede deshacer. Nada, y sin
+/// cambiar nada, si `change` no devuelve nada.
+pub fn step<T>(
+    uid: u64,
+    label: &str,
+    change: impl FnOnce(&mut Presentation, &mut Selection) -> Option<T>,
+) -> Option<T> {
+    with(uid, |s| {
+        let before = s.doc().ok()?;
+        let (doc, selection) = (before.doc.clone(), before.selection.clone());
+        let mut done = None;
+        let edited = s.edit(|doc, selection| {
+            done = change(doc, selection);
+            Ok(())
+        });
+        if let Err(error) = edited {
+            eprintln!("petal: {error}");
+        }
+        let state = s.doc_mut().ok()?;
+        if done.is_none() {
+            (state.doc, state.selection) = (doc, selection);
+            return None;
+        }
+        let cost = undo_cost(&doc, &state.doc);
+        let history = &mut state.history;
+        history.costs.insert(Arc::as_ptr(&doc) as usize, cost);
+        history.redo.clear();
+        history.undo.push(HistoryEntry {
+            label: label.into(),
+            doc,
+            selection,
+            vertex_kind: None,
+        });
+        done
+    })
 }
 
 /// ¿Se puede ejecutar ahora la orden? El motor acepta las de tablas y de imágenes con cualquier

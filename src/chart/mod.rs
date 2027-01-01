@@ -12,14 +12,13 @@ mod workbook;
 mod xml;
 
 use deckcraft_engine::{
-    HistoryEntry,
     geom::Xfrm,
     model::{
         Presentation, Shape, ShapeId, ShapeKind,
         chart::{Chart, ChartKept, ChartPart, ChartRel},
         find_shape_mut,
     },
-    shapes_mut, undo_cost,
+    shapes_mut,
 };
 use std::sync::Arc;
 
@@ -196,33 +195,11 @@ fn same_part(a: &str, b: &str) -> bool {
 
 /// Pone el gráfico cambiado en lugar del que había, como un paso que se puede deshacer.
 pub fn replace(uid: u64, id: ShapeId, label: &str, chart: Chart) {
-    let result = engine::with(uid, |s| {
-        let before = s.doc()?;
-        let (doc, selection) = (before.doc.clone(), before.selection.clone());
-        s.edit(|doc, selection| {
-            if let Some(shape) =
-                shapes_mut(doc, selection).and_then(|shapes| find_shape_mut(shapes, id))
-            {
-                shape.kind = ShapeKind::Chart(Box::new(chart));
-            }
-            Ok(())
-        })?;
-        let state = s.doc_mut()?;
-        let cost = undo_cost(&doc, &state.doc);
-        let history = &mut state.history;
-        history.costs.insert(Arc::as_ptr(&doc) as usize, cost);
-        history.redo.clear();
-        history.undo.push(HistoryEntry {
-            label: label.into(),
-            doc,
-            selection,
-            vertex_kind: None,
-        });
-        Ok::<_, deckcraft_engine::EngineError>(())
+    engine::step(uid, label, |doc, selection| {
+        let shape = shapes_mut(doc, selection).and_then(|shapes| find_shape_mut(shapes, id))?;
+        shape.kind = ShapeKind::Chart(Box::new(chart));
+        Some(())
     });
-    if let Err(error) = result {
-        eprintln!("petal: {error}");
-    }
 }
 
 /// Un gráfico nuevo de ese tipo, con unos datos de muestra y su hoja.
