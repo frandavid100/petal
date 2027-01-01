@@ -62,6 +62,12 @@ fn value<'a>(xml: &'a str, from: &str, attr: &str) -> &'a str {
     at.split(&format!("{attr}=\"")).nth(1).unwrap().split('"').next().unwrap()
 }
 
+/// The value of `attr` on the tag `from` starts itself.
+fn on_tag<'a>(xml: &'a str, from: &str, attr: &str) -> Option<&'a str> {
+    let at = &xml[xml.find(from).unwrap_or_else(|| panic!("no {from} in {xml}"))..];
+    at.split('>').next()?.split(&format!(" {attr}=\"")).nth(1)?.split('"').next()
+}
+
 /// Ink as PowerPoint writes it: the strokes in a part of their own, and a picture of them.
 fn ink() -> Vec<u8> {
     let shape = format!(
@@ -205,7 +211,7 @@ fn turned_ink_stays_on_its_picture() {
     let second = &turned[turned.rfind("<mc:Choice").unwrap()..];
     for form in [turned.as_str(), second] {
         assert_eq!(at(form, "<p14:xfrm"), [130, 110, 160, 60]);
-        assert_eq!(value(form, "<p14:xfrm", "rot"), "5400000");
+        assert_eq!(on_tag(form, "<p14:xfrm", "rot"), Some("5400000"));
     }
     let flipped = slide(&twice, Xfrm { flip_h: true, ..Xfrm::new(100.0, 100.0, 200.0, 100.0) });
     assert_eq!(at(&flipped, "<p14:xfrm"), [130, 110, 160, 60]);

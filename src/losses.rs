@@ -153,7 +153,7 @@ fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
     // Lo que se conserva puede volver algo distinto.
     let mut again = file::loaded_file(&name, &saved).ok()?.doc;
     compare::align(&read, &mut again);
-    if lost.is_empty() && !compare::diff(&read, &again, true).is_empty() {
+    if lost.is_empty() && !compare::diff(&read, &again, true, &Default::default()).is_empty() {
         lost.push(Part::Details);
     }
     Some(lost)

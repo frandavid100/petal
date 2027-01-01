@@ -207,4 +207,9 @@ fn a_moved_slide_and_its_notes_have_their_new_number() {
         let xml = part(&bytes, &format!("ppt/{name}.xml"));
         assert!(xml.contains(&format!("<a:t>{n}</a:t></a:fld>")), "{name}: {xml}");
     }
+    // The first number is cut to what a file can hold, and the fields go on from there.
+    p.first_slide_number = 20_000;
+    let bytes = export(&p);
+    assert!(part(&bytes, "ppt/presentation.xml").contains("firstSlideNum=\"9999\""));
+    assert!(part(&bytes, "ppt/notesSlides/notesSlide2.xml").contains("<a:t>10000</a:t></a:fld>"));
 }

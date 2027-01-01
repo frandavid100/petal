@@ -57,6 +57,8 @@ pub struct Imp<'a> {
     /// `shapes::drawn_on_chart`): many charts can point at one part.
     pub overlay_bytes: usize,
     pub overlay_shapes: usize,
+    /// Something drawn over a chart was left out for want of room.
+    pub overlay_cut: bool,
     /// Room left for the drawings made only to show what the file has no drawing of.
     pub drawn: diagram::Room,
     /// Add-in tags parts, parsed once each, by normalized part name.
@@ -65,6 +67,10 @@ pub struct Imp<'a> {
     pub tag_bytes: usize,
     /// The tag budget ran out and the warning was given.
     pub tags_capped: bool,
+    /// Bytes of the theme overrides read so far (see `MAX_OVERRIDE_BYTES`).
+    pub override_bytes: usize,
+    /// The override budget ran out and the warning was given.
+    pub overrides_capped: bool,
     /// Whether a part has relationships of its own, by normalized part name: looked up once
     /// however many embedded objects point at the part.
     pub has_rels: HashMap<String, bool>,
@@ -95,11 +101,14 @@ impl<'a> Imp<'a> {
             rejected_kept: HashMap::new(),
             overlay_bytes: 0,
             overlay_shapes: 0,
+            overlay_cut: false,
             drawn: diagram::Room::default(),
             chart_decode_bytes: 0,
             tags_by_part: HashMap::new(),
             tag_bytes: 0,
             tags_capped: false,
+            override_bytes: 0,
+            overrides_capped: false,
             has_rels: HashMap::new(),
             warnings: vec![],
         }
@@ -530,7 +539,10 @@ fn import_report_with_chart_points(
     p.header_footer = header_footer(&p);
     p.embedded_fonts = read_embedded_fonts(&mut imp, &pres_part, pres_el);
     if imp.drawn.cut() {
-        imp.warn("some SmartArt or text over a chart is too large to show in full; a save keeps all of it".into());
+        imp.warn("some SmartArt or text over a chart is too large to show in full".into());
+    }
+    if imp.overlay_cut {
+        imp.warn("too much is drawn over the charts to show all of it".into());
     }
     p.media = std::mem::take(&mut imp.media);
     p.next_id = imp.next;
@@ -650,7 +662,7 @@ fn read_presentation_settings(imp: &mut Imp, p: &mut Presentation, pres_part: &P
     }
     p.first_slide_number = pres_el.attr_local("firstSlideNum").and_then(value::to_u32_lossy).unwrap_or(1).min(9999);
     p.save_subset_fonts = pres_el.attr_local("saveSubsetFonts").and_then(value::to_bool).unwrap_or(false);
-    p.settings = SETTINGS.iter().filter_map(|k| Some((k.to_string(), pres_el.attr_local(k)?.to_string()))).collect();
+    p.settings = SETTINGS.iter().filter_map(|k| Some((k.to_string(), pres_el.attr(k)?.to_string()))).collect();
     if let Some(dts) = pres_el.child(Local("defaultTextStyle")) {
         p.default_text_style = dml::list_style(&mut Src(imp, pres_part), dts);
     }
@@ -1315,11 +1327,23 @@ fn color_map_override(root: &El) -> Option<Vec<(String, String)>> {
     root.child(Local("clrMapOvr"))?.child(Local("overrideClrMapping")).map(color_map)
 }
 
+/// Most bytes of theme overrides read, each counted for every slide that has it.
+const MAX_OVERRIDE_BYTES: usize = 64 << 20;
+
 /// The colours a layout or slide has instead of its theme's.
-fn theme_override(imp: &Imp, part: &Part) -> Option<craft_drawingml::color::ColorScheme> {
+fn theme_override(imp: &mut Imp, part: &Part) -> Option<craft_drawingml::color::ColorScheme> {
     let rel = part.rels.first("themeOverride").filter(|r| !r.external)?;
-    // A colour scheme is a few KB; any number of slides can point at one part.
-    imp.pkg.get(&rel.target).filter(|b| b.len() <= 256 * 1024)?;
+    // A colour scheme is a few KB; any number of slides can point at one part, and each has a copy.
+    let len = imp.pkg.get(&rel.target).map(|b| b.len()).filter(|len| *len <= 256 * 1024)?;
+    let bytes = imp.override_bytes.saturating_add(len);
+    if bytes > MAX_OVERRIDE_BYTES {
+        if !imp.overrides_capped {
+            imp.warn("too many slides have colours of their own; the rest have their theme's".into());
+            imp.overrides_capped = true;
+        }
+        return None;
+    }
+    imp.override_bytes = bytes;
     craft_drawingml::theme::read_override_colors(&imp.pkg.xml(&rel.target)?.root)
 }
 
