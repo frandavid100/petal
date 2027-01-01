@@ -123,6 +123,7 @@ fn description(label: &str) -> &str {
         "Chart…" | "Chart" => t!("Insert Chart"),
         "Chart Data" => t!("Chart Data"),
         "Diagram Items" => t!("Diagram Items"),
+        "Insert Diagram" => t!("Insert Diagram"),
         "Chart Type" => t!("Chart Type"),
         "Chart Title" => t!("Chart Title"),
         "Chart Elements" => t!("Chart Elements"),
