@@ -1235,3 +1235,45 @@ msgstr "Buscar actualizaciones…"
 
 msgid "Check for Updates Automatically"
 msgstr "Buscar actualizaciones automáticamente"
+
+msgid "Colors and Fonts"
+msgstr "Colores y letras"
+
+msgid "Colors"
+msgstr "Colores"
+
+msgid "Fonts"
+msgstr "Letras"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Slate"
+msgstr "Pizarra"
+
+msgid "Ocean"
+msgstr "Océano"
+
+msgid "Harbor"
+msgstr "Puerto"
+
+msgid "Meadow"
+msgstr "Pradera"
+
+msgid "Ember"
+msgstr "Brasa"
+
+msgid "Sunset"
+msgstr "Atardecer"
+
+msgid "Coral Reef"
+msgstr "Arrecife de coral"
+
+msgid "Berry"
+msgstr "Frutos rojos"
+
+msgid "Grayscale"
+msgstr "Escala de grises"
+
+msgid "Nocturne"
+msgstr "Nocturno"
