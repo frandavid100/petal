@@ -1,0 +1,45 @@
+diff --git a/crates/engine/src/cmd/slide.rs b/crates/engine/src/cmd/slide.rs
+index efaed640a..68292029c 100644
+--- a/crates/engine/src/cmd/slide.rs
++++ b/crates/engine/src/cmd/slide.rs
+@@ -602,6 +602,13 @@ pub fn apply_layout(doc: &mut Presentation, index: usize, layout: LayoutId) -> R
+                 o.xfrm = old_pos.iter().find(|(id, _)| *id == o.id).map(|(_, x)| *x);
+             }
+             out.push(o);
++        } else {
++            // As on delete: its animations go with it, or the show would wait for a click that
++            // does nothing, and effects it triggered join the main sequence.
++            slide.animations.retain(|a| a.shape != o.id);
++            for a in slide.animations.iter_mut().filter(|a| a.trigger == Some(o.id)) {
++                a.trigger = None;
++            }
+         }
+     }
+     slide.shapes = out;
+diff --git a/crates/engine/src/tests.rs b/crates/engine/src/tests.rs
+index 9e81d0868..ee22410e1 100644
+--- a/crates/engine/src/tests.rs
++++ b/crates/engine/src/tests.rs
+@@ -2100,6 +2100,22 @@ fn layout_change_keeps_text() {
+     assert_eq!(v["layout"], "Two Content");
+ }
+ 
++/// An empty placeholder the new layout has no room for goes with its animations.
++#[test]
++fn layout_change_drops_the_animations_of_what_it_removes() {
++    let mut s = session();
++    s.execute("slide.new", &json!({"layout": "titleAndContent", "title": "T"})).unwrap();
++    let slide = s.doc().unwrap().selection.slide;
++    let ids: Vec<u32> = s.doc().unwrap().doc.slides[slide].shapes.iter().map(|sh| sh.id.0).collect();
++    for id in &ids {
++        s.execute("animation.add", &json!({"effect": "fade", "ids": [id]})).unwrap();
++    }
++    s.execute("slide.layout", &json!({"layout": "titleOnly"})).unwrap();
++    let left = &s.doc().unwrap().doc.slides[slide];
++    assert!(left.shapes.len() < ids.len());
++    assert!(!left.animations.is_empty() && left.animations.iter().all(|a| left.shape(a.shape).is_some()), "{:?}", left.animations);
++}
++
+ #[test]
+ fn themes_and_slide_size() {
+     let mut s = session();
