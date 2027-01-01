@@ -51,6 +51,8 @@ pub struct Tab {
     losses: LossesButton,
     /// Avisa si otro programa cambia el archivo.
     pub watch: FileWatch,
+    /// Avisa si no se puede guardar la copia de recuperación.
+    unkept: adw::Banner,
     pub panel: Rc<Panel>,
     pub reviewer: Reviewer,
     /// Aún enseña Inicio, porque no se ha escrito ni abierto nada.
@@ -310,6 +312,14 @@ impl Tab {
                 on_window(|window, tab| window.save_action(Some(tab), true)),
             );
 
+            let unkept = adw::Banner::builder()
+                .title(t!(
+                    "The recovery copy can’t be written. Save your changes as soon as you can."
+                ))
+                .button_label(t!("Save"))
+                .action_name("win.save")
+                .build();
+
             let bars = ui::column(0);
             bars.append(&header);
             let bar = adw::TabBar::new();
@@ -321,6 +331,7 @@ impl Tab {
             let content = adw::ToolbarView::new();
             content.add_top_bar(&bars);
             content.add_top_bar(&watch.root);
+            content.add_top_bar(&unkept);
             content.set_content(Some(&toasts));
             if let Some(bar) = toolbar.root() {
                 content.add_bottom_bar(bar);
@@ -505,6 +516,7 @@ impl Tab {
                 lost: RefCell::default(),
                 losses,
                 watch,
+                unkept,
                 panel,
                 reviewer: Reviewer::new(weak.clone()),
                 starting: Cell::new(true),
@@ -704,6 +716,17 @@ impl Tab {
         self.bar.set_view(Some(&window.tabs));
     }
 
+    /// Dice si la última copia de recuperación se ha podido escribir.
+    pub fn set_kept(&self, kept: bool) {
+        let new = !kept && !self.unkept.is_revealed();
+        self.unkept.set_revealed(!kept && self.is_dirty());
+        if new && self.unkept.is_mapped() {
+            let title = self.unkept.title();
+            self.unkept
+                .announce(&title, gtk::AccessibleAnnouncementPriority::Medium);
+        }
+    }
+
     pub fn toast(&self, text: &str) {
         let toast = adw::Toast::builder()
             .title(text)
@@ -797,6 +820,9 @@ impl Tab {
         self.alt
             .set_enabled(engine::read(uid, |d| d.selection.shapes.len() == 1) == Some(true));
         let (name, dirty) = (self.name(), self.is_dirty());
+        if !dirty {
+            self.unkept.set_revealed(false);
+        }
         let path = self.path();
         if self.folder.borrow().0 != path {
             let label = path.as_deref().map(files::folder_label);
