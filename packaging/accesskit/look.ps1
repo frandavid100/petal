@@ -14,11 +14,11 @@ $found = $window.FindAll('Descendants', $all)
 Write-Output "ELEMENTOS: $($found.Count)"
 $found | Select-Object -First 70 | ForEach-Object { "  $($_.Current.ControlType.ProgrammaticName -replace 'ControlType.','') «$($_.Current.Name)»" }
 try { $window.SetFocus() } catch {}
-foreach ($k in '{F6}','{TAB}','{TAB}','{F6}','{DOWN}','{RIGHT}','{F10}','{DOWN}','{ESC}') {
+foreach ($k in '{F6}','{TAB}','{TAB}','{F6}','{DOWN}','{RIGHT}','h','o','l','a','{ENTER}','+{LEFT}','^b','{F10}','{DOWN}','{ESC}','{ESC}','^f','{ESC}','{TAB}','+{TAB}') {
   [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 700
   $f = $auto::FocusedElement
   if ($f) { Write-Output "  $k -> $($f.Current.ControlType.ProgrammaticName -replace 'ControlType.','') «$($f.Current.Name)»" }
 }
 $app.Refresh()
 Write-Output "MEMORIA: $([int]($app.PrivateMemorySize64/1MB)) MB. CERRADA SOLA: $($app.HasExited)"
-if (!$app.HasExited) { $app.Kill() }
+if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }; Start-Sleep 2

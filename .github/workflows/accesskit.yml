@@ -45,21 +45,22 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          Start-Process narrator.exe; Start-Sleep 8
           $dll = Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll | Select-Object -First 1
           foreach ($x in @(@('petal','v0.1.0-beta.2-windows.1'), @('stem','v0.1.0-beta.1-windows.1'), @('leaf','v0.1.0-beta.3-windows.1'))) {
             gh release download $x[1] -R "frandavid100/$($x[0])" -p '*portable.zip' -D zips
             Expand-Archive (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName "$env:RUNNER_TEMP\$($x[0])"
             $exe = (Get-ChildItem "$env:RUNNER_TEMP\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
             $old = Join-Path (Split-Path $exe) 'libgtk-4-1.dll'
-            "===== $($x[0]) TAL COMO SE PUBLICA: GTK de $([int]((Get-Item $old).Length/1KB)) KB"
-            ./packaging/accesskit/look.ps1 $exe
             if ($dll) {
               Copy-Item $dll.FullName $old -Force
               "===== $($x[0]) CON ACCESSKIT: GTK de $([int]($dll.Length/1KB)) KB"
               ./packaging/accesskit/look.ps1 $exe
             }
+            "Narrador en marcha: $([bool](Get-Process narrator -ErrorAction SilentlyContinue))"
           }
   mac:
+    if: false
     runs-on: macos-15
     timeout-minutes: 90
     env:
