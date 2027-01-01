@@ -98,6 +98,8 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `perf/shrink-pictures` | Las fotos grandes se reducen por filas antes de dibujarlas: más deprisa y con los mismos píxeles | deckcraft |
 | `perf/read-slides-once` | Al abrir, cada diapositiva se lee y se copia una sola vez | deckcraft |
 | no se propone: los autores solo dan una de esas pasadas | Al abrir, las partes sin contenido alternativo no se recorren buscándolo | craft-libs |
+| `fix/shrunk-text-size` | El texto que se encoge para caber guardaba su tamaño redondeado hacia arriba: al volver a abrir podía saltar de línea en otro sitio | deckcraft |
+| `fix/layout-animations` | Al cambiar de diseño o quitar la fecha, el pie o el número, el hueco que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
