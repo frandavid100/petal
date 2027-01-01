@@ -18,7 +18,6 @@ use serde_json::json;
 use crate::{
     engine, files,
     passwords::{self, Error, Password},
-    tab::Tab,
     window::Window,
 };
 
@@ -157,10 +156,11 @@ fn save() {
 
 /// Si hay que escribir dentro del propio archivo `path`, deja antes una copia, aunque no haya cambios:
 /// si Petal se cierra a mitad, el archivo queda incompleto y la presentación solo está en la copia.
-pub async fn before_writing(tab: &Tab, path: &Path) {
+#[cfg(unix)]
+pub async fn before_writing(tab: &crate::tab::Tab, path: &Path) {
     let (uid, path) = (tab.uid.get(), path.to_path_buf());
     let target = path.clone();
-    let in_place = gio::spawn_blocking(move || files::only_in_place(&target)).await;
+    let in_place = gio::spawn_blocking(move || crate::disk::only_in_place(&target)).await;
     let (Ok(true), Some(doc)) = (in_place, engine::read(uid, |d| d.doc.clone())) else {
         return;
     };

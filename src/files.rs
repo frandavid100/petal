@@ -1,12 +1,9 @@
 //! Abrir, guardar y exportar. Leer y escribir se hace fuera del hilo de la interfaz.
 use std::{
     fs::File,
-    io::{Read, Seek, Write},
+    io::Read,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
 };
 
 use deckcraft_engine::{
@@ -169,12 +166,10 @@ async fn write(
         // Se escribe en el archivo de verdad: a través de un enlace, GIO lo vacía antes de
         // escribir y un fallo a medias lo estropearía.
         let path = path.canonicalize().map_or(path, plain);
-        if only_in_place(&path) {
-            overwrite(&path, &bytes).map_err(|e| e.to_string())?;
-        } else {
-            replace(&path, &bytes, gio::FileCreateFlags::NONE)
-                .map_err(|e| e.message().to_string())?;
-        }
+        #[cfg(unix)]
+        crate::disk::save(&path, &bytes).map_err(|e| e.to_string())?;
+        #[cfg(not(unix))]
+        replace(&path, &bytes, gio::FileCreateFlags::NONE).map_err(|e| e.message().to_string())?;
         Ok(true)
     })
     .await
@@ -209,69 +204,6 @@ pub fn replace(path: &Path, bytes: &[u8], flags: gio::FileCreateFlags) -> Result
             Err(error)
         }
     }
-}
-
-/// ¿Hay que escribir dentro del propio archivo? Pasa si no se puede poner otro en su sitio: la
-/// carpeta no lo permite, no quedaría del mismo dueño o grupo (carpetas compartidas), o el archivo
-/// tiene otro nombre más (un enlace duro). GIO lo vacía entonces antes de escribir, y con el disco
-/// lleno se pierde. Mira el disco.
-#[cfg(unix)]
-pub fn only_in_place(path: &Path) -> bool {
-    use std::os::unix::fs::{MetadataExt, fchown};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let Ok((path, old)) = path
-        .canonicalize()
-        .and_then(|p| Ok((p.clone(), p.metadata()?)))
-    else {
-        return false;
-    };
-    if old.nlink() > 1 {
-        return true;
-    }
-    let next = NEXT.fetch_add(1, Ordering::Relaxed);
-    let trial = path.with_file_name(format!(".petal-{}-{next}", std::process::id()));
-    let Ok(file) = File::create_new(&trial) else {
-        return true;
-    };
-    let same = fchown(&file, Some(old.uid()), Some(old.gid()))
-        .and_then(|()| file.set_permissions(old.permissions()))
-        .and_then(|()| file.metadata())
-        .is_ok_and(|new| (new.uid(), new.gid(), new.mode()) == (old.uid(), old.gid(), old.mode()));
-    let _ = std::fs::remove_file(&trial);
-    !same
-}
-
-/// Fuera de Unix no se conocen esos casos.
-#[cfg(not(unix))]
-pub fn only_in_place(_: &Path) -> bool {
-    false
-}
-
-/// Escribe dentro del archivo. Primero, y detrás de lo que hay, lo que ocupa de más: si no cabe, el
-/// archivo queda como estaba. Si falla después, se le devuelve lo que tenía. Y la fecha, para que no
-/// parezca que lo ha cambiado otro programa.
-fn overwrite(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = File::options().read(true).write(true).open(path)?;
-    let date = file.metadata()?.modified()?;
-    let mut old = vec![];
-    file.read_to_end(&mut old)?;
-    let more = bytes.get(old.len()..).unwrap_or_default();
-    if let Err(error) = file.write_all(more).and_then(|()| file.sync_all()) {
-        let _ = file
-            .set_len(old.len() as u64)
-            .and_then(|()| file.set_modified(date));
-        return Err(error);
-    }
-    let fill = |bytes: &[u8]| {
-        let mut file = &file;
-        file.rewind()?;
-        file.write_all(bytes)?;
-        file.set_len(bytes.len() as u64)?;
-        file.sync_all()
-    };
-    fill(bytes).inspect_err(|_| {
-        let _ = fill(&old).and_then(|()| file.set_modified(date));
-    })
 }
 
 pub fn presentations() -> gio::ListStore {
@@ -425,62 +357,6 @@ mod tests {
         assert_eq!(plain(r"\\?\C:\a\ñ.pptx"), r"C:\a\ñ.pptx");
         assert_eq!(plain(r"\\?\UNC\casa\a.pptx"), r"\\casa\a.pptx");
         assert_eq!(plain("/a/b.pptx"), "/a/b.pptx");
-    }
-
-    /// Un archivo con dos nombres, en su carpeta.
-    #[cfg(unix)]
-    fn linked(name: &str, text: &str) -> (PathBuf, PathBuf) {
-        let folder = std::env::temp_dir().join(format!("petal-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("a.pptx");
-        std::fs::write(&path, text).unwrap();
-        std::fs::hard_link(&path, folder.join("b.pptx")).unwrap();
-        (folder, path)
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_linked_file_is_written_in_place() {
-        let (folder, path) = linked("enlazado", "original");
-        let other = folder.join("b.pptx");
-        assert!(only_in_place(&path));
-        for text in ["una versión más larga", "corta"] {
-            overwrite(&path, text.as_bytes()).unwrap();
-            assert_eq!(std::fs::read_to_string(&other).unwrap(), text);
-        }
-        std::fs::remove_file(other).unwrap();
-        assert!(!only_in_place(&path));
-        assert!(!only_in_place(&folder.join("nuevo.pptx")));
-        // La prueba no deja nada en la carpeta.
-        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    /// Como con el disco lleno: el sistema no deja a esta prueba escribir más que unos KB, lanzada aparte.
-    #[cfg(unix)]
-    #[test]
-    fn a_file_that_does_not_fit_stays_as_it_was() {
-        const INSIDE: &str = "PETAL_TEST_FULL";
-        if let Some(path) = std::env::var_os(INSIDE) {
-            assert!(overwrite(Path::new(&path), &[b'n'; 9000]).is_err());
-            return;
-        }
-        let (folder, path) = linked("lleno", "original");
-        let before = Stamp::of(&path);
-        let test = std::process::Command::new("sh")
-            .args(["-c", "trap '' XFSZ; ulimit -f 4; exec \"$@\"", "sh"])
-            .arg(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "files::tests::a_file_that_does_not_fit_stays_as_it_was",
-            ])
-            .env(INSIDE, &path)
-            .output()
-            .unwrap();
-        assert!(test.status.success(), "{test:?}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
-        assert!(!before.changed(&path));
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -16,7 +16,7 @@ use serde_json::json;
 use crate::{
     app_id, engine, files, losses,
     passwords::{self, Password},
-    print, recent, recovery, show, start, t,
+    print, recent, show, start, t,
     tab::Tab,
 };
 
@@ -701,7 +701,8 @@ impl Window {
         }
         let password = tab.password.borrow().clone();
         let saving = tab.watch.saving();
-        recovery::before_writing(tab, &path).await;
+        #[cfg(unix)]
+        crate::recovery::before_writing(tab, &path).await;
         let saved = files::save(tab.uid.get(), path.clone(), password.clone(), before).await;
         if saved == Ok(true) {
             tab.watch.follow(Some((&path, Stamp::of(&path))));
