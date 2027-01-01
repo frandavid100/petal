@@ -73,6 +73,13 @@ impl Sidebar {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_, key, _, state| {
+                if state.contains(gdk::ModifierType::ALT_MASK) {
+                    return match key {
+                        gdk::Key::Up | gdk::Key::KP_Up => this.shift(false),
+                        gdk::Key::Down | gdk::Key::KP_Down => this.shift(true),
+                        _ => glib::Propagation::Proceed,
+                    };
+                }
                 let command = match key {
                     gdk::Key::Delete | gdk::Key::BackSpace => "slide.delete",
                     gdk::Key::Return | gdk::Key::KP_Enter => "slide.new",
@@ -94,6 +101,23 @@ impl Sidebar {
 
     pub fn set_document(&self, uid: u64) {
         self.uid.set(uid);
+    }
+
+    /// Mueve la diapositiva un sitio, con Alt y las flechas. El teclado se queda en ella, y el lector
+    /// de pantalla dice su número nuevo al volver a enfocarla.
+    fn shift(self: &Rc<Self>, down: bool) -> glib::Propagation {
+        let from = self.list.selected_row().map(|row| row.index() as usize);
+        let to = from.and_then(|from| {
+            if down {
+                Some(from + 1).filter(|to| *to < self.rows.borrow().len())
+            } else {
+                from.checked_sub(1)
+            }
+        });
+        if let (Some(from), Some(to)) = (from, to) {
+            self.run("slide.move", json!({"from": from, "to": to}));
+        }
+        glib::Propagation::Stop
     }
 
     /// Hace algo con la diapositiva elegida sin que el teclado salga de la lista. Las filas se rehacen

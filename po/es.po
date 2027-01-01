@@ -1253,3 +1253,6 @@ msgstr "{name}: sí"
 
 msgid "{name}: off"
 msgstr "{name}: no"
+
+msgid "Move the Slide Selected in the Sidebar"
+msgstr "Mover la diapositiva elegida en el panel lateral"
