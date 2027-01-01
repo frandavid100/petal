@@ -49,7 +49,15 @@ def events(path, start):
     except FileNotFoundError:
         return [], start
     text = text[: text.rfind("\n") + 1]
-    return [json.loads(line) for line in text.splitlines() if line.startswith("{")], start + len(text.encode())
+    return [event for event in map(read_line, text.splitlines()) if event], start + len(text.encode())
+
+
+def read_line(line):
+    """Lo que dice una línea. Un cierre forzado puede dejar una a medias, pegada a la siguiente."""
+    try:
+        return json.loads(line)
+    except json.JSONDecodeError:
+        return None
 
 
 def cores():
