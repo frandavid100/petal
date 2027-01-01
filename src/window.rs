@@ -818,6 +818,10 @@ fn shortcuts(window: &adw::ApplicationWindow) {
     ];
     let show = [
         (t!("New Slide"), "<Control>m"),
+        (
+            t!("Move the Slide Selected in the Sidebar"),
+            "<Alt>Up <Alt>Down",
+        ),
         (t!("Present"), "F5"),
         (t!("Present from This Slide"), "<Shift>F5"),
         (t!("Black Screen While Presenting"), "b"),

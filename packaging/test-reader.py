@@ -211,6 +211,12 @@ try:
     panel("al duplicar", "Diapositiva 1", "Diapositiva 2. Segunda", "*Diapositiva 3. Segunda")
     key("Delete")
     panel("al borrar", "Diapositiva 1", "*Diapositiva 2. Segunda")
+    key("alt+Down")
+    panel("en la última, al bajarla", "Diapositiva 1", "*Diapositiva 2. Segunda")
+    key("alt+Up", "alt+Up")
+    panel("al subirla", "*Diapositiva 1. Segunda", "Diapositiva 2")
+    key("alt+Down")
+    panel("al bajarla", "Diapositiva 1", "*Diapositiva 2. Segunda")
     assert app.poll() is None, "Petal se ha cerrado"
 finally:
     if command[0] == "flatpak":
