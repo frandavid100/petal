@@ -285,8 +285,8 @@ pub struct Effect<'a> {
 }
 
 /// Flatten the timing tree into the Animation Pane list.
-pub fn animations(ctx: &IdCtx, timing: &El, shapes: &[Shape]) -> Vec<Animation> {
-    let out = effects(&|id| ctx.lookup(id), timing);
+pub fn animations(lookup: &dyn Fn(u32) -> Option<ShapeId>, timing: &El, shapes: &[Shape]) -> Vec<Animation> {
+    let out = effects(lookup, timing);
     // A paragraph build's effects, one per paragraph, become one by-paragraph animation only when
     // the timeline plays that back exactly: PowerPoint lets each paragraph keep its own start and
     // effect, and other shapes' effects can sit between them.

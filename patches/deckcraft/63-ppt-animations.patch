@@ -1,0 +1,1537 @@
+From ebc13a2a199f0871ec6495327c28618ff0d6a211 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 17:30:59 +0000
+Subject: [PATCH] Keep the animations of an old .ppt
+
+A .ppt from PowerPoint 2002 or later has a tree of time nodes, which a .pptx
+has as XML; one from 97 or 2000 has an effect on each shape, written as the
+tree that later versions have for the same effects. The list of effects is
+read from that tree as from any .pptx. What plays a sound or a clip stays out.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ crates/engine/src/cmd/file.rs |  25 ++
+ crates/ppt/src/convert.rs     |  59 ++-
+ crates/ppt/src/doc.rs         |   4 +-
+ crates/ppt/src/draw.rs        |   4 +
+ crates/ppt/src/effects.rs     | 398 ++++++++++++++++++++
+ crates/ppt/src/lib.rs         |   2 +
+ crates/ppt/src/tests.rs       |  96 +++++
+ crates/ppt/src/timing.rs      | 682 ++++++++++++++++++++++++++++++++++
+ crates/pptx/src/convert.rs    |   5 +
+ crates/pptx/src/lib.rs        |   5 +
+ 10 files changed, 1273 insertions(+), 7 deletions(-)
+ create mode 100644 crates/ppt/src/effects.rs
+ create mode 100644 crates/ppt/src/timing.rs
+
+diff --git a/crates/engine/src/cmd/file.rs b/crates/engine/src/cmd/file.rs
+index 1cc105a5..6fa9d1e1 100644
+--- a/crates/engine/src/cmd/file.rs
++++ b/crates/engine/src/cmd/file.rs
+@@ -159,6 +159,30 @@ pub fn open_checked(name: &str, bytes: &[u8]) -> Result<(Presentation, Damage)>
+     open_other(name, bytes).map(|(p, slides, warnings)| (p, Damage { slides, warnings, ..Default::default() }))
+ }
+ 
++/// Lists the effects of the timing trees that an old .ppt came with, as a .pptx's are.
++fn list_effects(p: &mut Presentation) {
++    for m in &mut p.masters {
++        if m.timing.is_none() && m.layouts.iter().all(|l| l.timing.is_none()) {
++            continue;
++        }
++        let m = Arc::make_mut(m);
++        if let Some(t) = &m.timing {
++            m.animations = deckcraft_pptx::animations(t, &m.shapes);
++        }
++        for l in &mut m.layouts {
++            if let Some(t) = &l.timing {
++                l.animations = deckcraft_pptx::animations(t, &l.shapes);
++            }
++        }
++    }
++    for s in &mut p.slides {
++        if let Some(t) = &s.timing {
++            let animations = deckcraft_pptx::animations(t, &s.shapes);
++            Arc::make_mut(s).animations = animations;
++        }
++    }
++}
++
+ fn open_other(name: &str, bytes: &[u8]) -> Result<(Presentation, Vec<String>, Vec<String>)> {
+     if deckcraft_pptx::sniff(bytes) {
+         let (mut p, lost_slides, warnings) = deckcraft_pptx::import_report(bytes).map_err(|e| EngineError::Other(e.to_string()))?;
+@@ -176,6 +200,7 @@ fn open_other(name: &str, bytes: &[u8]) -> Result<(Presentation, Vec<String>, Ve
+             }
+             other => EngineError::Other(format!("{name}: {other}")),
+         })?;
++        list_effects(&mut p);
+         deckcraft_format::repair(&mut p);
+         return Ok((p, lost, vec![]));
+     }
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index f05454a4..eb6d5654 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -14,16 +14,18 @@ use deckcraft_model::text::{
+     Action, Align, Anchor as TextAnchor, AutoFit, BodyProps, Bullet, Hyperlink, LevelStyle, ListStyle, ParaProps, RunKind, Spacing, TabStop, TextDir,
+ };
+ use deckcraft_model::{
+-    Background, ColorRef, Effects, Fill, Geom, Layout, LayoutId, LayoutType, Line, MediaId, Paragraph, PhType, Placeholder, Presentation, Run,
+-    RunProps, Shape, ShapeId, ShapeKind, Size, Slide, SlideId, TextBody, Theme, Xfrm, defaults,
++    Background, ColorRef, Effects, Fill, Geom, KeptTiming, Layout, LayoutId, LayoutType, Line, MediaId, Paragraph, PhType, Placeholder, Presentation,
++    Run, RunProps, Shape, ShapeId, ShapeKind, Size, Slide, SlideId, TextBody, Theme, Xfrm, defaults,
+ };
+ 
+ use crate::doc::{self, Doc, Listed, rt};
+ use crate::draw::{self, Props, RawShape, prop};
++use crate::effects;
+ use crate::geom;
+ use crate::ole::{self, Object};
+ use crate::record::{MAX_DEPTH, Rec};
+ use crate::text::{self, Cf, FieldKind, Pf, StyleSheet, TextBlock, TextColor, ty};
++use crate::timing::{self, Drawn};
+ 
+ /// Master units (576 per inch) per point.
+ const MU: f64 = 8.0;
+@@ -90,7 +92,7 @@ struct Ctx<'a> {
+     /// this master's shape.
+     master_props: HashMap<(u32, u32), Props<'a>>,
+     /// The shapes of the drawing being converted, by the id they have in the file.
+-    drawn: HashMap<u32, ShapeId>,
++    drawn: HashMap<u32, Drawn>,
+     /// The objects of other programs by their id, and their storages already added.
+     objects: HashMap<u32, Object<'a>>,
+     stored: HashMap<u32, Option<MediaId>>,
+@@ -202,6 +204,24 @@ fn join(shapes: &mut [Shape], joints: &Joints, depth: usize) {
+     }
+ }
+ 
++/// Where each paragraph of `block` ends, its mark included, and its level.
++fn paragraph_list(block: &TextBlock) -> Vec<(u32, u8)> {
++    let marks = block.chars.iter().zip(1..).filter(|(c, _)| **c == 0x0D).map(|(_, end)| end);
++    let mut runs = block.para_runs.iter();
++    let (mut covered, mut level) = (0u32, 0);
++    marks
++        .chain([block.chars.len() as u32 + 1])
++        .map(|end| {
++            while covered < end {
++                let Some(run) = runs.next() else { break };
++                covered = covered.saturating_add(run.0);
++                level = run.1;
++            }
++            (end, level)
++        })
++        .collect()
++}
++
+ /// A converted master: where it went and what its slides inherit.
+ #[derive(Clone)]
+ struct MasterInfo<'a> {
+@@ -235,6 +255,7 @@ impl<'a> Ctx<'a> {
+         let scope = Scope { scheme, styles: &styles, outline: &m.outline, numbering: &[], master: true, masters: ids };
+         master.background = drawing.background.as_ref().and_then(|b| self.background(b, &scope));
+         let mut footer = vec![];
++        self.drawn.clear();
+         for raw in &drawing.shapes {
+             if let Some(ph) = raw.placeholder.filter(|p| p.kind != 0) {
+                 if ph_type(ph.kind) == Some(PhType::Footer)
+@@ -247,6 +268,7 @@ impl<'a> Ctx<'a> {
+                     && let Some(s) = master.shapes.iter_mut().find(|s| s.ph_type().is_some_and(|t| same_family(t, kind)))
+                 {
+                     s.xfrm = Some(x);
++                    let id = s.id;
+                     // The footer row sits in the same place on every layout, with the master's look:
+                     // its first paragraph's alignment and its first run's size and colour.
+                     if matches!(kind, PhType::Date | PhType::Footer | PhType::SlideNum) {
+@@ -274,6 +296,8 @@ impl<'a> Ctx<'a> {
+                             }
+                         }
+                     }
++                    let paragraphs = self.text_block(raw, &scope).map(|b| paragraph_list(&b)).unwrap_or_default();
++                    self.drawn.insert(raw.spid, Drawn { id, paragraphs });
+                 }
+                 continue;
+             }
+@@ -281,6 +305,7 @@ impl<'a> Ctx<'a> {
+                 master.shapes.push(s);
+             }
+         }
++        master.timing = self.timing(&m.rec, &drawing.shapes);
+         master.title_style = self.list_style(&styles, ty::TITLE, &scheme);
+         master.body_style = self.list_style(&styles, ty::BODY, &scheme);
+         master.other_style = self.list_style(&styles, ty::OTHER, &scheme);
+@@ -307,6 +332,7 @@ impl<'a> Ctx<'a> {
+         } else {
+             None
+         };
++        self.drawn.clear();
+         let shapes: Vec<Shape> =
+             drawing.shapes.iter().filter(|r| r.placeholder.is_none_or(|p| p.kind == 0)).filter_map(|r| self.shape(r, &scope, 0, TOP)).collect();
+         // Its placeholders follow the main master's title layout, with ids of their own.
+@@ -323,10 +349,20 @@ impl<'a> Ctx<'a> {
+             s.id = ShapeId(id);
+             placeholders.push(s);
+         }
++        for raw in &drawing.shapes {
++            if let Some(kind) = raw.placeholder.and_then(|p| ph_type(p.kind))
++                && let Some(s) = placeholders.iter().find(|s| s.ph_type().is_some_and(|t| same_family(t, kind)))
++            {
++                let paragraphs = self.text_block(raw, &scope).map(|b| paragraph_list(&b)).unwrap_or_default();
++                self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs });
++            }
++        }
++        let timing = self.timing(&m.rec, &drawing.shapes);
+         let Some(master) = self.p.masters.get_mut(parent.index) else { return };
+         Arc::make_mut(master).layouts.push(Layout {
+             id: LayoutId(id),
+             name: "Title Master".into(),
++            timing,
+             kind: LayoutType::Title,
+             shapes: shapes.into_iter().chain(placeholders).collect(),
+             background,
+@@ -456,14 +492,24 @@ impl<'a> Ctx<'a> {
+             notes,
+             comments,
+             transition: crate::show::transition(&s.rec),
++            timing: self.timing(&s.rec, &drawing.shapes),
+             ..Default::default()
+         })
+     }
+ 
++    /// What plays on the drawing just converted, whose top shapes are `shapes`.
++    fn timing(&self, container: &Rec, shapes: &[RawShape]) -> Option<KeptTiming> {
++        if timing::has_tree(container) {
++            return timing::timing(container, &self.drawn);
++        }
++        let effects: Vec<_> = shapes.iter().filter_map(|r| Some((r.spid, r.effect?, self.drawn.get(&r.spid)?.clone()))).collect();
++        effects::timing(&effects)
++    }
++
+     /// What each connector of the drawing just converted is joined to.
+     fn joints(&self, container: &Rec) -> Joints {
+-        let end = |to: Option<(u32, u32)>| to.and_then(|(shape, point)| Some((*self.drawn.get(&shape)?, point)));
+-        draw::joined(container).iter().filter_map(|j| Some((*self.drawn.get(&j.connector)?, (end(j.start), end(j.end))))).collect()
++        let end = |to: Option<(u32, u32)>| to.and_then(|(shape, point)| Some((self.drawn.get(&shape)?.id, point)));
++        draw::joined(container).iter().filter_map(|j| Some((self.drawn.get(&j.connector)?.id, (end(j.start), end(j.end))))).collect()
+     }
+ 
+     /// The date, footer and slide number placeholders `hf` turns on, for those the slide doesn't
+@@ -580,7 +626,7 @@ impl<'a> Ctx<'a> {
+             let slot = if i.hover { &mut s.hover } else { &mut s.click };
+             *slot = slot.take().or(link);
+         }
+-        self.drawn.insert(raw.spid, s.id);
++        self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs: vec![] });
+         if raw.is_group {
+             // Children are placed in slide points; the group's child space is its own box.
+             let at = s.xfrm.unwrap_or_default();
+@@ -629,6 +675,7 @@ impl<'a> Ctx<'a> {
+             s.effects = Some(Effects { outer_shadow: Some(shadow), ..Default::default() });
+         }
+         if let Some(block) = self.text_block(raw, scope) {
++            self.drawn.insert(raw.spid, Drawn { id: s.id, paragraphs: paragraph_list(&block) });
+             s.text = Some(self.text_body(&block, scope, &props, raw.flip_v));
+         } else if ph.is_some() {
+             // An empty placeholder draws nothing (its prompt shows only while editing).
+diff --git a/crates/ppt/src/doc.rs b/crates/ppt/src/doc.rs
+index 830de648..4d6e868e 100644
+--- a/crates/ppt/src/doc.rs
++++ b/crates/ppt/src/doc.rs
+@@ -59,6 +59,8 @@ pub mod rt {
+     pub const EX_OLE_OBJ_ATOM: u16 = 0x0FC3;
+     pub const EX_OLE_EMBED: u16 = 0x0FCC;
+     pub const EX_OLE_OBJ_STG: u16 = 0x1011;
++    pub const ANIMATION_INFO: u16 = 0x1014;
++    pub const ANIMATION_INFO_ATOM: u16 = 0x0FF1;
+     pub const EX_HYPERLINK_ATOM: u16 = 0x0FD3;
+     pub const EX_HYPERLINK: u16 = 0x0FD7;
+     pub const TEXT_INTERACTIVE_INFO: u16 = 0x0FDF;
+@@ -436,7 +438,7 @@ pub fn ppt9<'a>(parent: &Rec<'a>) -> Option<Records<'a>> {
+ }
+ 
+ /// The records of the tag called `name` in `parent`, which hold what a later version added to it.
+-fn binary_tag<'a>(parent: &Rec<'a>, name: &str) -> Option<Records<'a>> {
++pub fn binary_tag<'a>(parent: &Rec<'a>, name: &str) -> Option<Records<'a>> {
+     let tag = parent
+         .child(rt::PROG_TAGS)?
+         .children_of(rt::PROG_BINARY_TAG)
+diff --git a/crates/ppt/src/draw.rs b/crates/ppt/src/draw.rs
+index 1c393de2..2d891ddb 100644
+--- a/crates/ppt/src/draw.rs
++++ b/crates/ppt/src/draw.rs
+@@ -234,6 +234,8 @@ pub struct RawShape<'a> {
+     pub text: Option<Rec<'a>>,
+     /// The object of another program it shows, as the document lists them.
+     pub object: Option<u32>,
++    /// How it comes in, as PowerPoint 97 and 2000 keep it.
++    pub effect: Option<crate::effects::Effect>,
+     /// What clicking the shape, or pointing at it, does.
+     pub interactions: Vec<crate::doc::Interaction>,
+     /// The PowerPoint 2000 formatting of the text in its own text box.
+@@ -325,6 +327,7 @@ fn shape<'a>(sp: &Rec<'a>) -> RawShape<'a> {
+         placeholder: None,
+         text: None,
+         object: None,
++        effect: None,
+         interactions: vec![],
+         numbering: vec![],
+     };
+@@ -377,6 +380,7 @@ fn shape<'a>(sp: &Rec<'a>) -> RawShape<'a> {
+                     s.placeholder = Some(Placeholder { position: p.u32(0).unwrap_or(0), kind: p.u8(4).unwrap_or(0) });
+                 }
+                 s.object = r.child(rt::EX_OBJ_REF_ATOM).and_then(|o| o.u32(0));
++                s.effect = r.child(rt::ANIMATION_INFO).and_then(|a| crate::effects::Effect::read(&a.child(rt::ANIMATION_INFO_ATOM)?));
+                 s.interactions.extend(r.children_of(rt::INTERACTIVE_INFO).filter_map(|i| crate::doc::interaction(&i)));
+             }
+             rt::CLIENT_TEXTBOX => s.text = Some(r),
+diff --git a/crates/ppt/src/effects.rs b/crates/ppt/src/effects.rs
+new file mode 100644
+index 00000000..ea862bf3
+--- /dev/null
++++ b/crates/ppt/src/effects.rs
+@@ -0,0 +1,398 @@
++//! What plays on a slide, as PowerPoint 97 and 2000 keep it: one effect on each shape
++//! (`AnimationInfoAtom`). It is written as the tree of time nodes that the later formats have for
++//! the same effects, where each one lasts half a second unless it is one of the slow ones.
++
++use std::fmt::Write;
++
++use deckcraft_model::{KeptTiming, ShapeId};
++
++use crate::record::Rec;
++use crate::timing::{Drawn, attr, tree_xml};
++
++/// The effect of a shape, as its file has it.
++#[derive(Clone, Copy, Debug)]
++pub struct Effect {
++    /// The colour the shape takes afterwards: red, green, blue and the place in the scheme.
++    dim: [u8; 4],
++    flags: u32,
++    delay: u32,
++    order: i16,
++    build: u8,
++    kind: u8,
++    direction: u8,
++    after: u8,
++    by: u8,
++}
++
++impl Effect {
++    pub fn read(atom: &Rec) -> Option<Effect> {
++        let byte = |at| atom.u8(at);
++        let e = Effect {
++            dim: [byte(0)?, byte(1)?, byte(2)?, byte(3)?],
++            flags: atom.u32(4)?,
++            delay: atom.u32(12)?,
++            order: atom.i16(16)?,
++            build: byte(20)?,
++            kind: byte(21)?,
++            direction: byte(22)?,
++            after: byte(23)?,
++            by: byte(24)?,
++        };
++        // A shape can keep the settings of an effect that was taken away.
++        (e.build != 0).then_some(e)
++    }
++
++    fn flag(&self, at: u32) -> bool {
++        self.flags >> (2 * at) & 3 == 1
++    }
++
++    fn reversed(&self) -> bool {
++        self.flag(0)
++    }
++
++    fn automatic(&self) -> bool {
++        self.flag(1)
++    }
++
++    fn background(&self) -> bool {
++        self.flag(7)
++    }
++
++    /// The deepest level whose paragraphs come in one by one, for a text that does.
++    fn level(&self) -> Option<u8> {
++        (2..=6).contains(&self.build).then(|| self.build - 1)
++    }
++
++    /// The preset that later versions have for it, its variant, its time and what it does.
++    fn preset(&self) -> (u32, u32, u32, Does) {
++        // Where something comes from, as the presets number it: left, top, right, bottom.
++        let side = |d: u8| [8, 1, 2, 4].get(usize::from(d)).copied().unwrap_or(8);
++        let filter = |id, variant, name: &'static str| (id, variant, 500, Does::Filter(name));
++        match (self.kind, self.direction) {
++            (1, _) => (24, 0, 500, Does::Appear),
++            (2, 0) => filter(3, 5, "blinds(vertical)"),
++            (2, _) => filter(3, 10, "blinds(horizontal)"),
++            (3, 0) => filter(5, 10, "checkerboard(across)"),
++            (3, _) => filter(5, 5, "checkerboard(down)"),
++            (5, _) => filter(9, 0, "dissolve"),
++            (6, _) => filter(10, 0, "fade"),
++            (8, 0) => filter(14, 10, "randombar(horizontal)"),
++            (8, _) => filter(14, 5, "randombar(vertical)"),
++            (9, 4) => filter(18, 9, "strips(upLeft)"),
++            (9, 5) => filter(18, 3, "strips(upRight)"),
++            (9, 6) => filter(18, 12, "strips(downLeft)"),
++            (9, _) => filter(18, 6, "strips(downRight)"),
++            (4 | 7 | 10, 0) => filter(22, 2, "wipe(right)"),
++            (4 | 7 | 10, 1) => filter(22, 4, "wipe(down)"),
++            (4 | 7 | 10, 3) => filter(22, 1, "wipe(up)"),
++            (4 | 7 | 10, _) => filter(22, 8, "wipe(left)"),
++            (11, 0) => filter(4, 32, "box(out)"),
++            (11, _) => filter(4, 16, "box(in)"),
++            (12, d @ 0..=3) => (2, side(d), 500, Does::Move(from_side(d, 4))),
++            (12, 4) => (2, 9, 500, Does::Move(from_side(0, 1))),
++            (12, 5) => (2, 3, 500, Does::Move(from_side(2, 1))),
++            (12, 6) => (2, 12, 500, Does::Move(from_side(0, 3))),
++            (12, 7) => (2, 6, 500, Does::Move(from_side(2, 3))),
++            (12, 8) => filter(12, 8, "slide(fromLeft)"),
++            (12, 9) => filter(12, 4, "slide(fromBottom)"),
++            (12, 10) => filter(12, 2, "slide(fromRight)"),
++            (12, 11) => filter(12, 1, "slide(fromTop)"),
++            (12, d @ 12..=15) => (7, side(d - 12), 5000, Does::Move(from_side(d - 12, 4))),
++            (12, 16) => (23, 16, 500, Does::Grow(["0", "0"], None)),
++            (12, 17) => (23, 272, 500, Does::Grow(["2/3*#ppt_w", "2/3*#ppt_h"], None)),
++            (12, 18) => (23, 32, 500, Does::Grow(["4*#ppt_w", "4*#ppt_h"], None)),
++            (12, 19) => (23, 288, 500, Does::Grow(["4/3*#ppt_w", "4/3*#ppt_h"], None)),
++            (12, 20) => (23, 528, 500, Does::Grow(["0", "0"], Some(["0.5", "0.5"]))),
++            (12, 21) => (23, 36, 500, Does::Grow(["4*#ppt_w", "4*#ppt_h"], Some(["#ppt_x", "1+#ppt_h/2"]))),
++            (12, 22) => (17, 10, 500, Does::Grow(["0", "#ppt_h"], None)),
++            (12, 23) => (17, 8, 500, Does::Grow(["0", "#ppt_h"], Some(["#ppt_x-#ppt_w/2", "#ppt_y"]))),
++            (12, 24) => (17, 1, 500, Does::Grow(["#ppt_w", "0"], Some(["#ppt_x", "#ppt_y-#ppt_h/2"]))),
++            (12, 25) => (17, 2, 500, Does::Grow(["0", "#ppt_h"], Some(["#ppt_x+#ppt_w/2", "#ppt_y"]))),
++            (12, 26) => (17, 4, 500, Does::Grow(["#ppt_w", "0"], Some(["#ppt_x", "#ppt_y+#ppt_h/2"]))),
++            (12, 27) => (19, 10, 500, Does::Swivel),
++            (12, 28) => (15, 0, 1000, Does::Spiral),
++            (13, 0) => filter(16, 42, "barn(outHorizontal)"),
++            (13, 1) => filter(16, 26, "barn(inHorizontal)"),
++            (13, 2) => filter(16, 37, "barn(outVertical)"),
++            (13, _) => filter(16, 21, "barn(inVertical)"),
++            (14, d) => (11, 0, [500, 1000, 2000].get(usize::from(d)).copied().unwrap_or(500), Does::Flash),
++            (17, _) => filter(8, 32, "diamond(out)"),
++            (18, _) => filter(13, 32, "plus(out)"),
++            (19, _) => filter(20, 0, "wedge"),
++            (26, 1) => filter(21, 1, "wheel(1)"),
++            (26, 2) => filter(21, 2, "wheel(2)"),
++            (26, 3) => filter(21, 3, "wheel(3)"),
++            (26, 8) => filter(21, 8, "wheel(8)"),
++            (26, _) => filter(21, 4, "wheel(4)"),
++            (27, _) => filter(6, 32, "circle(out)"),
++            // It is there at once. (An effect that no version has is shown like that too.)
++            _ => (1, 0, 0, Does::Appear),
++        }
++    }
++}
++
++/// How a preset brings a shape in.
++enum Does {
++    Appear,
++    /// It is there for its time only.
++    Flash,
++    /// It is uncovered.
++    Filter(&'static str),
++    /// It comes from a place outside the slide.
++    Move([&'static str; 2]),
++    /// It comes from another size and perhaps another place.
++    Grow([&'static str; 2], Option<[&'static str; 2]>),
++    Swivel,
++    Spiral,
++}
++
++/// The place outside the slide that is to the left (0), above (1), to the right (2) or below (3).
++fn from_side(x: u8, y: u8) -> [&'static str; 2] {
++    let (x, y) = if x % 2 == 1 { (4, x) } else { (x, y) };
++    let across = match x {
++        0 => "0-#ppt_w/2",
++        2 => "1+#ppt_w/2",
++        _ => "#ppt_x",
++    };
++    let down = match y {
++        1 => "0-#ppt_h/2",
++        3 => "1+#ppt_h/2",
++        _ => "#ppt_y",
++    };
++    [across, down]
++}
++
++/// The tree of time nodes for `effects`, each on the shape that `drawn` has by the same id.
++pub fn timing(effects: &[(u32, Effect, Drawn)]) -> Option<KeptTiming> {
++    let mut list: Vec<&(u32, Effect, Drawn)> = effects.iter().collect();
++    list.sort_by_key(|(_, e, _)| e.order);
++    let mut t = Writer { next: 3, clicks: vec![], builds: String::new() };
++    list.iter().for_each(|(spid, e, drawn)| t.shape(*spid, e, drawn));
++    if t.clicks.is_empty() {
++        return None;
++    }
++    let mut steps = String::new();
++    for click in t.clicks {
++        let id = t.next;
++        t.next += 1;
++        // What starts by itself when the slide comes up doesn't wait for a click.
++        let begin = if click.waits { "" } else { r#"<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>"# };
++        let _ = write!(
++            steps,
++            r#"<p:par><p:cTn id="{id}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/>{begin}</p:stCondLst><p:childTnLst>{}</p:childTnLst></p:cTn></p:par>"#,
++            click.steps
++        );
++    }
++    let page = |event: &str| format!(r#"<p:cond evt="{event}" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond>"#);
++    let tree = format!(
++        r#"<p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{steps}</p:childTnLst></p:cTn><p:prevCondLst>{}</p:prevCondLst><p:nextCondLst>{}</p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par>"#,
++        page("onPrev"),
++        page("onNext")
++    );
++    let mut shapes: Vec<(u32, ShapeId)> = list.iter().map(|(spid, _, d)| (*spid, d.id)).collect();
++    shapes.sort_unstable_by_key(|s| s.0);
++    Some(KeptTiming { xml: tree_xml(&tree, &t.builds), shapes, media: vec![] })
++}
++
++/// What one click starts.
++struct Click {
++    /// It waits for the click. Only the first may not.
++    waits: bool,
++    steps: String,
++    /// When the last of its steps ends.
++    end: u32,
++}
++
++struct Writer {
++    /// The id of the next time node; the first two are the whole slide and its main sequence.
++    next: u32,
++    clicks: Vec<Click>,
++    builds: String,
++}
++
++/// Most steps that one slide's effects are taken apart into.
++const MAX_STEPS: u32 = 100_000;
++
++impl Writer {
++    fn shape(&mut self, spid: u32, e: &Effect, drawn: &Drawn) {
++        let whole = || vec![vec![String::new()]];
++        let steps = match e.level() {
++            Some(level) if drawn.has_text() => {
++                let mut steps = drawn.steps(level);
++                if e.reversed() {
++                    steps.reverse();
++                }
++                if e.background() {
++                    steps.insert(0, vec!["<p:bg/>".into()]);
++                }
++                let mut s = String::new();
++                attr(&mut s, "bldLvl", (level > 1).then(|| level.to_string()).as_deref());
++                attr(&mut s, "animBg", e.background().then_some("1"));
++                attr(&mut s, "rev", e.reversed().then_some("1"));
++                let _ = write!(self.builds, r#"<p:bldP spid="{spid}" grpId="0" build="p"{s}/>"#);
++                steps
++            }
++            _ => {
++                if drawn.has_text() {
++                    let _ = write!(self.builds, r#"<p:bldP spid="{spid}" grpId="0" animBg="1"/>"#);
++                }
++                whole()
++            }
++        };
++        for step in steps {
++            if self.next > MAX_STEPS {
++                return;
++            }
++            self.step(spid, e, drawn, &step);
++        }
++    }
++
++    /// Plays `e` on `parts` of a shape at once: on a click, or when what was there has ended.
++    fn step(&mut self, spid: u32, e: &Effect, drawn: &Drawn, parts: &[String]) {
++        let automatic = e.automatic();
++        if !automatic || self.clicks.is_empty() {
++            self.clicks.push(Click { waits: !automatic, steps: String::new(), end: 0 });
++        }
++        let start = self.clicks.last().map_or(0, |c| c.end);
++        let id = self.id();
++        let delay = if automatic { e.delay.min(86_400_000) } else { 0 };
++        let mut all = String::new();
++        let (preset, variant, time, does) = e.preset();
++        for (n, part) in parts.iter().enumerate() {
++            let role = match n {
++                0 if automatic => "afterEffect",
++                0 => "clickEffect",
++                _ => "withEffect",
++            };
++            let effect = self.id();
++            let target = match part.as_str() {
++                "" => format!(r#"<p:spTgt spid="{spid}"/>"#),
++                part => format!(r#"<p:spTgt spid="{spid}">{part}</p:spTgt>"#),
++            };
++            let iterate = match e.by {
++                1 | 2 if drawn.has_text() => {
++                    format!(r#"<p:iterate type="{}"><p:tmPct val="10000"/></p:iterate>"#, if e.by == 1 { "wd" } else { "lt" })
++                }
++                _ => String::new(),
++            };
++            let children = self.does(&does, time, &target);
++            let after = self.after(e, effect, &target);
++            let group = if drawn.has_text() { r#" grpId="0""# } else { "" };
++            let _ = write!(
++                all,
++                r#"<p:par><p:cTn id="{effect}" presetID="{preset}" presetClass="entr" presetSubtype="{variant}" fill="hold"{group} nodeType="{role}"><p:stCondLst><p:cond delay="{}"/></p:stCondLst>{iterate}<p:childTnLst>{children}</p:childTnLst>{after}</p:cTn></p:par>"#,
++                delay
++            );
++        }
++        if let Some(click) = self.clicks.last_mut() {
++            let _ = write!(
++                click.steps,
++                r#"<p:par><p:cTn id="{id}" fill="hold"><p:stCondLst><p:cond delay="{start}"/></p:stCondLst><p:childTnLst>{all}</p:childTnLst></p:cTn></p:par>"#
++            );
++            click.end = start.saturating_add(delay).saturating_add(time);
++        }
++    }
++
++    fn id(&mut self) -> u32 {
++        let id = self.next;
++        self.next += 1;
++        id
++    }
++
++    fn does(&mut self, does: &Does, time: u32, target: &str) -> String {
++        let shown = if matches!(does, Does::Flash) { time } else { 1 };
++        let mut s = format!(
++            r#"<p:set><p:cBhvr><p:cTn id="{}" dur="{shown}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl>{target}</p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>"#,
++            self.id()
++        );
++        let mut change = |name: &str, from: &str, to: &str, formula: Option<&str>| {
++            let mut f = String::new();
++            attr(&mut f, "fmla", formula);
++            let value = |v: &str| match v.parse::<f64>() {
++                Ok(v) => format!(r#"<p:val><p:fltVal val="{v}"/></p:val>"#),
++                Err(_) => format!(r#"<p:val><p:strVal val="{v}"/></p:val>"#),
++            };
++            let _ = write!(
++                s,
++                r#"<p:anim calcmode="lin" valueType="num"><p:cBhvr><p:cTn id="{}" dur="{time}" fill="hold"/><p:tgtEl>{target}</p:tgtEl><p:attrNameLst><p:attrName>{name}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"{f}>{}</p:tav><p:tav tm="100000">{}</p:tav></p:tavLst></p:anim>"#,
++                self.id(),
++                value(from),
++                value(to)
++            );
++        };
++        match does {
++            Does::Appear | Does::Flash => {}
++            Does::Filter(filter) => {
++                let _ = write!(
++                    s,
++                    r#"<p:animEffect transition="in" filter="{filter}"><p:cBhvr><p:cTn id="{}" dur="{time}"/><p:tgtEl>{target}</p:tgtEl></p:cBhvr></p:animEffect>"#,
++                    self.id()
++                );
++            }
++            Does::Move([x, y]) => {
++                change("ppt_x", x, "#ppt_x", None);
++                change("ppt_y", y, "#ppt_y", None);
++            }
++            Does::Grow([w, h], place) => {
++                change("ppt_w", w, "#ppt_w", None);
++                change("ppt_h", h, "#ppt_h", None);
++                if let Some([x, y]) = place {
++                    change("ppt_x", x, "#ppt_x", None);
++                    change("ppt_y", y, "#ppt_y", None);
++                }
++            }
++            Does::Swivel => {
++                change("ppt_w", "0", "1", Some("#ppt_w*sin(2.5*pi*$)"));
++                change("ppt_h", "#ppt_h", "#ppt_h", None);
++            }
++            Does::Spiral => {
++                change("ppt_w", "0", "#ppt_w", None);
++                change("ppt_h", "0", "#ppt_h", None);
++                let x = "#ppt_x+(cos(-2*pi*(1-$))*-#ppt_x-sin(-2*pi*(1-$))*(1-#ppt_y))*(1-$)";
++                change("ppt_x", "0", "1", Some(x));
++                let y = "#ppt_y+(sin(-2*pi*(1-$))*-#ppt_x+cos(-2*pi*(1-$))*(1-#ppt_y))*(1-$)";
++                change("ppt_y", "0", "1", Some(y));
++            }
++        }
++        s
++    }
++
++    /// What becomes of a shape when its effect has ended: nothing, or it takes another colour on
++    /// the next click, or goes then, or goes at once.
++    fn after(&mut self, e: &Effect, effect: u32, target: &str) -> String {
++        let id = self.next;
++        let node = |relation: &str, begin: &str| {
++            format!(
++                r#"<p:cTn id="{id}" dur="1" fill="hold" display="0" masterRel="{relation}" afterEffect="1">{begin}</p:cTn><p:tgtEl>{target}</p:tgtEl>"#
++            )
++        };
++        let hide = |node: String| {
++            format!(
++                r#"<p:set><p:cBhvr override="childStyle">{node}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="hidden"/></p:to></p:set>"#
++            )
++        };
++        let what = match e.after {
++            1 => {
++                let color = match e.dim {
++                    [r, g, b, 0xFE] => format!(r#"<a:srgbClr val="{r:02X}{g:02X}{b:02X}"/>"#),
++                    [.., i] => match crate::timing::scheme(u32::from(i)) {
++                        Some(color) => color,
++                        None => return String::new(),
++                    },
++                };
++                format!(
++                    r#"<p:animClr clrSpc="rgb" dir="cw"><p:cBhvr override="childStyle">{}<p:attrNameLst><p:attrName>ppt_c</p:attrName></p:attrNameLst></p:cBhvr><p:to>{color}</p:to></p:animClr>"#,
++                    node("nextClick", "")
++                )
++            }
++            2 => hide(node("nextClick", "")),
++            3 => {
++                let end = format!(r#"<p:stCondLst><p:cond evt="end" delay="0"><p:tn val="{effect}"/></p:cond></p:stCondLst>"#);
++                hide(node("sameClick", &end))
++            }
++            _ => return String::new(),
++        };
++        self.next += 1;
++        format!("<p:subTnLst>{what}</p:subTnLst>")
++    }
++}
+diff --git a/crates/ppt/src/lib.rs b/crates/ppt/src/lib.rs
+index c6d07f7c..f1a6c525 100644
+--- a/crates/ppt/src/lib.rs
++++ b/crates/ppt/src/lib.rs
+@@ -14,6 +14,7 @@ mod cfb;
+ mod convert;
+ mod doc;
+ mod draw;
++mod effects;
+ mod geom;
+ mod meta;
+ mod ole;
+@@ -21,6 +22,7 @@ mod record;
+ mod show;
+ mod table;
+ mod text;
++mod timing;
+ 
+ use deckcraft_model::Presentation;
+ 
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index e05e5f34..f2fda518 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1580,3 +1580,99 @@ fn embedded_objects_are_kept() {
+         assert_eq!(of(&with(storage, more)), None);
+     }
+ }
++
++/// A shape's effect as PowerPoint 97 keeps it: when it plays, by what parts and what it does.
++fn old_effect(order: i16, automatic: bool, [build, effect, direction, after]: [u8; 4]) -> Vec<u8> {
++    let mut b = vec![0u8; 28];
++    b[..4].copy_from_slice(&[0x10, 0x20, 0x30, 0xFE]);
++    b[4] = if automatic { 4 } else { 0 };
++    b[12] = if automatic { 250 } else { 0 };
++    b[16..18].copy_from_slice(&order.to_le_bytes());
++    b[20..24].copy_from_slice(&[build, effect, direction, after]);
++    container(rt::ANIMATION_INFO, 0, &[atom(rt::ANIMATION_INFO_ATOM, 0, &b)])
++}
++
++fn with_effect(spid: u32, effect: &[u8], text: &[Vec<u8>]) -> Vec<u8> {
++    let mut all = vec![fsp(1, spid, 0xA00), anchor(100, 100, 2000, 400), container(rt::CLIENT_DATA, 0, &[effect.to_vec()])];
++    all.extend_from_slice(text);
++    container(rt::SP_CONTAINER, 0, &all)
++}
++
++#[test]
++fn effects_of_powerpoint_97_become_a_tree_in_their_order() {
++    let lines = text_box(4, "One\rTwo", &[]);
++    let shapes = [
++        // Second, by itself when the first is done, and it takes another colour afterwards.
++        with_effect(2049, &old_effect(2, true, [1, 10, 0, 1]), &[]),
++        // First: its text flies in paragraph by paragraph.
++        with_effect(2050, &old_effect(1, false, [2, 12, 0, 0]), &[lines]),
++        // The effect it had was taken away.
++        with_effect(2051, &old_effect(3, false, [0, 12, 0, 0]), &[]),
++    ];
++    let slide = slide_of(&shapes, &[]);
++    let timing = slide.timing.as_ref().unwrap();
++    let at = |what: &str| timing.xml.find(what).unwrap_or_else(|| panic!("no {what} in {}", timing.xml));
++    let (one, two, wipe, dim) = (at(r#"<p:pRg st="0" end="0"/>"#), at(r#"<p:pRg st="1" end="1"/>"#), at("wipe("), at("animClr"));
++    assert!(one < two && two < wipe && wipe < dim);
++    assert_eq!(timing.xml.matches("clickEffect").count(), 2);
++    assert_eq!(timing.xml.matches("afterEffect\"").count(), 1);
++    assert!(timing.xml.contains(r#"<a:srgbClr val="102030"/>"#) && !timing.xml.contains(r#"spid="2051""#));
++    let id = |spid| timing.shapes.iter().find(|s| s.0 == spid).map(|s| s.1);
++    assert_eq!(id(2049), Some(slide.shapes[0].id));
++}
++
++/// A time node: a group (0), a sequence (1) or a behaviour (3), with what it holds.
++fn node(what: u32, inside: &[Vec<u8>]) -> Vec<u8> {
++    node_of(0xF144, what, inside)
++}
++
++fn node_of(kind: u16, what: u32, inside: &[Vec<u8>]) -> Vec<u8> {
++    let atom = atom(0xF127, 0, &le32(&[0, 0, what, 0, 0, 0, 500, 0x18]));
++    container(kind, 1, &[vec![atom], inside.to_vec()].concat())
++}
++
++/// A behaviour that shows the characters `from` to `to` of a shape's text, or all of the shape.
++fn shows(spid: u32, part: Option<(u32, u32)>) -> Vec<u8> {
++    let (how, (from, to)) = (if part.is_some() { 2 } else { 0 }, part.unwrap_or_default());
++    let text = |instance: u16, s: &str| atom(0xF142, instance, &[vec![3], utf16(s), vec![0, 0]].concat());
++    let common = [
++        atom(0xF133, 0, &le32(&[4, 0, 0, 0])),
++        container(0xF13E, 1, &[text(0, "style.visibility")]),
++        container(0xF13C, 0, &[atom(0x2AFB, 0, &le32(&[how, 1, spid, from, to]))]),
++    ];
++    container(0xF131, 0, &[atom(0xF13A, 0, &le32(&[1, 1])), text(1, "visible"), container(0xF12A, 0, &common)])
++}
++
++#[test]
++fn the_time_nodes_of_a_slide_are_kept() {
++    let number = |id: u16, v: u32| atom(0xF142, id, &[&[1u8][..], &v.to_le_bytes()].concat());
++    let effect = |inside: &[Vec<u8>]| {
++        let class = container(0xF13D, 0, &[number(9, 1), number(11, 1), number(20, 1)]);
++        node(0, &[vec![class], inside.to_vec()].concat())
++    };
++    // When node 3, the first effect, ends: the subordinate node takes no number of its own.
++    let when = container(0xF125, 1, &[atom(0xF128, 0, &le32(&[2, 4, 3, 0]))]);
++    let hides = node_of(0xF145, 3, &[when.clone(), shows(2049, None)]);
++    let tree = node(
++        0,
++        &[node(
++            1,
++            &[effect(&[node(3, &[shows(2049, Some((4, 7)))]), hides]), effect(&[when, node(3, &[shows(2049, None)])]), {
++                // What it acts on was deleted.
++                effect(&[node(3, &[shows(4000, None)])])
++            }],
++        )],
++    );
++    let tag = container(rt::PROG_BINARY_TAG, 0, &[atom(rt::CSTRING, 0, &utf16("___PPT10\0")), atom(rt::BINARY_TAG_DATA, 0, &tree)]);
++    let shape = with_effect(2049, &old_effect(1, false, [1, 12, 0, 0]), &[text_box(4, "One\rTwo", &[])]);
++    let slide = container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, 0x7), drawing(None, &[shape]), container(rt::PROG_TAGS, 0, &[tag])]);
++    let p = open_streams(streams_with_document(0xE391_C05F, 1, master(), slide, None, &[], &[]));
++    let xml = &p.slides[0].timing.as_ref().unwrap().xml;
++
++    assert_eq!(xml.matches("presetID").count(), 2, "{xml}");
++    assert!(xml.contains(r#"<p:spTgt spid="2049"><p:txEl><p:pRg st="1" end="1"/></p:txEl></p:spTgt>"#), "{xml}");
++    assert!(xml.contains(r#"<p:cTn id="3" presetID"#) && xml.contains(r#"<p:cTn id="5" presetID"#), "{xml}");
++    assert_eq!(xml.matches(r#"evt="end" delay="0"><p:tn val="3"/>"#).count(), 2, "{xml}");
++    // The effect that the shape has for PowerPoint 97 doesn't play as well.
++    assert!(!xml.contains("ppt_x"), "{xml}");
++}
+diff --git a/crates/ppt/src/timing.rs b/crates/ppt/src/timing.rs
+new file mode 100644
+index 00000000..b7d399b5
+--- /dev/null
++++ b/crates/ppt/src/timing.rs
+@@ -0,0 +1,682 @@
++//! What plays on a slide, as PowerPoint 2002 and later keep it: a tree of time nodes in the
++//! slide's `___PPT10` tag ([MS-PPT] 2.8.15). A `.pptx` has the same tree as XML, so this writes
++//! that, and the slide's list of effects is read from it as from any `.pptx`.
++
++use std::collections::HashMap;
++use std::fmt::Write;
++
++use deckcraft_model::{KeptTiming, ShapeId};
++
++use crate::cfb::u32_at;
++use crate::doc::{binary_tag, cstring};
++use crate::record::{MAX_DEPTH, Rec};
++
++mod kind {
++    pub const CONDITION: u16 = 0xF125;
++    pub const NODE_ATOM: u16 = 0xF127;
++    pub const CONDITION_ATOM: u16 = 0xF128;
++    pub const MODIFIER: u16 = 0xF129;
++    pub const BEHAVIOR: u16 = 0xF12A;
++    pub const ANIMATE: u16 = 0xF12B;
++    pub const COLOR: u16 = 0xF12C;
++    pub const EFFECT: u16 = 0xF12D;
++    pub const MOTION: u16 = 0xF12E;
++    pub const ROTATION: u16 = 0xF12F;
++    pub const SCALE: u16 = 0xF130;
++    pub const SET: u16 = 0xF131;
++    pub const COMMAND: u16 = 0xF132;
++    pub const BEHAVIOR_ATOM: u16 = 0xF133;
++    /// The atom of a kind of behaviour comes this far after its container.
++    pub const ATOM: u16 = 9;
++    pub const TARGET: u16 = 0xF13C;
++    pub const PROPERTIES: u16 = 0xF13D;
++    pub const STRINGS: u16 = 0xF13E;
++    pub const VALUES: u16 = 0xF13F;
++    pub const ITERATE: u16 = 0xF140;
++    pub const SEQUENCE: u16 = 0xF141;
++    pub const VARIANT: u16 = 0xF142;
++    pub const VALUE: u16 = 0xF143;
++    pub const NODE: u16 = 0xF144;
++    pub const SUB_EFFECT: u16 = 0xF145;
++    pub const SHAPE: u16 = 0x2AFB;
++    pub const PAGE: u16 = 0x2B01;
++    pub const BUILDS: u16 = 0x2B02;
++    pub const BUILD_ATOM: u16 = 0x2B03;
++    pub const CHART_BUILD: u16 = 0x2B04;
++    pub const CHART_BUILD_ATOM: u16 = 0x2B05;
++    pub const PARA_BUILD: u16 = 0x2B08;
++    pub const PARA_BUILD_ATOM: u16 = 0x2B09;
++    pub const LEVEL: u16 = 0x2B0A;
++}
++
++/// A shape of the slide as its effects name it.
++#[derive(Clone, Debug)]
++pub struct Drawn {
++    pub id: ShapeId,
++    /// The paragraphs of its text: where each ends, in characters and with its mark, and its level.
++    pub paragraphs: Vec<(u32, u8)>,
++}
++
++/// The tree of `slide` (or of a master), whose shapes `drawn` gives by their ids in the file.
++pub fn timing(slide: &Rec, drawn: &HashMap<u32, Drawn>) -> Option<KeptTiming> {
++    let found: Vec<Rec> = binary_tag(slide, "___PPT10")?.filter(|r| matches!(r.kind, kind::NODE | kind::BUILDS)).collect();
++    let mut t = Tree { drawn, next: 1, next_sub: found.iter().map(|r| nodes(r, 0)).fold(1, u32::saturating_add), effects: 0 };
++    let mut list = String::new();
++    let mut builds = String::new();
++    for r in found {
++        match r.kind {
++            kind::NODE => list = t.node(&r, 0).unwrap_or_default(),
++            kind::BUILDS => builds = r.children().filter_map(|b| t.build(&b)).collect(),
++            _ => {}
++        }
++    }
++    if t.effects == 0 || list.is_empty() {
++        return None;
++    }
++    let mut shapes: Vec<(u32, ShapeId)> = drawn.iter().map(|(spid, d)| (*spid, d.id)).collect();
++    shapes.sort_unstable_by_key(|s| s.0);
++    Some(KeptTiming { xml: tree_xml(&list, &builds), shapes, media: vec![] })
++}
++
++/// Does `slide` have such a tree? Then its shapes may still say what plays as PowerPoint 97 reads
++/// it, but the tree is what counts, also when it is empty.
++pub fn has_tree(slide: &Rec) -> bool {
++    binary_tag(slide, "___PPT10").is_some_and(|mut tag| tag.any(|r| r.kind == kind::NODE))
++}
++
++/// A `p:timing` of a tree and the builds of its shapes.
++pub fn tree_xml(tree: &str, builds: &str) -> String {
++    let builds = if builds.is_empty() { String::new() } else { format!("<p:bldLst>{builds}</p:bldLst>") };
++    format!(
++        r#"<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:tnLst>{tree}</p:tnLst>{builds}</p:timing>"#
++    )
++}
++
++/// How many time nodes `r` holds, itself included.
++fn nodes(r: &Rec, depth: usize) -> u32 {
++    if depth > MAX_DEPTH {
++        return 0;
++    }
++    let inside = r.children().filter(|c| matches!(c.kind, kind::NODE | kind::PARA_BUILD)).map(|c| nodes(&c, depth + 1));
++    inside.fold(u32::from(r.kind == kind::NODE), u32::saturating_add)
++}
++
++struct Tree<'d> {
++    drawn: &'d HashMap<u32, Drawn>,
++    /// The id of the next time node. Conditions name nodes by their place in the file, so one that
++    /// is left out still takes its number.
++    next: u32,
++    /// The same for the subordinate nodes, which are not counted: they come after all others.
++    next_sub: u32,
++    effects: usize,
++}
++
++impl Tree<'_> {
++    /// A time node and what it holds, or `None` if that is nothing: what it acts on is gone.
++    fn node(&mut self, r: &Rec, depth: usize) -> Option<String> {
++        if depth > MAX_DEPTH {
++            return None;
++        }
++        let sub = r.kind == kind::SUB_EFFECT;
++        let next = if sub { &mut self.next_sub } else { &mut self.next };
++        let id = *next;
++        *next = next.saturating_add(1);
++        let atom = r.child(kind::NODE_ATOM)?;
++        let (mut children, mut subs) = (String::new(), String::new());
++        for c in r.children() {
++            match c.kind {
++                kind::NODE => children.extend(self.node(&c, depth + 1)),
++                kind::SUB_EFFECT => subs.extend(self.node(&c, depth + 1)),
++                _ => {}
++            }
++        }
++        let own = |flag: u32, at: usize| atom.u32(28).is_some_and(|f| f & flag != 0).then(|| atom.u32(at)).flatten();
++        let what = own(0x8, 8).unwrap_or(0);
++        let mut a = format!(r#"<p:cTn id="{id}""#);
++        let props = Properties::of(r);
++        let role = props.int(20).and_then(|v| {
++            pick(
++                &["clickEffect", "withEffect", "afterEffect", "mainSeq", "interactiveSeq", "clickPar", "withGroup", "afterGroup", "tmRoot"],
++                v.checked_sub(1)?,
++            )
++        });
++        if let Some(class) = props.int(11).and_then(|v| pick(&["entr", "exit", "emph", "path", "verb", "mediacall"], v.checked_sub(1)?)) {
++            let _ = write!(a, r#" presetID="{}" presetClass="{class}" presetSubtype="{}""#, props.int(9).unwrap_or(0), props.int(10).unwrap_or(0));
++        }
++        if let Some(v) = own(0x10, 24) {
++            let _ = match v as i32 {
++                v if v < 0 => write!(a, r#" dur="indefinite""#),
++                v => write!(a, r#" dur="{v}""#),
++            };
++        }
++        modifiers(&mut a, r);
++        if let Some(v) = own(0x2, 4) {
++            attr(&mut a, "restart", pick(&["never", "always", "whenNotActive", "never"], v));
++        }
++        if let Some(v) = own(0x1, 12) {
++            attr(&mut a, "fill", pick(&["hold", "remove", "transition", "hold", "remove"], v));
++        }
++        attr(&mut a, "tmFilter", props.text(16).as_deref());
++        attr(&mut a, "evtFilter", props.text(17).as_deref());
++        attr(&mut a, "display", props.int(2).filter(|&v| v == 1).map(|_| "0"));
++        if sub {
++            attr(&mut a, "masterRel", props.int(5).and_then(|v| pick(&["sameClick", "lastClick", "nextClick"], v)));
++        }
++        if let Some(group) = props.int(19) {
++            let _ = write!(a, r#" grpId="{group}""#);
++        }
++        attr(&mut a, "nodeType", role);
++        attr(&mut a, "afterEffect", props.int(13).filter(|&v| v != 0).map(|_| "1"));
++        attr(&mut a, "nodePh", props.int(21).filter(|&v| v != 0).map(|_| "1"));
++        a.push('>');
++        for (instance, list) in [(1, "stCondLst"), (2, "endCondLst")] {
++            a.push_str(&self.conditions(r, instance, list));
++        }
++        for c in r.children_of(kind::CONDITION).filter(|c| c.instance == 5) {
++            a.extend(self.condition(&c, "endSync"));
++        }
++        a.extend(r.child(kind::ITERATE).map(|i| iterate(&i)));
++        if !children.is_empty() {
++            let _ = write!(a, "<p:childTnLst>{children}</p:childTnLst>");
++        }
++        if !subs.is_empty() {
++            let _ = write!(a, "<p:subTnLst>{subs}</p:subTnLst>");
++        }
++        a.push_str("</p:cTn>");
++        match what {
++            // A group of nodes, at once or in turn. An effect with nothing left to do goes.
++            0 | 1 if children.is_empty() => None,
++            0 => {
++                self.effects += usize::from(props.int(11).is_some());
++                Some(format!("<p:par>{a}</p:par>"))
++            }
++            1 => {
++                let mut s = String::from("<p:seq");
++                if let Some(d) = r.child(kind::SEQUENCE) {
++                    let own = |flag: u32, at: usize| d.u32(16).is_some_and(|f| f & flag != 0).then(|| d.u32(at)).flatten();
++                    attr(&mut s, "concurrent", own(0x1, 0).and_then(|v| pick(&["0", "1"], v)));
++                    attr(&mut s, "prevAc", own(0x4, 8).and_then(|v| pick(&["none", "skipTimed"], v)));
++                    attr(&mut s, "nextAc", own(0x2, 4).and_then(|v| pick(&["none", "seek"], v)));
++                }
++                let (before, after) = (self.conditions(r, 4, "prevCondLst"), self.conditions(r, 3, "nextCondLst"));
++                Some(format!("{s}>{a}{before}{after}</p:seq>"))
++            }
++            // What plays a sound or a clip stays out: the clips themselves are not read.
++            3 => r.children().find_map(|b| self.behavior(&b, &a)),
++            _ => None,
++        }
++    }
++
++    fn conditions(&self, r: &Rec, instance: u16, list: &str) -> String {
++        let all: String = r.children_of(kind::CONDITION).filter(|c| c.instance == instance).filter_map(|c| self.condition(&c, "cond")).collect();
++        if all.is_empty() { all } else { format!("<p:{list}>{all}</p:{list}>") }
++    }
++
++    fn condition(&self, r: &Rec, name: &str) -> Option<String> {
++        let atom = r.child(kind::CONDITION_ATOM)?;
++        let mut s = format!("<p:{name}");
++        let events =
++            ["", "onBegin", "onEnd", "begin", "end", "onClick", "onDblClick", "onMouseOver", "onMouseOut", "onNext", "onPrev", "onStopAudio"];
++        attr(&mut s, "evt", atom.u32(4).and_then(|v| pick(&events, v)).filter(|e| !e.is_empty()));
++        let _ = match atom.i32(12)? {
++            -1 => write!(s, r#" delay="indefinite">"#),
++            v => write!(s, r#" delay="{v}">"#),
++        };
++        match atom.u32(0)? {
++            1 => {
++                let _ = write!(s, "<p:tgtEl>{}</p:tgtEl>", self.target(&r.child(kind::TARGET)?)?);
++            }
++            2 => {
++                let _ = write!(s, r#"<p:tn val="{}"/>"#, atom.u32(8)?);
++            }
++            3 => s.push_str(r#"<p:rtn val="all"/>"#),
++            _ => {}
++        }
++        let _ = write!(s, "</p:{name}>");
++        Some(s)
++    }
++
++    /// What a node acts on, or `None` if it isn't on the slide any more.
++    fn target(&self, r: &Rec) -> Option<String> {
++        if r.child(kind::PAGE).is_some() {
++            return Some("<p:sldTgt/>".into());
++        }
++        // (A reference of another type is to a sound.)
++        let atom = r.child(kind::SHAPE).filter(|a| a.u32(4) == Some(1))?;
++        let spid = atom.u32(8)?;
++        let shape = self.drawn.get(&spid)?;
++        let (from, to) = (atom.u32(12)?, atom.u32(16)?);
++        let part = match atom.u32(0)? {
++            0 | 3 | 4 => return Some(format!(r#"<p:spTgt spid="{spid}"/>"#)),
++            2 => shape.part(from, to)?,
++            5 => {
++                let element = pick(&["gridLegend", "series", "category", "seriesEl", "categoryEl"], from)?;
++                format!(r#"<p:oleChartEl type="{element}" lvl="{}"/>"#, to.min(1 << 20))
++            }
++            6 => "<p:bg/>".into(),
++            8 => shape.part(0, u32::MAX)?,
++            _ => return None,
++        };
++        Some(format!(r#"<p:spTgt spid="{spid}">{part}</p:spTgt>"#))
++    }
++
++    /// What the behaviour `r` does, on the time node `node`.
++    fn behavior(&self, r: &Rec, node: &str) -> Option<String> {
++        let atom = r.child(r.kind.checked_add(kind::ATOM).filter(|_| (kind::ANIMATE..=kind::COMMAND).contains(&r.kind))?)?;
++        let common = r.child(kind::BEHAVIOR)?;
++        let props = Properties::of(&common);
++        let flags = atom.u32(0).unwrap_or(0);
++        let text = |instance: u16| r.children_of(kind::VARIANT).find(|v| v.instance == instance).and_then(|v| Value::of(&v)).and_then(Value::text);
++        let float = |at: usize| atom.u32(at).map(f32::from_bits).filter(|v| v.is_finite());
++
++        let mut c = String::from("<p:cBhvr");
++        let base = common.child(kind::BEHAVIOR_ATOM)?;
++        let used = base.u32(0).unwrap_or(0);
++        if used & 1 != 0 {
++            attr(&mut c, "additive", base.u32(4).and_then(|v| pick(&["base", "sum", "repl", "mult", "none"], v)));
++        }
++        attr(&mut c, "override", props.int(6).filter(|&v| v == 1).map(|_| "childStyle"));
++        attr(&mut c, "rctx", props.text(2).as_deref());
++        let _ = write!(c, ">{node}<p:tgtEl>{}</p:tgtEl>", self.target(&common.child(kind::TARGET)?)?);
++        let names: String = common
++            .child(kind::STRINGS)
++            .filter(|_| used & 4 != 0)
++            .iter()
++            .flat_map(|l| l.children_of(kind::VARIANT))
++            .filter_map(|v| Value::of(&v)?.text())
++            .map(|n| format!("<p:attrName>{}</p:attrName>", escaped(&n)))
++            .collect();
++        if !names.is_empty() {
++            let _ = write!(c, "<p:attrNameLst>{names}</p:attrNameLst>");
++        }
++        c.push_str("</p:cBhvr>");
++
++        // By how much, from and to: a pair of numbers each, when its flag says so.
++        let pairs = |scale: f32| {
++            let mut s = String::new();
++            for (flag, name, at) in [(1, "by", 4), (2, "from", 12), (4, "to", 20)] {
++                if flags & flag != 0
++                    && let (Some(x), Some(y)) = (float(at), float(at + 4))
++                {
++                    let _ = write!(s, r#"<p:{name} x="{}" y="{}"/>"#, scaled(x, scale), scaled(y, scale));
++                }
++            }
++            s
++        };
++        Some(match r.kind {
++            kind::SET => format!("<p:set>{c}<p:to>{}</p:to></p:set>", Value::Text(text(1)?).xml()),
++            kind::EFFECT => {
++                let mut s = String::from("<p:animEffect");
++                attr(&mut s, "transition", atom.u32(4).filter(|_| flags & 1 != 0).and_then(|v| pick(&["in", "out"], v)));
++                attr(&mut s, "filter", text(1).as_deref());
++                attr(&mut s, "prLst", props.text(1).as_deref());
++                format!("{s}>{c}</p:animEffect>")
++            }
++            kind::ANIMATE => {
++                let mode = atom.u32(0).and_then(|v| pick(&["discrete", "lin", "fmla"], v));
++                let flags = atom.u32(4).unwrap_or(0);
++                let values = r.child(kind::VALUES).filter(|_| flags & 0x10 != 0);
++                let mut s = String::from("<p:anim");
++                if values.is_none() {
++                    for (flag, name, instance) in [(1, "by", 1), (2, "from", 2), (4, "to", 3)] {
++                        attr(&mut s, name, text(instance).filter(|_| flags & flag != 0).as_deref());
++                    }
++                }
++                attr(&mut s, "calcmode", mode.filter(|_| flags & 8 != 0));
++                attr(&mut s, "valueType", atom.u32(8).filter(|_| flags & 0x20 != 0).and_then(|v| pick(&["str", "num", "clr"], v)));
++                let _ = write!(s, ">{c}");
++                if let Some(list) = values {
++                    let _ = write!(s, "<p:tavLst>{}</p:tavLst>", key_points(&list));
++                }
++                s + "</p:anim>"
++            }
++            kind::COLOR => {
++                let mut s = String::from("<p:animClr");
++                attr(&mut s, "clrSpc", props.int(4).and_then(|v| pick(&["rgb", "hsl"], v)));
++                attr(&mut s, "dir", props.int(5).and_then(|v| pick(&["cw", "ccw"], v)));
++                let _ = write!(s, ">{c}");
++                if flags & 1 != 0
++                    && let Some(by) = offset_color(&atom)
++                {
++                    let _ = write!(s, "<p:by>{by}</p:by>");
++                }
++                for (flag, name, at) in [(2, "from", 20), (4, "to", 36)] {
++                    if flags & flag != 0
++                        && let Some(color) = color(&atom, at)
++                    {
++                        let _ = write!(s, "<p:{name}>{color}</p:{name}>");
++                    }
++                }
++                s + "</p:animClr>"
++            }
++            kind::MOTION => {
++                let mut s = String::from("<p:animMotion");
++                let origin = atom.u32(28).filter(|_| flags & 8 != 0).unwrap_or(2);
++                attr(&mut s, "origin", pick(&["parent", "parent", "layout"], origin));
++                attr(&mut s, "path", text(1).filter(|_| flags & 0x10 != 0).as_deref());
++                attr(&mut s, "pathEditMode", props.int(3).map(|v| if v != 0 { "relative" } else { "fixed" }));
++                if let Some(v) = props.float(7) {
++                    let _ = write!(s, r#" rAng="{}""#, scaled(v, 60_000.0));
++                }
++                attr(&mut s, "ptsTypes", props.text(10).as_deref());
++                let _ = write!(s, ">{c}{}", pairs(1000.0));
++                if let (Some(x), Some(y)) = (props.float(8), props.float(9)) {
++                    let _ = write!(s, r#"<p:rCtr x="{}" y="{}"/>"#, scaled(x, 100_000.0), scaled(y, 100_000.0));
++                }
++                s + "</p:animMotion>"
++            }
++            kind::ROTATION => {
++                let mut s = String::from("<p:animRot");
++                for (flag, name, at) in [(1, "by", 4), (2, "from", 8), (4, "to", 12)] {
++                    if let Some(v) = float(at).filter(|_| flags & flag != 0) {
++                        let _ = write!(s, r#" {name}="{}""#, scaled(v, 60_000.0));
++                    }
++                }
++                format!("{s}>{c}</p:animRot>")
++            }
++            kind::SCALE => {
++                let whole = if flags & 8 != 0 && atom.u8(28) == Some(0) { r#" zoomContents="0""# } else { "" };
++                format!("<p:animScale{whole}>{c}{}</p:animScale>", pairs(1000.0))
++            }
++            kind::COMMAND => {
++                let what = atom.u32(4).filter(|_| flags & 1 != 0).unwrap_or(1);
++                // Playing a clip: the clips themselves are not read.
++                if what == 1 {
++                    return None;
++                }
++                let mut s = String::from("<p:cmd");
++                attr(&mut s, "type", pick(&["evt", "call", "verb"], what));
++                attr(&mut s, "cmd", text(1).filter(|_| flags & 2 != 0).as_deref());
++                format!("{s}>{c}</p:cmd>")
++            }
++            _ => return None,
++        })
++    }
++
++    /// How the text or the chart of a shape comes in, part by part.
++    fn build(&mut self, r: &Rec) -> Option<String> {
++        let atom = r.child(kind::BUILD_ATOM)?;
++        let (group, spid) = (atom.u32(4)?, atom.u32(8)?);
++        self.drawn.get(&spid)?;
++        let mut s = format!(r#" spid="{spid}" grpId="{group}""#);
++        match r.kind {
++            kind::PARA_BUILD => {
++                let b = r.child(kind::PARA_BUILD_ATOM)?;
++                let how = pick(&["allAtOnce", "p", "cust", "whole"], b.u32(0)?)?;
++                attr(&mut s, "build", Some(how).filter(|h| *h != "whole"));
++                let level = b.u32(4).filter(|l| how == "p" && (2..=9).contains(l)).map(|l| l.to_string());
++                attr(&mut s, "bldLvl", level.as_deref());
++                for (name, at) in [("animBg", 8), ("rev", 9)] {
++                    attr(&mut s, name, b.u8(at).filter(|&v| v != 0).map(|_| "1"));
++                }
++                attr(&mut s, "uiExpand", atom.u8(13).filter(|&v| v != 0).map(|_| "1"));
++                if b.u8(11).is_some_and(|v| v != 0) {
++                    let _ = write!(s, r#" advAuto="{}""#, b.u32(12).unwrap_or(0));
++                }
++                // A master says how each level of its text comes in.
++                let mut levels = String::new();
++                let mut level = 0;
++                for c in r.children() {
++                    match c.kind {
++                        kind::LEVEL => level = c.u32(0).unwrap_or(0),
++                        kind::NODE => {
++                            if let Some(node) = self.node(&c, 0) {
++                                let _ = write!(levels, r#"<p:tmpl lvl="{}"><p:tnLst>{node}</p:tnLst></p:tmpl>"#, level.min(9));
++                            }
++                        }
++                        _ => {}
++                    }
++                }
++                Some(if levels.is_empty() { format!("<p:bldP{s}/>") } else { format!("<p:bldP{s}><p:tmplLst>{levels}</p:tmplLst></p:bldP>") })
++            }
++            kind::CHART_BUILD => {
++                let b = r.child(kind::CHART_BUILD_ATOM)?;
++                let how = pick(&["allAtOnce", "series", "category", "seriesEl", "categoryEl"], b.u32(0)?)?;
++                attr(&mut s, "bld", Some(how).filter(|h| *h != "allAtOnce"));
++                attr(&mut s, "animBg", b.u8(4).filter(|&v| v == 0).map(|_| "0"));
++                Some(format!("<p:bldOleChart{s}/>"))
++            }
++            _ => None,
++        }
++    }
++}
++
++/// How often, how fast and how evenly a node plays.
++fn modifiers(a: &mut String, r: &Rec) {
++    for m in r.children_of(kind::MODIFIER) {
++        let Some((what, v)) = m.u32(0).zip(m.u32(4).map(f32::from_bits)).filter(|(_, v)| !v.is_nan()) else { continue };
++        let _ = match what {
++            // "Until the next click" is the largest number there is.
++            0 if v >= 1e9 => write!(a, r#" repeatCount="indefinite""#),
++            0 if v > 0.0 => write!(a, r#" repeatCount="{}""#, scaled(v, 1000.0)),
++            1 if v >= 1e9 => write!(a, r#" repeatDur="indefinite""#),
++            1 if v > 0.0 => write!(a, r#" repeatDur="{}""#, scaled(v, 1.0)),
++            2 if v != 0.0 => write!(a, r#" spd="{}""#, scaled(v, 100_000.0)),
++            3 if (0.0..=1.0).contains(&v) => write!(a, r#" accel="{}""#, scaled(v, 100_000.0)),
++            4 if (0.0..=1.0).contains(&v) => write!(a, r#" decel="{}""#, scaled(v, 100_000.0)),
++            5 if v != 0.0 => write!(a, r#" autoRev="1""#),
++            _ => Ok(()),
++        };
++    }
++}
++
++/// The letters or words an effect takes one after another.
++fn iterate(i: &Rec) -> String {
++    let own = |flag: u32, at: usize, or: u32| if i.u32(16).is_some_and(|f| f & flag != 0) { i.u32(at).unwrap_or(or) } else { or };
++    let by = pick(&["el", "wd", "lt"], own(0x2, 4, 0)).unwrap_or("el");
++    let back = if own(0x1, 8, 1) == 0 { r#" backwards="1""# } else { "" };
++    let every = own(0x4, 0, 0);
++    let gap =
++        if own(0x8, 12, 0) == 1 { format!(r#"<p:tmPct val="{}"/>"#, every.min(1_000_000) * 100) } else { format!(r#"<p:tmAbs val="{every}"/>"#) };
++    format!(r#"<p:iterate type="{by}"{back}>{gap}</p:iterate>"#)
++}
++
++impl Drawn {
++    /// Has it any text to bring in by parts?
++    pub fn has_text(&self) -> bool {
++        self.paragraphs.last().is_some_and(|p| p.0 > 1)
++    }
++
++    /// The paragraphs that come in together, when those down to `level` (the first is 1) come in
++    /// one by one and deeper ones come with the one they are under. Empty ones don't count.
++    pub fn steps(&self, level: u8) -> Vec<Vec<String>> {
++        let mut steps: Vec<Vec<String>> = vec![];
++        let mut from = 0;
++        for (i, &(end, depth)) in self.paragraphs.iter().enumerate() {
++            let empty = end.saturating_sub(from) <= 1;
++            from = end;
++            if empty {
++                continue;
++            }
++            let part = format!(r#"<p:txEl><p:pRg st="{i}" end="{i}"/></p:txEl>"#);
++            match steps.last_mut() {
++                Some(step) if depth >= level => step.push(part),
++                _ => steps.push(vec![part]),
++            }
++        }
++        steps
++    }
++
++    /// The characters `from` to `to` of its text: paragraphs when they are whole.
++    fn part(&self, from: u32, to: u32) -> Option<String> {
++        let last = self.paragraphs.last()?.0;
++        // The mark that ends a paragraph may or may not be counted.
++        let to = if to >= last.saturating_sub(1) { last } else { to };
++        if from >= to {
++            return None;
++        }
++        let first = if from == 0 { Some(0) } else { self.paragraphs.iter().position(|p| p.0 == from).map(|i| i + 1) };
++        let end = self.paragraphs.iter().position(|p| p.0 == to || p.0 == to + 1);
++        let part = match (first, end) {
++            (Some(st), Some(end)) if st <= end => format!(r#"<p:pRg st="{st}" end="{end}"/>"#),
++            _ => format!(r#"<p:charRg st="{from}" end="{to}"/>"#),
++        };
++        Some(format!("<p:txEl>{part}</p:txEl>"))
++    }
++}
++
++/// The values of an effect over its time (`TimeAnimationValueListEntry`).
++fn key_points(list: &Rec) -> String {
++    let mut out = String::new();
++    let mut entry: Option<(i32, Option<Value>, Option<String>)> = None;
++    let mut flush = |e: Option<(i32, Option<Value>, Option<String>)>| {
++        let Some((time, value, formula)) = e else { return };
++        let _ = match time {
++            t if t < 0 => write!(out, r#"<p:tav tm="indefinite""#),
++            t => write!(out, r#"<p:tav tm="{}""#, t.min(1000) * 100),
++        };
++        attr(&mut out, "fmla", formula.filter(|f| !f.is_empty()).as_deref());
++        match value {
++            Some(v) => {
++                let _ = write!(out, "><p:val>{}</p:val></p:tav>", v.xml());
++            }
++            None => out.push_str("/>"),
++        }
++    };
++    for r in list.children() {
++        match (r.kind, &mut entry) {
++            (kind::VALUE, e) => flush(e.replace((r.i32(0).unwrap_or(0), None, None))),
++            (kind::VARIANT, Some(e)) if r.instance == 0 => e.1 = Value::of(&r),
++            (kind::VARIANT, Some(e)) if r.instance == 1 => e.2 = Value::of(&r).and_then(Value::text),
++            _ => {}
++        }
++    }
++    flush(entry.take());
++    out
++}
++
++/// A colour of a colour effect (`TimeAnimateColor`) at `at`.
++fn color(atom: &Rec, at: usize) -> Option<String> {
++    let part = |i: usize| atom.u32(at + 4 * i);
++    match part(0)? {
++        0 => Some(format!(r#"<a:srgbClr val="{:02X}{:02X}{:02X}"/>"#, part(1)?.min(255), part(2)?.min(255), part(3)?.min(255))),
++        2 => scheme(part(1)?),
++        _ => None,
++    }
++}
++
++/// How far a colour effect moves each part of the colour (`TimeAnimateColorBy`).
++fn offset_color(atom: &Rec) -> Option<String> {
++    let part = |i: usize| atom.i32(4 + 4 * i).map(|v| i64::from(v.clamp(-360, 360)));
++    let thousandths = |v: i64| v * 100_000 / 255;
++    match part(0)? {
++        0 => Some(format!(r#"<p:rgb r="{}" g="{}" b="{}"/>"#, thousandths(part(1)?), thousandths(part(2)?), thousandths(part(3)?))),
++        1 => Some(format!(r#"<p:hsl h="{}" s="{}" l="{}"/>"#, part(1)? * 21_600_000 / 255, thousandths(part(2)?), thousandths(part(3)?))),
++        _ => None,
++    }
++}
++
++/// A colour by its place in the scheme.
++pub fn scheme(index: u32) -> Option<String> {
++    let name = pick(&["bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "hlink", "folHlink"], index)?;
++    Some(format!(r#"<a:schemeClr val="{name}"/>"#))
++}
++
++/// A value of any type (`TimeVariant`).
++enum Value {
++    Bool(bool),
++    Int(i32),
++    Float(f32),
++    Text(String),
++}
++
++impl Value {
++    fn of(r: &Rec) -> Option<Value> {
++        let (kind, rest) = r.data.split_first()?;
++        match kind {
++            0 => Some(Value::Bool(*rest.first()? != 0)),
++            1 => u32_at(rest, 0).map(|v| Value::Int(v as i32)),
++            2 => u32_at(rest, 0).map(f32::from_bits).filter(|v| v.is_finite()).map(Value::Float),
++            3 => Some(Value::Text(cstring(rest))),
++            _ => None,
++        }
++    }
++
++    fn text(self) -> Option<String> {
++        match self {
++            Value::Text(t) => Some(t),
++            _ => None,
++        }
++    }
++
++    fn xml(&self) -> String {
++        match self {
++            Value::Bool(v) => format!(r#"<p:boolVal val="{}"/>"#, u8::from(*v)),
++            Value::Int(v) => format!(r#"<p:intVal val="{v}"/>"#),
++            Value::Float(v) => format!(r#"<p:fltVal val="{v}"/>"#),
++            // A colour is written "#3366cc [5]", with its place in the scheme.
++            Value::Text(t) if t.starts_with('#') && t.ends_with(']') => {
++                let place = t.rsplit_once('[').and_then(|(_, p)| p.trim_end_matches(']').trim().parse().ok());
++                match place.and_then(scheme) {
++                    Some(color) => format!("<p:clrVal>{color}</p:clrVal>"),
++                    None => format!(r#"<p:strVal val="{}"/>"#, escaped(t)),
++                }
++            }
++            Value::Text(t) => format!(r#"<p:strVal val="{}"/>"#, escaped(t)),
++        }
++    }
++}
++
++/// The `TimePropertyList` of a node or a behaviour.
++struct Properties(Vec<(u16, Value)>);
++
++impl Properties {
++    fn of(r: &Rec) -> Properties {
++        let list = r.child(kind::PROPERTIES);
++        Properties(list.iter().flat_map(|l| l.children_of(kind::VARIANT)).filter_map(|v| Some((v.instance, Value::of(&v)?))).collect())
++    }
++
++    fn get(&self, id: u16) -> Option<&Value> {
++        self.0.iter().find(|p| p.0 == id).map(|p| &p.1)
++    }
++
++    fn int(&self, id: u16) -> Option<u32> {
++        match self.get(id)? {
++            Value::Int(v) => u32::try_from(*v).ok(),
++            Value::Bool(v) => Some(u32::from(*v)),
++            _ => None,
++        }
++    }
++
++    fn float(&self, id: u16) -> Option<f32> {
++        match self.get(id)? {
++            Value::Float(v) => Some(*v),
++            _ => None,
++        }
++    }
++
++    fn text(&self, id: u16) -> Option<String> {
++        match self.get(id)? {
++            Value::Text(t) if !t.is_empty() => Some(t.clone()),
++            _ => None,
++        }
++    }
++}
++
++fn pick<'n>(names: &[&'n str], value: u32) -> Option<&'n str> {
++    names.get(value as usize).copied()
++}
++
++fn scaled(v: f32, by: f32) -> i32 {
++    (f64::from(v) * f64::from(by)).round() as i32
++}
++
++pub fn attr(out: &mut String, name: &str, value: Option<&str>) {
++    if let Some(v) = value {
++        let _ = write!(out, r#" {name}="{}""#, escaped(v));
++    }
++}
++
++fn escaped(text: &str) -> String {
++    let mut out = String::with_capacity(text.len());
++    for c in text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{FFFE}' | '\u{FFFF}')) {
++        match c {
++            '&' => out.push_str("&amp;"),
++            '<' => out.push_str("&lt;"),
++            '>' => out.push_str("&gt;"),
++            '"' => out.push_str("&quot;"),
++            c => out.push(c),
++        }
++    }
++    out
++}
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index eb2c7653..bd2a551a 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -2032,6 +2032,11 @@ fn timing_to(t: &deckcraft_model::KeptTiming) -> craft_pptx::KeptTiming {
+     }
+ }
+ 
++pub fn animations(t: &deckcraft_model::KeptTiming, shapes: &[deckcraft_model::Shape]) -> Vec<dm_anim::Animation> {
++    let shapes: Vec<_> = shapes.iter().map(shape_to).collect();
++    craft_pptx::animations(&timing_to(t), &shapes).into_iter().map(animation_from).collect()
++}
++
+ fn timing_from(t: craft_pptx::KeptTiming) -> deckcraft_model::KeptTiming {
+     deckcraft_model::KeptTiming {
+         xml: t.xml,
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+index 3f759f90..6e1b7f48 100644
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -682,6 +682,11 @@ fn fold_slide_paragraph_builds(slide: &mut deckcraft_model::Slide, info: &SlideT
+     slide.animations = folded;
+ }
+ 
++/// What `timing` plays on `shapes`, as a `.pptx` with that tree is read: for what was made elsewhere.
++pub fn animations(timing: &deckcraft_model::KeptTiming, shapes: &[Shape]) -> Vec<deckcraft_model::Animation> {
++    convert::animations(timing, shapes)
++}
++
+ /// Read a `.pptx` / `.potx` / `.ppsx` package.
+ pub fn import(bytes: &[u8]) -> Result<Presentation, PptxError> {
+     preflight_slides(bytes)?;
+-- 
+2.43.0
+
