@@ -384,13 +384,17 @@ impl Day {
             let (a, b) = (a.clone(), b.clone());
             let kept = (a.clone(), b.clone());
             let points = gio::spawn_blocking(move || {
-                sessions::different(
-                    &drawing::thumbnail(&a, i, 240.0),
-                    &drawing::thumbnail(&b, i, 240.0),
-                )
+                let at = |width| {
+                    sessions::different(
+                        &drawing::thumbnail(&a, i, width),
+                        &drawing::thumbnail(&b, i, width),
+                    )
+                };
+                // En pequeño cambia mucho una imagen que cae en otra fracción de punto: decide la
+                // grande, y solo se dibuja si hace falta.
+                if at(240.0) > 12 { at(960.0) } else { 0 }
             });
             if let Ok(points) = points.await
-                // Menos es una imagen que cae en otra fracción de punto.
                 && points > 60
             {
                 let name = format!("dibujo-{}", ms());
