@@ -1,0 +1,66 @@
+commit ff3e88bcff8c9a0fb53f8b0332772ca93c905c65
+Author: Claude <noreply@anthropic.com>
+Date:   Fri Jan 1 17:18:27 2027 +0000
+
+    Fonts: don't draw a missing character with the system's last-resort font
+    
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/crates/fonts/src/fontdb.rs b/crates/fonts/src/fontdb.rs
+index a720941d..b1416f80 100644
+--- a/crates/fonts/src/fontdb.rs
++++ b/crates/fonts/src/fontdb.rs
+@@ -562,6 +562,14 @@ const SYSTEM_FALLBACKS: &[&str] = &[
+     "Noto Color Emoji",
+ ];
+ 
++/// The font macOS has for characters no other font draws (`LastResort.otf`, and Unicode's own): it
++/// maps them all, to a box for their block.
++#[cfg(not(target_arch = "wasm32"))]
++fn is_last_resort(family: &str) -> bool {
++    let name = family.trim_start_matches('.').replace(' ', "");
++    name.get(..10).is_some_and(|start| start.eq_ignore_ascii_case("LastResort"))
++}
++
+ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+ const OUTLINE_CACHE_MAX: usize = 50_000;
+ /// Most path elements one glyph outline may expand to. Composite and `VARC` glyphs can draw a
+@@ -1465,7 +1473,7 @@ impl FontDb {
+         // a collection or variable font's data instead of reading it once per named instance.
+         let mut previous_bytes = None;
+         for info in candidates {
+-            if info.file_bytes.is_some_and(|size| size > max_bytes) {
++            if info.file_bytes.is_some_and(|size| size > max_bytes) || is_last_resort(&info.family) {
+                 continue;
+             }
+             let Ok(data) = self.catalog.load(info) else { continue };
+diff --git a/crates/fonts/src/tests.rs b/crates/fonts/src/tests.rs
+index 9566855c..d51e92e6 100644
+--- a/crates/fonts/src/tests.rs
++++ b/crates/fonts/src/tests.rs
+@@ -83,6 +83,25 @@ fn filtered_fallback_loads_an_eligible_system_face_and_does_not_cache_policy_mis
+     assert!(accepted.covers('A'));
+ }
+ 
++/// It says it has every character, and draws a box for each.
++#[cfg(not(target_arch = "wasm32"))]
++#[test]
++fn the_last_resort_font_of_the_system_is_not_a_fallback() {
++    let utf16 = |name: &str| name.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<_>>();
++    let (old, new) = (utf16("DeckCraft Legacy"), utf16(".LastResort Font"));
++    let mut font = include_bytes!("../tests/fixtures/legacy-regular.ttf").to_vec();
++    while let Some(at) = font.windows(old.len()).position(|name| name == old) {
++        font[at..at + old.len()].copy_from_slice(&new);
++    }
++    let dir = std::env::temp_dir().join(format!("deckcraft-last-resort-{}", std::process::id()));
++    std::fs::create_dir_all(&dir).unwrap();
++    std::fs::write(dir.join("LastResort.ttf"), font).unwrap();
++    let db = FontDb::with_font_dirs(vec![dir.clone()]);
++    assert!(db.families().iter().any(|f| f == ".LastResort Font"));
++    assert!(db.fallback_for_filtered('A', u32::MAX, |f| f.family == ".LastResort Font").is_none());
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
+ #[test]
+ fn concurrent_lookups_all_find_an_installed_family() {
+     // Threads resolving an installed family nobody had loaded yet used to fall back to
