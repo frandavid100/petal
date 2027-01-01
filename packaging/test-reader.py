@@ -197,6 +197,11 @@ try:
     ]:
         hear(keys, f"{spanish_name}: sí", f"{english}: on")
         hear(keys, f"{spanish_name}: no", f"{english}: off")
+    # Al final de la palabra, es para lo que se escriba a continuación.
+    key("End")
+    hear("ctrl+b", "Negrita: sí", "Bold: on")
+    write("a")
+    hear("ctrl+b", "Negrita: no", "Bold: off")
     key("ctrl+a", "BackSpace")
     read("al editar, vacío", "")
     # Sin nada elegido, es lo que tendrá lo que se escriba.
