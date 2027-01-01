@@ -29,6 +29,8 @@ struct Row {
     picture: gtk::Picture,
     number: gtk::Label,
     drawn: RefCell<Option<Drawn>>,
+    /// Con qué se puso al día: la diapositiva, su sitio y su alto.
+    shown: RefCell<Option<(Arc<Slide>, usize, i32)>>,
 }
 
 pub struct Sidebar {
@@ -134,17 +136,27 @@ impl Sidebar {
             self.rows.replace(rows);
         }
         let ratio = doc.slide_size.height / doc.slide_size.width.max(1.0);
+        let height = (WIDTH * ratio) as i32;
         for (i, (row, slide)) in self.rows.borrow().iter().zip(&doc.slides).enumerate() {
+            // Con cada letra cambia una sola: repasar todas costaba más que dibujarla.
+            let same = |s: &(Arc<Slide>, usize, i32)| {
+                Arc::ptr_eq(&s.0, slide) && (s.1, s.2) == (i, height)
+            };
+            if row.shown.borrow().as_ref().is_some_and(same) {
+                continue;
+            }
+            row.shown.replace(Some((slide.clone(), i, height)));
             row.number.set_label(&(i + 1).to_string());
-            row.picture
-                .set_size_request(WIDTH as i32, (WIDTH * ratio) as i32);
+            row.picture.set_size_request(WIDTH as i32, height);
             row.picture
                 .set_opacity(if slide.hidden { 0.35 } else { 1.0 });
-            row.row.set_tooltip_text(
-                slide
-                    .hidden
-                    .then_some(t!("Hidden: skipped when presenting")),
-            );
+            let tip = slide
+                .hidden
+                .then_some(t!("Hidden: skipped when presenting"));
+            // Ponerlo pregunta a la pantalla dónde está el puntero, aunque sea el mismo.
+            if row.row.tooltip_text().as_deref() != tip {
+                row.row.set_tooltip_text(tip);
+            }
             let number = (i + 1).to_string();
             let mut name = t!("Slide {number}").replace("{number}", &number);
             let title = slide.title();
@@ -367,6 +379,7 @@ impl Sidebar {
             picture,
             number,
             drawn: RefCell::new(None),
+            shown: RefCell::new(None),
         })
     }
 }

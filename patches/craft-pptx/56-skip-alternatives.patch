@@ -1,0 +1,22 @@
+diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
+index 7d048ff..a945c39 100644
+--- a/crates/pptx/src/read.rs
++++ b/crates/pptx/src/read.rs
+@@ -389,8 +389,17 @@ fn kept_parts(pkg: &Package, pres_path: &str) -> Vec<crate::KeptPart> {
+     out
+ }
+ 
++/// False when no `AlternateContent` is written in `xml`. Two-byte text is not looked into.
++fn may_have_alternatives(xml: &[u8]) -> bool {
++    xml.iter().take(4).any(|b| matches!(b, 0 | 0xFE | 0xFF)) || xml.windows(16).any(|w| w == b"AlternateContent")
++}
++
+ fn load(pkg: &Package, name: &str) -> Option<Doc> {
+     let mut d = pkg.xml(name)?;
++    // Most parts have no alternatives to choose from.
++    if pkg.get(name).is_some_and(|b| !may_have_alternatives(b)) {
++        return Some(d);
++    }
+     let rels = pkg.rels(name);
+     note_equation_pictures(&mut d.root, 0);
+     note_pdf_copies(&mut d.root, 0);
