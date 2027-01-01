@@ -794,6 +794,13 @@ pub struct Slide {
     pub raw_ext: Option<String>,
 }
 
+/// The effects that `timing` plays on `shapes`, as a slide with that tree would have them: for a
+/// tree made elsewhere, such as one read from an older format.
+pub fn animations(timing: &KeptTiming, shapes: &[Shape]) -> Vec<Animation> {
+    let Ok(doc) = package::parse(timing.xml.as_bytes()) else { return vec![] };
+    read::listed(timing, &doc.root, shapes)
+}
+
 /// A slide's `p:timing` as the file has it. The animation list is a summary of it: effects without a
 /// name of their own, sounds, text by letters, chart builds and media nodes are only here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

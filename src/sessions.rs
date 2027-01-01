@@ -36,29 +36,29 @@ use crate::{
 const EDITS: usize = 20;
 
 /// Números al azar que se pueden repetir (xorshift64*).
-struct Dice(u64);
+pub struct Dice(pub u64);
 
 impl Dice {
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
         (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as usize % n.max(1)
     }
-    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+    pub fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
         &from[self.below(from.len())]
     }
 }
 
-fn doc(uid: u64) -> Arc<Presentation> {
+pub fn doc(uid: u64) -> Arc<Presentation> {
     engine::read(uid, |d| d.doc.clone()).unwrap()
 }
 
 /// Lo que se puede elegir en la diapositiva: su número, si tiene texto y si es una tabla.
 /// Su número, si lleva texto y, en las tablas, sus filas y columnas.
-type Object = (u32, bool, Option<(usize, usize)>);
+pub type Object = (u32, bool, Option<(usize, usize)>);
 
-fn objects(uid: u64) -> Vec<Object> {
+pub fn objects(uid: u64) -> Vec<Object> {
     engine::read(uid, |d| {
         let each = d.shapes().iter().map(|s| {
             let table = match &s.kind {
@@ -170,7 +170,7 @@ fn own_edit(uid: u64, dice: &mut Dice) -> Option<String> {
 }
 
 /// Un cambio como los de la interfaz. Nada si aquí no se puede.
-fn edit(uid: u64, dice: &mut Dice) -> Option<String> {
+pub fn edit(uid: u64, dice: &mut Dice) -> Option<String> {
     let slides = doc(uid).slides.len();
     if slides > 0 && dice.below(4) == 0 {
         return own_edit(uid, dice);
@@ -365,27 +365,35 @@ fn edit(uid: u64, dice: &mut Dice) -> Option<String> {
 }
 
 /// Todo lo escrito, diapositiva por diapositiva, con las notas y los comentarios.
-fn words(doc: &Presentation) -> Vec<String> {
+pub fn words(doc: &Presentation) -> Vec<String> {
     let of = |slide: &Arc<deckcraft_engine::model::Slide>| {
         let mut all = vec![];
         walk(&slide.shapes, &mut |shape, _| {
-            // Un número o una fecha se escriben al guardar con su valor de ese momento.
-            let mut body = shape.text.clone();
-            let runs = body.iter_mut().flat_map(|b| &mut b.paragraphs);
-            for run in runs.flat_map(|p| &mut p.runs) {
-                if let RunKind::Field { field } = &run.kind {
-                    run.text = field.clone();
-                }
-            }
             // Una imagen puede tener un texto vacío, que no se guarda ni se ve.
-            if let Some(text) = body.as_ref().map(|t| t.text()).filter(|t| !t.is_empty()) {
-                all.push(text);
+            if let Some(text) = &shape.text
+                && !text.is_empty()
+            {
+                // Un número de diapositiva o una fecha se escriben al guardar como son entonces.
+                let mut text = text.clone();
+                for paragraph in &mut text.paragraphs {
+                    let field = |kind: &RunKind| matches!(kind, RunKind::Field { .. });
+                    paragraph.runs.retain(|run| !field(&run.kind));
+                }
+                all.push(text.text());
             }
             if let ShapeKind::Table(table) = &shape.kind {
                 all.push(format!("{} x {}", table.rows.len(), table.cols.len()));
+                let cells = table.rows.iter().flat_map(|row| &row.cells);
+                all.extend(cells.map(|cell| cell.text.text()).filter(|t| !t.is_empty()));
             }
         });
-        all.push(slide.notes_text());
+        // Unas notas con solo líneas vacías se guardan sin ellas.
+        let notes = slide.notes_text();
+        all.push(if notes.trim().is_empty() {
+            String::new()
+        } else {
+            notes
+        });
         all.extend(slide.comments.iter().map(|c| c.text.clone()));
         all.push(format!("{} animaciones", slide.animations.len()));
         all.join("|")
@@ -394,7 +402,7 @@ fn words(doc: &Presentation) -> Vec<String> {
 }
 
 /// Cuántos puntos se ven distintos, sin contar los que solo se han corrido uno.
-fn different(a: &Image, b: &Image) -> usize {
+pub fn different(a: &Image, b: &Image) -> usize {
     if (a.width, a.height) != (b.width, b.height) {
         return usize::MAX;
     }

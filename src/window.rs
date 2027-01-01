@@ -665,6 +665,18 @@ impl Window {
             .flatten()
             .map(PathBuf::from)
             .filter(|path| files::is_writable(path));
+        // Un formato que Petal no escribe va a otro archivo: se dice qué no llegará a él.
+        let elsewhere = original.as_ref().filter(|path| !files::is_writable(path));
+        if elsewhere.is_some() && !choose {
+            let lost = tab.lost().await;
+            if !lost.is_empty() {
+                let reason = losses::reason();
+                match dialogs::ask_losses(&self.window, reason, &lost, false).await {
+                    Losses::Cancel => return Some(false),
+                    Losses::Copy | Losses::Overwrite => {}
+                }
+            }
+        }
         let mut choose = choose || current.is_none();
         if original.is_some() && !choose {
             let lost = tab.lost().await;
@@ -684,6 +696,8 @@ impl Window {
                 Losses::Overwrite => {}
             }
         }
+        // Preparar lo que se va a escribir puede tardar: si entretanto cambia, se pregunta otra vez.
+        let before = current.as_deref().filter(|_| !choose).map(Stamp::of);
         let path = match current.clone() {
             Some(path) if !choose => path,
             _ => {
@@ -721,13 +735,16 @@ impl Window {
         }
         let password = tab.password.borrow().clone();
         let saving = tab.watch.saving();
-        let saved = files::save(tab.uid.get(), path.clone(), password.clone()).await;
-        if saved.is_ok() {
+        #[cfg(unix)]
+        crate::recovery::before_writing(tab, &path).await;
+        let saved = files::save(tab.uid.get(), path.clone(), password.clone(), before).await;
+        if saved == Ok(true) {
             tab.watch.follow(Some((&path, Stamp::of(&path))));
         }
         drop(saving);
         match saved {
-            Ok(()) => {
+            Ok(false) => Box::pin(self.try_save(tab, choose)).await,
+            Ok(true) => {
                 // Mientras se guardaba se ha podido cambiar: eso queda por guardar.
                 tab.file_password.replace(password);
                 tab.set_original(None);
@@ -840,6 +857,10 @@ fn shortcuts(window: &adw::ApplicationWindow) {
     ];
     let show = [
         (t!("New Slide"), "<Control>m"),
+        (
+            t!("Move the Slide Selected in the Sidebar"),
+            "<Alt>Up <Alt>Down",
+        ),
         (t!("Present"), "F5"),
         (t!("Present from This Slide"), "<Shift>F5"),
         (t!("Black Screen While Presenting"), "b"),

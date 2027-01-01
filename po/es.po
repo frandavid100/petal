@@ -798,6 +798,9 @@ msgstr "El texto del enlace no dice adónde lleva"
 msgid "The reading order may not match the slide"
 msgstr "El orden de lectura puede no coincidir con el de la diapositiva"
 
+msgid "The recovery copy can’t be written. Save your changes as soon as you can."
+msgstr "No se puede guardar la copia de recuperación. Guarda los cambios cuanto antes."
+
 msgid "The recovery copy is damaged."
 msgstr "La copia de recuperación está dañada."
 
@@ -1209,6 +1212,15 @@ msgstr "Macros"
 msgid "Digital signature"
 msgstr "Firma digital"
 
+msgid "Automatic slide timings"
+msgstr "Paso automático de las diapositivas"
+
+msgid "Lines attached to other objects"
+msgstr "Líneas enganchadas a otros objetos"
+
+msgid "Title and author"
+msgstr "Título y autor"
+
 msgid "Details of some objects"
 msgstr "Detalles de algunos objetos"
 
@@ -1460,3 +1472,6 @@ msgstr "{name}: sí"
 
 msgid "{name}: off"
 msgstr "{name}: no"
+
+msgid "Move the Slide Selected in the Sidebar"
+msgstr "Mover la diapositiva elegida en el panel lateral"

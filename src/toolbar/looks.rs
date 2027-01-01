@@ -1,5 +1,5 @@
 //! El espacio entre párrafos, los bordes y estilos de tabla y la sombra, en el menú de cada
-//! elemento. Se crean la primera vez que se abre su menú y solo se ponen al día con él abierto.
+//! elemento. Solo se ponen al día con su menú abierto.
 use super::*;
 use crate::{shadow, spacing, tables};
 use gtk::cairo::Context;
@@ -9,7 +9,7 @@ type Sync = Box<dyn Fn(&Toolbar, u64)>;
 
 pub(super) struct Late {
     popover: gtk::Popover,
-    sync: OnceCell<Sync>,
+    sync: Sync,
 }
 
 impl Toolbar {
@@ -17,26 +17,23 @@ impl Toolbar {
         self: &Rc<Self>,
         menu: &ElementMenu,
         page: &Page,
-        build: impl Fn(&Rc<Self>, &Page) -> Sync + 'static,
+        build: impl FnOnce(&Rc<Self>, &Page) -> Sync,
     ) {
         let late = Rc::new(Late {
             popover: menu.popover.clone(),
-            sync: OnceCell::new(),
+            sync: build(self, page),
         });
         self.late.borrow_mut().push(late.clone());
-        let page = page.clone();
-        menu.popover.connect_show(glib::clone!(
+        // La primera vez, al llenarlo, el menú aún no consta como visible.
+        menu.connect_opening(glib::clone!(
             #[weak(rename_to = this)]
             self,
             #[weak]
             late,
-            move |_| {
-                if late.sync.get().is_none() {
-                    this.syncing.set(true);
-                    let _ = late.sync.set(build(&this, &page));
-                    this.syncing.set(false);
-                }
-                this.sync();
+            move || {
+                this.syncing.set(true);
+                (late.sync)(&this, this.uid.get());
+                this.syncing.set(false);
             }
         ));
     }
@@ -45,10 +42,8 @@ impl Toolbar {
         let uid = self.uid.get();
         self.syncing.set(true);
         for late in self.late.borrow().iter() {
-            if late.popover.is_visible()
-                && let Some(sync) = late.sync.get()
-            {
-                sync(self, uid);
+            if late.popover.is_visible() {
+                (late.sync)(self, uid);
             }
         }
         self.syncing.set(false);
@@ -124,8 +119,7 @@ impl Toolbar {
 
     pub(super) fn borders_page(self: &Rc<Self>, menu: &ElementMenu) {
         let page = menu.submenu(t!("Borders"));
-        let popover = menu.popover.clone();
-        self.late(menu, &page, move |this, page| {
+        self.late(menu, &page, |this, page| {
             let which = Rc::new(Cell::new(tables::EDGES[0]));
             let row = even_row();
             let mut group: Option<gtk::ToggleButton> = None;
@@ -161,7 +155,7 @@ impl Toolbar {
             // Cada vez se empieza por todos: lo que se eligió para otra tabla no se recuerda.
             // Al abrir y no al cerrar: la paleta cierra el menú antes de decir el color.
             if let Some(all) = group {
-                popover.connect_show(move |_| all.set_active(true));
+                menu.connect_opening(move || all.set_active(true));
             }
             page.widget(&row);
             let weak = Rc::downgrade(this);

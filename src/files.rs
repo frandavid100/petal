@@ -11,6 +11,7 @@ use deckcraft_engine::{
     model::Presentation,
 };
 use gtk::{gio, glib, prelude::*};
+use posy_ui::Stamp;
 use serde_json::json;
 
 use crate::{
@@ -110,22 +111,35 @@ pub fn with_extension(path: PathBuf, extension: &str, known: &[&str]) -> PathBuf
 
 pub const WRITABLE: [&str; 3] = ["pptx", "potx", "ppsx"];
 
-pub async fn save(uid: u64, path: PathBuf, password: Option<Password>) -> Result<(), String> {
+/// Guarda y dice si se ha escrito. `before` es cómo estaba el archivo: si otro programa lo cambia
+/// mientras se prepara lo que se va a escribir, no se toca.
+pub async fn save(
+    uid: u64,
+    path: PathBuf,
+    password: Option<Password>,
+    before: Option<Stamp>,
+) -> Result<bool, String> {
     let doc = engine::read(uid, |d| d.doc.clone()).ok_or("la presentación está cerrada")?;
     let format = path
         .extension()
         .map_or("pptx".into(), |e| e.to_string_lossy().to_lowercase());
     let snapshot = doc.clone();
     let password = password.map(|p| (*p).clone());
-    write(path.clone(), move || {
+    let target = path.clone();
+    let written = write(path.clone(), move || {
         let bytes = file::save_bytes(&doc, &format).map_err(|e| e.to_string())?;
-        passwords::seal(bytes, password.as_ref().map(|p| p.as_str()))
+        let bytes = passwords::seal(bytes, password.as_ref().map(|p| p.as_str()))?;
+        Ok(before.is_none_or(|b| !b.changed(&target)).then_some(bytes))
     })
     .await?;
+    if !written {
+        return Ok(false);
+    }
     engine::session(|s| {
         file::mark_saved_snapshot(s, uid, snapshot, Some(path.to_string_lossy().into_owned()))
             .map_err(|e| e.to_string())
-    })
+    })?;
+    Ok(true)
 }
 
 /// La presentación abierta, como queda al guardarla y volver a abrirla.
@@ -139,22 +153,32 @@ pub fn reread(uid: u64) -> Presentation {
 pub async fn export_pdf(doc: Arc<Presentation>, path: PathBuf) -> Result<(), String> {
     let options = json!({"layout": "slides", "frame": false});
     write(path, move || {
-        file::pdf_bytes(&doc, &options).map_err(|e| e.to_string())
+        file::pdf_bytes(&doc, &options)
+            .map(Some)
+            .map_err(|e| e.to_string())
     })
     .await
+    .map(|_| ())
 }
 
-/// Escribe el resultado de `make` de una vez: el archivo anterior sigue entero si algo falla.
+/// Escribe el resultado de `make`, si da alguno, y dice si lo ha hecho. El archivo anterior sigue
+/// entero si algo falla.
 async fn write(
     path: PathBuf,
-    make: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
-) -> Result<(), String> {
+    make: impl FnOnce() -> Result<Option<Vec<u8>>, String> + Send + 'static,
+) -> Result<bool, String> {
     gio::spawn_blocking(move || {
-        let bytes = make()?;
+        let Some(bytes) = make()? else {
+            return Ok(false);
+        };
         // Se escribe en el archivo de verdad: a través de un enlace, GIO lo vacía antes de
         // escribir y un fallo a medias lo estropearía.
         let path = path.canonicalize().map_or(path, plain);
-        replace(&path, &bytes, gio::FileCreateFlags::NONE).map_err(|e| e.message().to_string())
+        #[cfg(unix)]
+        crate::disk::save(&path, &bytes).map_err(|e| e.to_string())?;
+        #[cfg(not(unix))]
+        replace(&path, &bytes, gio::FileCreateFlags::NONE).map_err(|e| e.message().to_string())?;
+        Ok(true)
     })
     .await
     .map_err(|_| "se interrumpió la escritura".to_string())?
@@ -341,6 +365,25 @@ mod tests {
         assert_eq!(plain(r"\\?\C:\a\ñ.pptx"), r"C:\a\ñ.pptx");
         assert_eq!(plain(r"\\?\UNC\casa\a.pptx"), r"\\casa\a.pptx");
         assert_eq!(plain("/a/b.pptx"), "/a/b.pptx");
+    }
+
+    #[test]
+    fn a_file_changed_while_saving_is_not_touched() {
+        let path = std::env::temp_dir().join(format!("petal-aviso-{}.pptx", std::process::id()));
+        std::fs::write(&path, "antes").unwrap();
+        let before = Stamp::of(&path);
+        std::fs::write(&path, "de otro programa").unwrap();
+        let uid = engine::session(|s| {
+            s.execute("file.new", &json!({})).unwrap();
+            s.active().unwrap().uid
+        });
+        let save =
+            |before| glib::MainContext::new().block_on(save(uid, path.clone(), None, Some(before)));
+        assert_eq!(save(before), Ok(false));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "de otro programa");
+        assert_eq!(save(Stamp::of(&path)), Ok(true));
+        assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
