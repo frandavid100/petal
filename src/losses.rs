@@ -184,7 +184,14 @@ fn count(bytes: &[u8]) -> Option<Parts> {
             "ppt/comments/",
             "ppt/presentation.xml",
         ];
-        if looked.iter().any(|at| name.starts_with(at)) {
+        // Los datos de un diagrama, que Petal guarda en una de estas dos carpetas.
+        let diagram = name.starts_with("ppt/diagrams/data") || name.starts_with("ppt/media/");
+        if diagram && name.ends_with(".xml") {
+            let mut xml = String::new();
+            if entry.take(LARGEST_PART).read_to_string(&mut xml).is_ok() {
+                *parts.entry(Part::Diagrams).or_default() += boxes(&xml);
+            }
+        } else if looked.iter().any(|at| name.starts_with(at)) {
             let mut xml = String::new();
             if entry.take(LARGEST_PART).read_to_string(&mut xml).is_err() {
                 continue;
@@ -200,6 +207,24 @@ fn count(bytes: &[u8]) -> Option<Parts> {
         add(&xml, &targets.remove(&name).unwrap_or_default(), &mut parts);
     }
     Some(parts)
+}
+
+/// Las casillas de los datos de un diagrama, que llevan sus medidas. Si el motor tuviera que
+/// escribir los datos de nuevo, con el texto y poco más, no quedaría ninguna.
+fn boxes(xml: &str) -> usize {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut boxes = 0;
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
+                let point = e.local_name().as_ref() == b"pt";
+                boxes += usize::from(point && get(&e, "type") == b"pres");
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    boxes
 }
 
 /// Adónde lleva cada relación de una parte.
@@ -295,5 +320,12 @@ mod tests {
         };
         assert_eq!(count(r#"<p:transition spd="slow"></p:transition>"#), 0);
         assert_eq!(count("<p:transition><p:fade/></p:transition>"), 1);
+    }
+
+    #[test]
+    fn a_diagram_written_again_has_no_boxes() {
+        let point = |kind: &str| format!(r#"<dgm:pt modelId="1" type="{kind}"><dgm:t/></dgm:pt>"#);
+        let (kept, again) = (point("doc") + &point("pres"), point("doc"));
+        assert_eq!((boxes(&kept), boxes(&again)), (1, 0));
     }
 }

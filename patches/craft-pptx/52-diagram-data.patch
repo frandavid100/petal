@@ -1,0 +1,238 @@
+diff --git a/crates/drawingml/src/diagram.rs b/crates/drawingml/src/diagram.rs
+index ca6e3ef..2bb541b 100644
+--- a/crates/drawingml/src/diagram.rs
++++ b/crates/drawingml/src/diagram.rs
+@@ -33,6 +33,11 @@ pub struct Diagram {
+     pub style_xml: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub colors_xml: Option<String>,
++    /// The file's own data model (the format of each text, sizes set by hand, links…) and the parts
++    /// it points to, as in `ShapeKind::Opaque::parts`: the first entry is the data. Written back
++    /// while the outline and the look are those of the file; empty once they change.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub data: Vec<(String, String, MediaId)>,
+ }
+ 
+ /// One line of the Text Pane: its text and outline level (0 = top level).
+diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
+index 902ad0e..f4b1e3e 100644
+--- a/crates/pptx/src/read/shapes.rs
++++ b/crates/pptx/src/read/shapes.rs
+@@ -710,8 +710,8 @@ fn vml_index(pkg: &crate::package::Package, vml: &str) -> std::collections::Hash
+ }
+ 
+ /// A diagram's data part, without the link to its cached drawing: that link is a slide
+-/// relationship id, which a save renumbers. Only diagrams whose drawing is missing or empty get
+-/// here, and those are drawn from their data.
++/// relationship id, which a save renumbers. One whose drawing is missing or empty is drawn from its
++/// data; for the others a save links the drawing it writes.
+ fn diagram_data(imp: &mut Imp, target: &str) -> Option<crate::MediaId> {
+     let norm_target = craft_opc::normalize(target);
+     if let Some(&id) = imp.media_by_part.get(&norm_target) {
+@@ -778,6 +778,11 @@ fn smartart(imp: &mut Imp, part: &Part, gd: &El, frame: &Shape, depth: usize) ->
+                 n.picture = media;
+             }
+         }
++        // The data model itself, to write it back.
++        let mut kept = vec![];
++        if carry_part(imp, dm, "data".into(), 0, &mut kept) {
++            d.data = kept;
++        }
+     }
+     Some(g)
+ }
+@@ -1058,6 +1063,7 @@ fn diagram_outline(imp: &Imp, part: &Part, rel_ids: &El, data: &El) -> Option<cr
+         layout_xml,
+         style_xml: raw("r:qs"),
+         colors_xml: raw("r:cs"),
++        data: vec![],
+     })
+ }
+ 
+diff --git a/crates/pptx/src/write.rs b/crates/pptx/src/write.rs
+index a33c6da..e1d7fa5 100644
+--- a/crates/pptx/src/write.rs
++++ b/crates/pptx/src/write.rs
+@@ -269,20 +269,7 @@ impl<'a> Exp<'a> {
+                 continue;
+             }
+             let Some(from) = self.media_part(holder) else { continue };
+-            let Some(item) = self.media(*m) else { continue };
+-            let (target, external) = match &item.link {
+-                // The part still names a deleted slide's link: it goes to the first one.
+-                Some(l) if l.starts_with(SLIDE_LINK) => match self.linked_slide(l).or_else(|| self.slide_parts.get(&self.p.slides.first()?.id)) {
+-                    Some(p) => (craft_opc::relative(&from, p), false),
+-                    None => continue,
+-                },
+-                Some(l) if item.data.is_empty() => (l.clone(), true),
+-                _ => match self.media_part(*m) {
+-                    Some(p) => (craft_opc::relative(&from, &p), false),
+-                    None => continue,
+-                },
+-            };
+-            let rel = craft_opc::RelOut { id: own.to_string(), ty: kind.clone(), target, external };
++            let Some(rel) = self.part_rel(&from, own, kind, *m) else { continue };
+             match by_part.iter_mut().find(|(h, _)| *h == holder) {
+                 Some((_, rels)) => rels.items.push(rel),
+                 None => {
+@@ -299,6 +286,35 @@ impl<'a> Exp<'a> {
+             }
+         }
+     }
++    /// The relationships of the part `name`, held as `holder` among `parts`, and those of the parts it
++    /// points to.
++    fn rels_of(&mut self, holder: &str, name: &str, parts: &[(String, String, MediaId)]) -> RelsOut {
++        let mut rels = RelsOut::default();
++        for (id, kind, m) in parts {
++            if let Some((_, own)) = id.rsplit_once('/').filter(|(h, _)| *h == holder)
++                && let Some(rel) = self.part_rel(name, own, kind, *m)
++            {
++                rels.items.push(rel);
++            }
++        }
++        // All but the holder itself, which has its own name.
++        self.sub_rels(parts.split_first().map_or(&[], |p| p.1));
++        rels
++    }
++    /// The relationship `own` of the part `from` to the media item `m`.
++    fn part_rel(&mut self, from: &str, own: &str, kind: &str, m: MediaId) -> Option<craft_opc::RelOut> {
++        let item = self.media(m)?;
++        let (target, external) = match &item.link {
++            // The part still names a deleted slide's link: it goes to the first one.
++            Some(l) if l.starts_with(SLIDE_LINK) => {
++                let to = self.linked_slide(l).or_else(|| self.slide_parts.get(&self.p.slides.first()?.id))?;
++                (craft_opc::relative(from, to), false)
++            }
++            Some(l) if item.data.is_empty() => (l.clone(), true),
++            _ => (craft_opc::relative(from, &self.media_part(m)?), false),
++        };
++        Some(craft_opc::RelOut { id: own.to_string(), ty: kind.to_string(), target, external })
++    }
+     /// Links an old diagram's drawing, which its XML doesn't name, to the slide, and the fonts of its
+     /// texts to the presentation.
+     fn old_diagram_rels(&mut self, o: &mut Out, parts: &[(String, String, MediaId)]) {
+diff --git a/crates/pptx/src/write/shapes.rs b/crates/pptx/src/write/shapes.rs
+index 94cb3c5..a2d4812 100644
+--- a/crates/pptx/src/write/shapes.rs
++++ b/crates/pptx/src/write/shapes.rs
+@@ -579,6 +579,25 @@ fn write_model(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape
+     w.close();
+ }
+ 
++/// The data model of `d` as the file had it, linked to the drawing `rel`. `None` when it is gone.
++fn kept_data(x: &Exp, d: &crate::Diagram, rel: &str) -> Option<Vec<u8>> {
++    const URI: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";
++    let mut doc = crate::package::parse(&x.media(d.data.first()?.2)?.data).ok()?;
++    let link = craft_xml::El::new("dsp:dataModelExt")
++        .with_attr("xmlns:dsp", craft_drawingml::diagram::parts::NS_DSP)
++        .with_attr("relId", rel)
++        .with_attr("minVer", "http://schemas.openxmlformats.org/drawingml/2006/diagram");
++    let ext = craft_xml::El::new("a:ext").with_attr("xmlns:a", super::NS_A).with_attr("uri", URI).with_child(link);
++    match doc.root.child_mut(Local("extLst")) {
++        Some(list) => list.push(ext),
++        None => {
++            let name = doc.root.name.strip_suffix("dataModel")?.to_string() + "extLst";
++            doc.root.push(craft_xml::El::new(&name).with_child(ext));
++        }
++    }
++    Some(format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n{}", doc.root.to_xml()).into_bytes())
++}
++
+ /// A SmartArt graphic: a graphic frame naming its data, layout, quick style and colour parts,
+ /// with the group's shapes as the cached drawing PowerPoint shows until it lays the diagram out.
+ #[allow(clippy::too_many_arguments)]
+@@ -652,10 +671,20 @@ fn diagram(w: &mut Writer, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, d:
+     let data = name("data");
+     // Node pictures: on the data model's presentation points, through the data part's rels.
+     let mut mout = Out::new(&data);
++    let kept = kept_data(x, d, &drawing_rel).zip(d.data.first());
+     let pics: Vec<(usize, String)> =
+         d.nodes.iter().enumerate().filter_map(|(k, n)| n.picture.and_then(|m| x.media_rel(&mut mout, m, "image")).map(|r| (k, r))).collect();
+-    x.pkg.xml_part(&data, dgm::CT_DATA, dgm::data_xml(d, s.id.0, &drawing_rel, &pics));
+-    x.pkg.rels(&data, &mout.rels);
++    match kept {
++        Some((xml, (holder, ..))) => {
++            x.pkg.xml_part(&data, dgm::CT_DATA, xml);
++            let rels = x.rels_of(holder, &data, &d.data);
++            x.pkg.rels(&data, &rels);
++        }
++        None => {
++            x.pkg.xml_part(&data, dgm::CT_DATA, dgm::data_xml(d, s.id.0, &drawing_rel, &pics));
++            x.pkg.rels(&data, &mout.rels);
++        }
++    }
+     let dm = rel(o, "diagramData", &data);
+     let layout = name("layout");
+     let lo_xml = d.layout_xml.clone().map(String::into_bytes).unwrap_or_else(|| dgm::layout_xml(&d.kind));
+diff --git a/crates/pptx/tests/it/kept.rs b/crates/pptx/tests/it/kept.rs
+index b4ee0f9..40ed7f0 100644
+--- a/crates/pptx/tests/it/kept.rs
++++ b/crates/pptx/tests/it/kept.rs
+@@ -313,3 +313,67 @@ fn a_kept_object_is_saved_where_it_was_moved() {
+     assert!(matches!(back.kind, ShapeKind::Opaque { .. }));
+     assert_eq!((&back.name, &back.descr, back.xfrm), (&moved.name, &moved.descr, moved.xfrm));
+ }
++
++/// A diagram is shown by its drawing, but an app lays it out again from its data when it is edited.
++#[test]
++fn a_diagram_with_a_drawing_keeps_its_data() {
++    const DSP: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";
++    let ids = frame(DGM, &format!(r#"<dgm:relIds xmlns:dgm="{DGM}" r:dm="rId90" r:lo="rId91" r:qs="rId92" r:cs="rId93"/>"#));
++    let rels = [
++        ("rId90", "diagramData", "data1"),
++        ("rId91", "diagramLayout", "layout1"),
++        ("rId92", "diagramQuickStyle", "quickStyle1"),
++        ("rId93", "diagramColors", "colors1"),
++        ("rId94", "diagramDrawing", "drawing1"),
++    ]
++    .map(|(id, k, t)| rel(id, k, &format!("../diagrams/{t}.xml"), false))
++    .concat();
++    let points = r#"<dgm:ptLst><dgm:pt modelId="1" type="doc"/><dgm:pt modelId="2"><dgm:prSet custScaleX="150"/><dgm:t><a:bodyPr/><a:p><a:r><a:rPr lang="en" b="1" sz="900"><a:hlinkClick r:id="rId1"/></a:rPr><a:t>Plan</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst><dgm:cxnLst><dgm:cxn modelId="3" srcId="1" destId="2" srcOrd="0"/></dgm:cxnLst>"#;
++    let ns = format!(r#"xmlns:dgm="{DGM}" xmlns:dsp="{DSP}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="{OFF}""#);
++    let data = format!(
++        r#"<dgm:dataModel {ns}>{points}<dgm:extLst><a:ext uri="{DSP}"><dsp:dataModelExt relId="rId94"/></a:ext></dgm:extLst></dgm:dataModel>"#
++    );
++    let drawing = format!(
++        r#"<dsp:drawing {ns}><dsp:spTree><dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/><dsp:sp modelId="4"><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="rect"/></dsp:spPr></dsp:sp></dsp:spTree></dsp:drawing>"#
++    );
++    let data_rels = format!(r#"<Relationships xmlns="{PKG}">{}</Relationships>"#, rel("rId1", "hyperlink", "https://example.org/", true));
++    let pptx = with_frame(
++        &ids,
++        &rels,
++        &[
++            ("ppt/diagrams/data1.xml", &data),
++            ("ppt/diagrams/_rels/data1.xml.rels", &data_rels),
++            ("ppt/diagrams/layout1.xml", "<layout/>"),
++            ("ppt/diagrams/quickStyle1.xml", "<style/>"),
++            ("ppt/diagrams/colors1.xml", "<colors/>"),
++            ("ppt/diagrams/drawing1.xml", &drawing),
++        ],
++    );
++    // A copy of the slide has the same data and a drawing of its own.
++    let mut p = import(&pptx);
++    let mut copy = (*p.slides[0]).clone();
++    copy.id = craft_pptx::SlideId(p.alloc_id().unwrap());
++    p.slides.push(std::sync::Arc::new(copy));
++    for p in [&p, &import(&export(&p))] {
++        let out = export(p);
++        let mut drawings = vec![];
++        for slide in ["ppt/slides/slide1.xml", "ppt/slides/slide2.xml"] {
++            let slide = rels_of(&out, slide);
++            let data = slide.list.iter().find(|r| r.kind() == "diagramData").expect("the diagram's data").target.clone();
++            let xml = part(&out, &data);
++            assert!(xml.contains(points), "{xml}");
++            assert_eq!(rels_of(&out, &data).by_id("rId1").expect("the link").target_raw, "https://example.org/");
++            let of = xml.split("relId=\"").nth(1).and_then(|x| x.split('"').next()).expect("the link to the drawing");
++            drawings.push(slide.by_id(of).filter(|r| r.kind() == "diagramDrawing").expect("its drawing").target.clone());
++        }
++        assert_ne!(drawings[0], drawings[1]);
++    }
++    // Another outline needs other data.
++    let slide = std::sync::Arc::make_mut(&mut p.slides[0]);
++    let d = slide.shapes.iter_mut().find_map(|s| s.diagram.as_mut()).expect("the diagram");
++    d.data.clear();
++    d.nodes[0].text = "Build".into();
++    let back = import(&export(&p));
++    let d = back.slides[0].shapes.iter().find_map(|s| s.diagram.as_ref()).expect("the diagram");
++    assert_eq!(d.nodes[0].text, "Build");
++}
