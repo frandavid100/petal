@@ -55,6 +55,20 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.6" date="2027-01-01" type="development">
+      <description>
+        <ul>
+          <li>Fixes several crashes when dragging tabs while another one opens or closes, and a rare one when loading an icon.</li>
+          <li xml:lang="es">Corrige varios cierres inesperados al arrastrar pestañas mientras se abre o se cierra otra, y uno poco frecuente al cargar un icono.</li>
+          <li>Bold, italic, size, color and font chosen with nothing selected apply to what you type next.</li>
+          <li xml:lang="es">La negrita, la cursiva, el tamaño, el color y la letra elegidos sin seleccionar nada se aplican a lo que se escriba después.</li>
+          <li>An image, table or chart placed in an animated placeholder keeps its animation.</li>
+          <li xml:lang="es">Una imagen, una tabla o un gráfico que ocupa un hueco animado conserva su animación.</li>
+          <li>Uses less memory.</li>
+          <li xml:lang="es">Gasta menos memoria.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-beta.5" date="2027-01-01" type="development">
       <description>
         <ul>
