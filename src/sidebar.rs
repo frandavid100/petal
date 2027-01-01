@@ -119,6 +119,8 @@ impl Sidebar {
         };
         if !same {
             let mut old = self.rows.take();
+            // Una fila elegida que se quita y se vuelve a poner sigue marcada, pero la lista no lo sabe.
+            self.list.select_row(None::<&gtk::ListBoxRow>);
             self.list.remove_all();
             let rows: Vec<Rc<Row>> = doc
                 .slides

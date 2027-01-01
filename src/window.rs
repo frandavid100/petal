@@ -14,9 +14,9 @@ use posy_ui::{
 use serde_json::json;
 
 use crate::{
-    app_id, engine, files, losses,
+    app_id, engine, files, icons, losses,
     passwords::{self, Password},
-    print, recent, show, start, t,
+    print, recent, show, start, steady, t,
     tab::Tab,
 };
 
@@ -170,6 +170,13 @@ impl Window {
                         Some(tab) => this.confirm(tab).await,
                         None => true,
                     };
+                    // Puede haberse ido a otra ventana mientras se preguntaba.
+                    if !(0..tabs.n_pages()).any(|n| tabs.nth_page(n) == page) {
+                        return;
+                    }
+                    if ok {
+                        this.hold_tabs();
+                    }
                     tabs.close_page_finish(&page, ok);
                     if ok && let Some(tab) = tab {
                         this.open.borrow_mut().retain(|t| !Rc::ptr_eq(t, &tab));
@@ -292,6 +299,13 @@ impl Window {
         tab.canvas.grab_focus();
     }
 
+    fn hold_tabs(&self) {
+        // Si es el propio arrastre el que la mueve, que siga.
+        if !self.tabs.is_transferring_page() {
+            steady::hold(self.open.borrow().iter().map(|t| &t.bar));
+        }
+    }
+
     /// Una pestaña se puede arrastrar a otra ventana, o fuera para que tenga la suya.
     fn connect_moves(self: &Rc<Self>) {
         let app = self.window.application().and_downcast::<adw::Application>();
@@ -304,6 +318,7 @@ impl Window {
             #[weak(rename_to = this)]
             self,
             move |_, page, _| {
+                this.hold_tabs();
                 let from = Self::all().into_iter().find_map(|window| {
                     let mut open = window.open.borrow_mut();
                     let at = open.iter().position(|t| t.page.get() == Some(page))?;
@@ -334,7 +349,10 @@ impl Window {
         self.tabs.connect_page_detached(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |_, _, _| close_empty(&this)
+            move |_, _, _| {
+                this.hold_tabs();
+                close_empty(&this);
+            }
         ));
         self.tabs.connect_is_transferring_page_notify(glib::clone!(
             #[weak(rename_to = this)]
@@ -377,7 +395,10 @@ impl Window {
             }
         });
         add("close", |w, _| {
-            if let Some(page) = w.tabs.selected_page() {
+            // Mientras se arrastra fuera, libadwaita no admite que se cierre.
+            if let Some(page) = w.tabs.selected_page()
+                && !w.tabs.is_transferring_page()
+            {
                 w.tabs.close_page(&page);
             }
         });
@@ -498,6 +519,7 @@ impl Window {
         tab.update();
         start::fill(&tab);
         self.tabs.set_selected_page(&page);
+        icons::keep(&self.window);
         self.window.insert_action_group("deck", Some(&tab.group));
         tab.canvas.grab_focus();
         tab
