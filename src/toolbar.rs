@@ -758,6 +758,7 @@ impl Toolbar {
     fn image_menu() -> ElementMenu {
         let menu = ElementMenu::new(t!("Image"));
         let home = menu.home();
+        home.command(t!("Crop"), "deck.image-crop");
         home.command(t!("Replace…"), "deck.image-replace");
         home.command(t!("Alternative Text…"), "deck.alt-text");
         home.command(t!("Restore Original"), "deck.image-reset");

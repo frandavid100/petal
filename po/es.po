@@ -375,6 +375,9 @@ msgstr "Reducir sangría"
 msgid "Increase Indent"
 msgstr "Aumentar sangría"
 
+msgid "Crop"
+msgstr "Recortar"
+
 msgid "Replace…"
 msgstr "Sustituir…"
 
