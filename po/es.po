@@ -1268,3 +1268,6 @@ msgstr "Al pulsar aquí ya ocurre otra cosa, como pasar a la diapositiva siguien
 
 msgid "The slide this link led to no longer exists."
 msgstr "La diapositiva a la que llevaba este enlace ya no existe."
+
+msgid "“{text}”"
+msgstr "«{text}»"

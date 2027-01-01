@@ -283,9 +283,11 @@ pub fn open(tab: &Rc<Tab>, object: bool) {
             _ => String::new(),
         };
         let ids: Vec<_> = d.doc.slides.iter().map(|s| s.id).collect();
-        Some((now(d, &place), place, words, slides(d), ids))
+        // Se propone la siguiente a la que se está viendo.
+        let next = (d.selection.slide + 1) % ids.len().max(1);
+        Some((now(d, &place), place, words, slides(d), (ids, next)))
     });
-    let Some((now, place, words, names, ids)) = found.flatten() else {
+    let Some((now, place, words, names, (ids, next))) = found.flatten() else {
         return;
     };
     let old = match &now {
@@ -308,7 +310,7 @@ pub fn open(tab: &Rc<Tab>, object: bool) {
     };
     let mut body = short(&words, 80);
     if !body.is_empty() {
-        body = format!("“{body}”");
+        body = t!("“{text}”").replace("{text}", &body);
     }
     if !note.is_empty() {
         body = format!("{body}\n\n{note}").trim().to_owned();
@@ -347,6 +349,7 @@ pub fn open(tab: &Rc<Tab>, object: bool) {
         _ => Default::default(),
     };
     url.set_text(&shown);
+    slide.set_selected(next as u32);
     if let Some(at) = target {
         kind.set_selected(1);
         slide.set_selected(at.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
