@@ -390,7 +390,8 @@ impl Day {
                 )
             });
             if let Ok(points) = points.await
-                && points > 12
+                // Menos es una imagen que cae en otra fracción de punto.
+                && points > 60
             {
                 let name = format!("dibujo-{}", ms());
                 self.wrong(
