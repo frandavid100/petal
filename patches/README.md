@@ -85,7 +85,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/ungroup-stretched` | Lo mismo al desagrupar un grupo estirado | deckcraft |
 | `fix/typing-in-field` | Un número de diapositiva o una fecha son una sola pieza: escribir dentro los partía, y borrar una parte dejaba el resto | deckcraft |
 | `fix/shrunk-text-size` | El texto que se encoge para caber guardaba su tamaño redondeado hacia arriba: al volver a abrir podía saltar de línea en otro sitio | deckcraft |
-| `fix/layout-animations` | Al cambiar de diseño, un hueco vacío que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
+| `fix/layout-animations` | Al cambiar de diseño o quitar la fecha, el pie o el número, el hueco que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
