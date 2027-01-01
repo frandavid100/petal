@@ -6,6 +6,8 @@
 //! each point was made from, works out its constraints and runs its algorithm.
 
 mod algorithm;
+mod expand;
+pub(crate) use expand::{Made, expand};
 mod shape;
 mod text;
 
@@ -136,6 +138,8 @@ struct Point<'a> {
     children: Vec<usize>,
     /// How many levels of nodes hang from it.
     height: usize,
+    /// Of a presentation point, the data point it is for.
+    of: Option<usize>,
 }
 
 /// A layout node of the tree PowerPoint made.
@@ -162,6 +166,8 @@ struct Node<'a> {
     cut: f64,
     /// How much its text needs the height to grow.
     grow: f64,
+    /// How much its text needs the width to grow.
+    widen: f64,
     /// Its box already has the size its author scaled it to.
     scaled: (bool, bool),
     /// Its height before its text made it grow.
@@ -180,6 +186,37 @@ struct Node<'a> {
 }
 
 impl<'a> Node<'a> {
+    fn new(i: usize, point: usize, data: Option<usize>, def: &'a El, parent: Option<usize>) -> Self {
+        Node {
+            point,
+            data,
+            def,
+            name: def.attr_local("name").unwrap_or(""),
+            parent,
+            children: vec![],
+            alg: "",
+            params: HashMap::new(),
+            shape: None,
+            constraints: vec![],
+            rules: vec![],
+            text: vec![],
+            val: HashMap::new(),
+            given: HashMap::new(),
+            fonts: (0, i),
+            cut: 1.0,
+            grow: 1.0,
+            widen: 1.0,
+            scaled: (false, false),
+            raw: f64::NAN,
+            base: None,
+            done: (f64::NAN, f64::NAN),
+            wraps: false,
+            joint: None,
+            x: 0.0,
+            y: 0.0,
+            rot: 0.0,
+        }
+    }
     fn param(&self, name: &str) -> &'a str {
         self.params.get(name).copied().unwrap_or("")
     }
@@ -189,6 +226,12 @@ impl<'a> Node<'a> {
     fn h(&self) -> f64 {
         self.val.get("h").copied().unwrap_or(0.0)
     }
+}
+
+/// The presentation points under each other, and the data points each one shows the text of.
+struct Tree {
+    children: HashMap<usize, Vec<usize>>,
+    shows: HashMap<usize, Vec<usize>>,
 }
 
 struct Layout<'a> {
@@ -306,7 +349,18 @@ fn number(e: &El, attr: &str) -> Option<f64> {
 }
 
 impl<'a> Layout<'a> {
+    /// The tree of layout nodes the file has.
     fn open(data: &'a El, layout: &'a El, room: &'a Room) -> Option<Layout<'a>> {
+        let (mut l, tree) = Layout::read(data, layout, room)?;
+        let under: HashSet<usize> = tree.children.values().flatten().copied().collect();
+        let top = (0..l.points.len())
+            .find(|i| l.points.get(*i).and_then(|p| p.of).and_then(|d| l.points.get(d)).is_some_and(|d| d.kind == Kind::Doc) && !under.contains(i))?;
+        l.add(top, layout.child(Local("layoutNode"))?, None, &tree, 0);
+        Some(l)
+    }
+
+    /// The points of the data, and how the presentation points go.
+    fn read(data: &'a El, layout: &'a El, room: &'a Room) -> Option<(Layout<'a>, Tree)> {
         let mut points = vec![];
         let mut by_id = HashMap::new();
         for el in data.child(Local("ptLst"))?.children(Local("pt")) {
@@ -319,7 +373,7 @@ impl<'a> Layout<'a> {
                 _ => Kind::Node,
             };
             by_id.insert(el.attr_local("modelId")?, points.len());
-            points.push(Point { el, kind, parent: None, children: vec![], height: 0 });
+            points.push(Point { el, kind, parent: None, children: vec![], height: 0, of: None });
         }
         let mut links: Vec<(&str, usize, usize, u32, &El)> = vec![];
         for c in data.child(Local("cxnLst"))?.children(Local("cxn")) {
@@ -369,19 +423,16 @@ impl<'a> Layout<'a> {
                 up.height = up.height.max(height + 1);
             }
         }
-        let data_of = |p: &Point| p.el.child(Local("prSet")).and_then(|s| s.attr_local("presAssocID")).and_then(|i| by_id.get(i)).copied();
-        let top = (0..points.len()).find(|i| {
-            points.get(*i).is_some_and(|p| p.kind == Kind::Pres && data_of(p).and_then(|d| points.get(d)).is_some_and(|d| d.kind == Kind::Doc))
-                && !under.contains(i)
-        })?;
-        let def = layout.child(Local("layoutNode"))?;
+        for p in points.iter_mut().filter(|p| p.kind == Kind::Pres) {
+            p.of = p.el.child(Local("prSet")).and_then(|s| s.attr_local("presAssocID")).and_then(|i| by_id.get(i)).copied();
+        }
         let mut loops = HashMap::new();
         for f in layout.find_all(Local("forEach")) {
             if let Some(name) = f.attr_local("name") {
                 loops.entry(name).or_insert(f);
             }
         }
-        let mut l = Layout {
+        let l = Layout {
             loops,
             room,
             points,
@@ -392,30 +443,19 @@ impl<'a> Layout<'a> {
             squeeze: vec![],
             eased: HashMap::new(),
         };
-        l.add(top, def, None, &pres_children, &shows, &data_of, 0);
-        Some(l)
+        Some((l, Tree { children: pres_children, shows }))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn add(
-        &mut self,
-        point: usize,
-        def: &'a El,
-        parent: Option<usize>,
-        pres: &HashMap<usize, Vec<usize>>,
-        shows: &HashMap<usize, Vec<usize>>,
-        data_of: &dyn Fn(&Point) -> Option<usize>,
-        depth: usize,
-    ) {
+    fn add(&mut self, point: usize, def: &'a El, parent: Option<usize>, tree: &Tree, depth: usize) {
         if self.nodes.len() >= MAX_NODES || depth > MAX_DEPTH {
             self.room.cut.set(true);
             return;
         }
         let Some(p) = self.points.get(point) else { return };
-        let data = data_of(p);
+        let data = p.of;
         let mut text: Vec<(usize, u32)> = vec![];
         let mut shown = HashSet::new();
-        for t in shows.get(&point).into_iter().flatten().filter(|t| shown.insert(**t)) {
+        for t in tree.shows.get(&point).into_iter().flatten().filter(|t| shown.insert(**t)) {
             let Some(p) = self.points.get(*t) else { continue };
             if p.el.child(Local("t")).is_some_and(|t| !self.room.show(t)) {
                 break;
@@ -427,46 +467,19 @@ impl<'a> Layout<'a> {
         let least = text.iter().map(|t| t.1).min().unwrap_or(0);
         text.iter_mut().for_each(|t| t.1 -= least);
         let i = self.nodes.len();
-        self.nodes.push(Node {
-            point,
-            data,
-            def,
-            name: def.attr_local("name").unwrap_or(""),
-            parent,
-            children: vec![],
-            alg: "",
-            params: HashMap::new(),
-            shape: None,
-            constraints: vec![],
-            rules: vec![],
-            text,
-            val: HashMap::new(),
-            given: HashMap::new(),
-            fonts: (0, i),
-            cut: 1.0,
-            grow: 1.0,
-            scaled: (false, false),
-            raw: f64::NAN,
-            base: None,
-            done: (f64::NAN, f64::NAN),
-            wraps: false,
-            joint: None,
-            x: 0.0,
-            y: 0.0,
-            rot: 0.0,
-        });
+        self.nodes.push(Node { text, ..Node::new(i, point, data, def, parent) });
         if let Some(n) = parent.and_then(|p| self.nodes.get_mut(p)) {
             n.children.push(i);
         }
         self.read_def(i, def, 0);
-        for c in pres.get(&point).cloned().unwrap_or_default() {
+        for c in tree.children.get(&point).cloned().unwrap_or_default() {
             let Some(p) = self.points.get(c) else { continue };
             let Some(name) = p.el.child(Local("prSet")).and_then(|s| s.attr_local("presName")) else { continue };
-            let ctx = data_of(p);
+            let ctx = p.of;
             let find = |choose| self.find_def(def, &mut Search { i, name, ctx, choose, seen: HashSet::new() }, 0);
             let found = find(true).or_else(|| find(false));
             if let Some(d) = found {
-                self.add(c, d, Some(i), pres, shows, data_of, depth + 1);
+                self.add(c, d, Some(i), tree, depth + 1);
             }
         }
     }
@@ -622,7 +635,9 @@ impl<'a> Layout<'a> {
     fn var(&self, i: usize, name: &str) -> &'a str {
         let mut at = Some(i);
         while let Some(n) = at.and_then(|k| self.nodes.get(k)) {
+            // A point just made has what the definition gives it.
             let set = self.points.get(n.point).and_then(|p| p.el.child(Local("prSet"))).and_then(|s| s.child(Local("presLayoutVars")));
+            let set = set.or_else(|| n.def.child(Local("varLst")));
             if let Some(v) = set.and_then(|s| s.child(Local(name))) {
                 return v.attr_local("val").unwrap_or(match name {
                     "dir" => "norm",
@@ -646,15 +661,29 @@ impl<'a> Layout<'a> {
     /// The points a condition goes over, from `from`.
     fn axis(&self, from: usize, cond: &El) -> Vec<usize> {
         let list = |a: &str| cond.attr_local(a).unwrap_or("").split_whitespace().map(str::to_string).collect::<Vec<_>>();
-        let (axes, kinds, st, cnt) = (list("axis"), list("ptType"), list("st"), list("cnt"));
+        let (axes, kinds, st, cnt, step) = (list("axis"), list("ptType"), list("st"), list("cnt"), list("step"));
         let int = |v: &[String], k: usize, d: i64| v.get(k).and_then(|s| s.parse::<i64>().ok()).unwrap_or(d);
+        // The transition after the last of its siblings goes nowhere, and is left out unless asked for.
+        let hide = cond.attr_local("hideLastTrans").and_then(value::to_bool).unwrap_or(true);
         let mut set = vec![from];
         for (k, axis) in axes.iter().enumerate() {
             let kind = kinds.get(k).map(String::as_str).unwrap_or("all");
             let mut next = vec![];
             for p in set {
-                let mut got: Vec<usize> = self.step(p, axis).into_iter().filter(|q| self.of_type(*q, kind)).collect();
-                let start = int(&st, k, 1).saturating_sub(1).max(0) as usize;
+                let mut got: Vec<usize> =
+                    self.step(p, axis).into_iter().filter(|q| self.of_type(*q, kind) && !(hide && axis != "self" && self.last_trans(*q))).collect();
+                let start = match int(&st, k, 1) {
+                    // Counted from the end, and from there on or back.
+                    from if from < 0 => {
+                        let back = int(&step, k, 1) < 0;
+                        if back != matches!(axis.as_str(), "precedSib" | "preced") {
+                            got.reverse();
+                        }
+                        let from = usize::try_from(from.unsigned_abs()).unwrap_or(usize::MAX);
+                        if back { from.saturating_sub(1) } else { got.len().saturating_sub(from) }
+                    }
+                    from => from.saturating_sub(1).max(0) as usize,
+                };
                 got = got.split_off(start.min(got.len()));
                 let n = int(&cnt, k, 0);
                 if n > 0 {
@@ -717,6 +746,12 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// Is it the transition after the last of its siblings?
+    fn last_trans(&self, p: usize) -> bool {
+        let Some(x) = self.points.get(p).filter(|x| x.kind == Kind::SibTrans) else { return false };
+        x.parent.and_then(|q| self.points.get(q)).is_some_and(|q| q.children.last() == Some(&p))
+    }
+
     fn of_type(&self, p: usize, kind: &str) -> bool {
         let Some(k) = self.points.get(p).map(|p| p.kind) else { return false };
         match kind {
@@ -726,7 +761,7 @@ impl<'a> Layout<'a> {
             "norm" => k == Kind::Node,
             "nonNorm" => k != Kind::Node,
             "asst" => k == Kind::Assistant,
-            "nonAsst" => k != Kind::Assistant,
+            "nonAsst" => k == Kind::Node,
             "parTrans" => k == Kind::ParTrans,
             "sibTrans" => k == Kind::SibTrans,
             "pres" => k == Kind::Pres,

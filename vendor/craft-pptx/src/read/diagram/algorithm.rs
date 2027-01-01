@@ -89,10 +89,10 @@ impl<'a> Layout<'a> {
             let (sx, sy) = (self.custom(c, "custScaleX").unwrap_or(1.0), self.custom(c, "custScaleY").unwrap_or(1.0));
             if let Some(n) = self.nodes.get_mut(c) {
                 let (sx, sy) = (if n.scaled.0 { 1.0 } else { sx }, if n.scaled.1 { 1.0 } else { sy });
-                let grow = n.grow;
+                let (grow, widen) = (n.grow, n.widen);
                 let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
                 if let Some(w) = n.val.get_mut("w").filter(|w| !same(**w, n.done.0)) {
-                    *w *= sx;
+                    *w *= sx * widen;
                     n.done.0 = *w;
                 }
                 if let Some(h) = n.val.get_mut("h").filter(|h| !same(**h, n.done.1)) {

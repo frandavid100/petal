@@ -5,8 +5,20 @@ use craft_xml::{El, Local, value};
 use super::{Drawn, Room, draw, number};
 
 const EMU: f64 = 12_700.0;
-/// How far text with bullets is moved in for each level, in ems.
-const STEP: f64 = 0.75;
+/// What text with bullets is moved in goes in steps of this, in points.
+const STEP: f64 = 4.5;
+
+/// How far in the text of a bullet is, in points: some whole steps, as many as its size asks for.
+fn hang(size: f64) -> f64 {
+    let steps = match size {
+        s if s < 12.0 => 1.0,
+        s if s < 16.0 => 2.0,
+        s if s < 20.0 => 3.0,
+        s if s < 28.0 => 4.0,
+        s => (s / 6.0).floor().max(5.0),
+    };
+    STEP * steps
+}
 
 fn emu(v: f64) -> i64 {
     (v * EMU).round() as i64
@@ -241,7 +253,8 @@ pub(super) fn shape(d: &Drawn, colours: Option<&El>, styles: Option<&El>) -> El 
     let mut out = sp().with_child(pr);
 
     // The style, in the colours of the diagram.
-    let own_style = std::iter::once(&d.point).chain(&d.shows).find_map(|p| p.child(Local("style")).filter(|s| s.elements().next().is_some()));
+    let styled = |p: &&'_ El| p.child(Local("prSet")).and_then(|s| s.child(Local("style"))).is_some_and(|s| s.elements().next().is_some());
+    let own_style = std::iter::once(&d.point).chain(&d.shows).find(|p| styled(p)).and_then(|p| p.child(Local("prSet"))?.child(Local("style")));
     let of_style =
         |n: &str| own_style.and_then(|s| s.child(Local(n))).or_else(|| label.and_then(|l| l.child(Local("style"))).and_then(|s| s.child(Local(n))));
     let mut style = el("dsp:style");
@@ -318,9 +331,12 @@ fn words(d: &Drawn) -> El {
             pr.children.splice(0..0, first);
             let marked = pr.elements().any(|e| matches!(e.local(), "buNone" | "buChar" | "buAutoNum" | "buBlip"));
             if listed {
+                // The author may have given the text a size of its own.
+                let own = p.elements().find_map(|r| r.child(Local("rPr"))?.attr("sz").and_then(value::to_u32_lossy));
+                let size = own.map_or(size, |s| f64::from(s) / 100.0);
                 let deep = f64::from(*level - look.bullets + 1);
-                pr.set_attr("marL", emu(size * STEP * deep));
-                pr.set_attr("indent", emu(-size * STEP));
+                pr.set_attr("marL", emu(hang(size) * deep));
+                pr.set_attr("indent", emu(-hang(size)));
                 if !marked {
                     pr.push(el("a:buChar").with_attr("char", "•"));
                 }

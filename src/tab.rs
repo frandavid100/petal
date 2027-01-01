@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
-    engine, files,
+    diagram, engine, files,
     history::{self, Repeat},
     losses,
     passwords::Password,
@@ -141,6 +141,7 @@ impl Tab {
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
             action("comment", review::comment);
+            action("diagram-items", diagram::edit);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
@@ -1138,6 +1139,9 @@ impl Tab {
         menu.append_section(None, &clip);
         if object {
             let own = gio::Menu::new();
+            if diagram::selected(self.uid.get()).is_some() {
+                own.append(Some(t!("Edit Diagram Items…")), Some("deck.diagram-items"));
+            }
             own.append(Some(t!("Duplicate")), Some("deck.duplicate"));
             own.append(Some(t!("Alternative Text…")), Some("deck.alt-text"));
             own.append(Some(t!("Delete")), Some("deck.delete"));

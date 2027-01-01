@@ -11,6 +11,7 @@
 - `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos; `--example play` da órdenes a un archivo y lo guarda.
 - Para que alguien pruebe una compilación sin quitar la publicada, el artefacto `petal-prueba-*`: es el mismo ejecutable con el identificador acabado en `.Devel`, otro nombre y otro icono (`packaging/devel.py`).
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
+- Los diagramas (SmartArt) se cambian en los datos del archivo, que es de donde PowerPoint saca el dibujo (`src/diagram/`, con `craft_pptx::outline`). Las órdenes `diagram.*` del motor pierden el formato: no las uses. Con archivos reales: `PETAL_DIAGRAMS=<lista> cargo test diagrams_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
 - Tras las betas van `0.1.0-rc.N`, `0.1.0` y sus correcciones, `0.1.N`. La candidata se publica como una beta. Para la final, `packaging/versions.py`, que pasa en la CI, dice lo que falte: su entrada en la ficha con `type="stable"`, las anteriores como `0.1.0~rc.1` (AppStream toma `0.1.0-rc.1` por más nueva que `0.1.0`), y quitar que Petal es una beta. La que se publica va siempre igual que su etiqueta. FlatPark tiene su propia lista: cuando le llegue la 0.1.0, hay que proponer allí el mismo cambio.
 - Los Flatpak salen siempre para x86_64 y ARM (`aarch64`), probados los dos, y sobre una versión de GNOME con soporte: la misma en GitHub (`packaging/build-bundle.sh`) y en FlatPark. Es la política de Leaf, Stem y Petal. En las propuestas la CI solo compila x86_64; `main` compila los dos, y para probar ARM en tu rama se lanza `build.yml` a mano.
@@ -33,6 +34,7 @@
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |
+| `diagram/` | Diagramas: `mod.rs` (cambiar los elementos y volver a dibujar), `text.rs` (conservar la letra y lo escrito en las formas), `editor.rs` (ventana de elementos) |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |
