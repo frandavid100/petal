@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 
+from versions import build_number
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 ID = "io.github.frandavid100.petal"
@@ -32,19 +34,6 @@ PLUGINS += ["osxaudio"] if MAC else ["wasapi2", "directsound"]
 # esta. Van dentro de cada versión publicada: cambiarlas la deja sin actualizaciones.
 FEED = "https://raw.githubusercontent.com/frandavid100/petal/actualizaciones-mac/appcast.xml"
 KEY = "yPbq8Z/1lcfP+GQBulDl+UwSvy8qnQtYLPZCrmrwybg="
-
-
-def build_number(version, sequence):
-    """Sparkle compara este número: crece en cada versión. 0.1.0-beta.2, paquete 1 → 10020201."""
-    parts = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?", version)
-    major, minor, patch, stage, step = parts.groups()
-    fields = [minor, patch, {"alpha": 1, "beta": 2, "rc": 3, None: 9}[stage], step or 0, sequence]
-    number = major
-    for field, width in zip(map(int, fields), (2, 2, 1, 2, 2)):
-        if field >= 10**width:
-            sys.exit(f"{version}: {field} no cabe en el número de compilación")
-        number += f"{field:0{width}}"
-    return str(int(number))
 
 
 def run(*args):

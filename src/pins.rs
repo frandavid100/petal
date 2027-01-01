@@ -28,7 +28,7 @@ pub fn of(d: &DocState) -> Vec<Pin> {
     let slide = d.doc.slides.get(d.selection.slide);
     let comments = slide
         .into_iter()
-        .flat_map(|s| s.comments.iter().map(move |c| (s.id, c)));
+        .flat_map(|s| s.comments.iter().map(move |c| (s, c)));
     for (index, (slide, comment)) in comments.enumerate().filter(|(_, (_, c))| !c.resolved) {
         let shape = comment.shape.filter(|id| d.shape(*id).is_some());
         // El de un objeto lo sigue a él: su punto no cuenta.

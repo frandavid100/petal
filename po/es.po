@@ -1271,3 +1271,9 @@ msgstr "Con este cambio, los elementos que se movieron a mano volverán a su sit
 
 msgid "Slide {number} of {count}"
 msgstr "Diapositiva {number} de {count}"
+
+msgid "{name}: on"
+msgstr "{name}: sí"
+
+msgid "{name}: off"
+msgstr "{name}: no"

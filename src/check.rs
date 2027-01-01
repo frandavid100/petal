@@ -131,6 +131,16 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     if let Some(dialog) = adw::prelude::AdwApplicationWindowExt::visible_dialog(&window.window) {
         adw::prelude::AdwDialogExt::force_close(&dialog);
     }
+    // Con un diálogo abierto, Ctrl+Z no es del documento.
+    let app = window.window.application().ok_or("no hay aplicación")?;
+    let undo = || !app.accels_for_action("deck.undo").is_empty();
+    let dialog = adw::Dialog::new();
+    adw::prelude::AdwDialogExt::present(&dialog, Some(&window.window));
+    glib::timeout_future(Duration::from_secs(1)).await;
+    ensure("teclas con un diálogo", !undo());
+    adw::prelude::AdwDialogExt::force_close(&dialog);
+    glib::timeout_future(Duration::from_secs(1)).await;
+    ensure("teclas al cerrarlo", undo());
 
     // El primero se reproduce tal como ha quedado en el archivo.
     let mut bad = !plays(&doc, "guardado").await;
