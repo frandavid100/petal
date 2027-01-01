@@ -1,5 +1,5 @@
 //! Da órdenes del motor a una presentación y la guarda, para aislar un fallo:
-//! `cargo run --example play ENTRADA SALIDA.pptx 'edit.select {"ids": [2]}' 'arrange.rotateRight {}'`.
+//! `cargo run --features herramientas --example play ENTRADA SALIDA.pptx 'edit.select {"ids": [2]}' 'arrange.rotateRight {}'`.
 //! Sin órdenes, enseña los objetos de cada diapositiva.
 use deckcraft_engine::{Session, cmd::file};
 use serde_json::{Value, json};
