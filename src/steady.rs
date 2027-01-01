@@ -28,6 +28,9 @@ pub fn watch(bar: &adw::TabBar) {
             PropagationPhase::None
         };
         each_drag(&bar, &|drag| drag.set_propagation_phase(phase));
+        if ready && let Some(view) = bar.downcast_ref::<adw::TabBar>().and_then(|b| b.view()) {
+            forget_place(&view);
+        }
     });
     bar.add_controller(press);
 }
@@ -40,6 +43,16 @@ pub fn hold<'a>(bars: impl Iterator<Item = &'a adw::TabBar>) {
             drag.reset();
             drag.set_propagation_phase(PropagationPhase::None);
         });
+    }
+}
+
+/// La barra recuerda en qué lugar quedó la última que se arrastró y, si la siguiente sale de un
+/// tirón, la busca allí, aunque ya no haya tantas. Decirle que la primera está la primera no mueve
+/// nada. (De Stem.)
+fn forget_place(view: &adw::TabView) {
+    let first = view.n_pinned_pages();
+    if view.n_pages() > first {
+        view.emit_by_name::<()>("page-reordered", &[&view.nth_page(first), &first]);
     }
 }
 
