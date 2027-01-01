@@ -1,0 +1,221 @@
+diff --git a/crates/format/src/lib.rs b/crates/format/src/lib.rs
+index 52cbe3eb..f450778c 100644
+--- a/crates/format/src/lib.rs
++++ b/crates/format/src/lib.rs
+@@ -381,6 +381,11 @@ fn sane_shapes(shapes: &mut [deckcraft_model::Shape], depth: usize) {
+ /// [`sane_shapes`] over every slide, layout and master; slides are only copied when they change.
+ pub fn sane_numbers(p: &mut Presentation) {
+     for slide in &mut p.slides {
++        // Nobody else has the slides of a file that was just read: no copy is needed.
++        if let Some(own) = Arc::get_mut(slide) {
++            sane_shapes(&mut own.shapes, 0);
++            continue;
++        }
+         let mut fixed = (**slide).clone();
+         sane_shapes(&mut fixed.shapes, 0);
+         if fixed != **slide {
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index f3785976..eb2c7653 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -2354,7 +2354,7 @@ fn infer_date_format(slides: &[Arc<deckcraft_model::Slide>]) -> String {
+ }
+ 
+ pub(crate) fn pres_from_craft(p: craft_pptx::Presentation) -> deckcraft_model::Presentation {
+-    let slides: Vec<Arc<deckcraft_model::Slide>> = p.slides.into_iter().map(|s| Arc::new(slide_from((*s).clone()))).collect();
++    let slides: Vec<Arc<deckcraft_model::Slide>> = p.slides.into_iter().map(|s| Arc::new(slide_from(Arc::unwrap_or_clone(s)))).collect();
+     let mut header_footer = deckcraft_model::HeaderFooter {
+         date: p.header_footer.date,
+         slide_number: p.header_footer.slide_number,
+@@ -2372,9 +2372,9 @@ pub(crate) fn pres_from_craft(p: craft_pptx::Presentation) -> deckcraft_model::P
+         slide_size: p.slide_size,
+         notes_size: p.notes_size,
+         slides,
+-        masters: p.masters.into_iter().map(|m| Arc::new(master_from((*m).clone()))).collect(),
+-        notes_master: p.notes_master.map(|m| Arc::new(master_from((*m).clone()))),
+-        handout_master: p.handout_master.map(|m| Arc::new(master_from((*m).clone()))),
++        masters: p.masters.into_iter().map(|m| Arc::new(master_from(Arc::unwrap_or_clone(m)))).collect(),
++        notes_master: p.notes_master.map(|m| Arc::new(master_from(Arc::unwrap_or_clone(m)))),
++        handout_master: p.handout_master.map(|m| Arc::new(master_from(Arc::unwrap_or_clone(m)))),
+         sections: p
+             .sections
+             .into_iter()
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+index da2e5fc8..3f759f90 100644
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -116,7 +116,11 @@ fn preflight_slides(bytes: &[u8]) -> Result<Vec<String>, PptxError> {
+ }
+ 
+ fn has_unfolded_paragraph_builds(p: &Presentation) -> bool {
+-    p.slides.iter().any(|s| s.animations.windows(2).any(|w| w[0].paragraph.is_some() && w[1].paragraph.is_some() && w[0].shape == w[1].shape))
++    p.slides.iter().any(|s| has_unfolded_builds(s))
++}
++
++fn has_unfolded_builds(s: &deckcraft_model::Slide) -> bool {
++    s.animations.windows(2).any(|w| w[0].paragraph.is_some() && w[1].paragraph.is_some() && w[0].shape == w[1].shape)
+ }
+ 
+ #[derive(Default)]
+@@ -557,6 +561,12 @@ fn post_import_timing(bytes: &[u8], pres: &mut Presentation) {
+         return;
+     };
+     for (i, s) in list.children(craft_xml::Local("sldId")).take(MAX_SLIDE_ENTRIES).enumerate() {
++        let Some(slide) = pres.slides.get(i) else { break };
++        // Reading a large slide again takes as long as the first time.
++        let builds = need_builds && has_unfolded_builds(slide);
++        if !builds && !has_media_shapes(&slide.shapes) && !has_unpreviewed_ole_shapes(&slide.shapes) {
++            continue;
++        }
+         let Some(target) = s.attr_local("r:id").and_then(|rid| pres_rels.target(rid)).map(str::to_string) else { continue };
+         let Ok(Some(sb)) = pkg.read_limited(&target, craft_pptx::MAX_XML_PART as u64) else { continue };
+         let Ok(se) = craft_drawingml::xmlx::parse(&sb) else { continue };
+diff --git a/crates/render/src/images.rs b/crates/render/src/images.rs
+index 55bf6abe..7011cba9 100644
+--- a/crates/render/src/images.rs
++++ b/crates/render/src/images.rs
+@@ -220,7 +220,18 @@ fn decode_raster(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
+     if !fits(img.width(), img.height(), max) {
+         return None;
+     }
+-    Some(img.to_rgba8())
++    Some(match img {
++        // The common case, several times faster than through the crate's color conversions.
++        image::DynamicImage::ImageRgb8(rgb) => {
++            let (w, h) = rgb.dimensions();
++            let mut data = vec![255; w as usize * h as usize * 4];
++            for (to, from) in data.as_chunks_mut::<4>().0.iter_mut().zip(rgb.as_chunks::<3>().0) {
++                to[..3].copy_from_slice(from);
++            }
++            image::RgbaImage::from_raw(w, h, data)?
++        }
++        other => other.into_rgba8(),
++    })
+ }
+ 
+ /// A raster picture's own size in 96-dpi pixels (so 0.75 pt each), read from its header: its
+@@ -401,7 +412,7 @@ fn decode_cached(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust) -> Option
+     if w.max(h) > target.max(16) && w.max(h) > 4096.min(target * 2) {
+         let k = target as f64 / w.max(h) as f64;
+         let (nw, nh) = (((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1));
+-        img = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
++        img = crate::shrink::triangle(&img, nw, nh);
+     }
+     apply_adjust(&mut img, adj);
+     let visible = img.pixels().any(|p| p[3] != 0);
+@@ -520,7 +531,7 @@ fn decode_anim(bytes: &[u8], adj: &PictureAdjust) -> Option<Anim> {
+         t += if ms <= 10.0 { 0.1 } else { ms / 1000.0 };
+         let mut img = f.into_buffer();
+         if img.dimensions() != (nw, nh) {
+-            img = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
++            img = crate::shrink::triangle(&img, nw, nh);
+         }
+         apply_adjust(&mut img, adj);
+         frames.push(pixmap(&img)?);
+diff --git a/crates/render/src/lib.rs b/crates/render/src/lib.rs
+index ed0de20f..b054cb35 100644
+--- a/crates/render/src/lib.rs
++++ b/crates/render/src/lib.rs
+@@ -67,6 +67,7 @@ mod geometry;
+ mod opts;
+ mod raster;
+ mod renderer;
++mod shrink;
+ mod slide;
+ mod stroke;
+ mod text_draw;
+diff --git a/crates/render/src/shrink.rs b/crates/render/src/shrink.rs
+new file mode 100644
+index 00000000..4e367b3c
+--- /dev/null
++++ b/crates/render/src/shrink.rs
+@@ -0,0 +1,89 @@
++//! Smaller copies of pictures. [`triangle`] gives the same bytes as `image::imageops::resize` with
++//! `FilterType::Triangle`, which walks the picture by columns, one pixel at a time: in a slide with
++//! photos that took longer than decoding and drawing them. Here it is done row by row, and without a
++//! copy of the picture in floating point.
++
++use image::RgbaImage;
++
++/// The source pixels that make up one of the result, and how much each counts.
++struct Taps {
++    first: usize,
++    weights: Vec<f32>,
++}
++
++fn taps(from: u32, to: u32) -> Vec<Taps> {
++    let ratio = from as f32 / to as f32;
++    let scale = ratio.max(1.0);
++    (0..to)
++        .map(|out| {
++            let center = (out as f32 + 0.5) * ratio;
++            let first = ((center - scale).floor() as i64).clamp(0, from as i64 - 1);
++            let end = ((center + scale).ceil() as i64).clamp(first + 1, from as i64);
++            let center = center - 0.5;
++            let weight = |i: i64| {
++                let x = ((i as f32 - center) / scale).abs();
++                if x < 1.0 { 1.0 - x } else { 0.0 }
++            };
++            let mut weights: Vec<f32> = (first..end).map(weight).collect();
++            let sum = weights.iter().fold(0.0, |sum, w| sum + w);
++            weights.iter_mut().for_each(|w| *w /= sum);
++            Taps { first: first as usize, weights }
++        })
++        .collect()
++}
++
++/// `img` in `to_w` × `to_h` pixels.
++pub fn triangle(img: &RgbaImage, to_w: u32, to_h: u32) -> RgbaImage {
++    let (w, h) = img.dimensions();
++    if w == 0 || h == 0 || to_w == 0 || to_h == 0 || (w, h) == (to_w, to_h) {
++        return image::imageops::resize(img, to_w, to_h, image::imageops::FilterType::Triangle);
++    }
++    let stride = w as usize * 4;
++    let (columns, rows) = (taps(w, to_w), taps(h, to_h));
++    let mut out = RgbaImage::new(to_w, to_h);
++    let mut line = vec![0f32; stride];
++    for (row, out) in rows.iter().zip(out.chunks_exact_mut(to_w as usize * 4)) {
++        line.fill(0.0);
++        for (source, weight) in img.chunks_exact(stride).skip(row.first).zip(&row.weights) {
++            for (sum, value) in line.iter_mut().zip(source) {
++                *sum += f32::from(*value) * weight;
++            }
++        }
++        let (pixels, _) = line.as_chunks::<4>();
++        for (column, out) in columns.iter().zip(out.chunks_exact_mut(4)) {
++            let mut sum = [0f32; 4];
++            for (pixel, weight) in pixels[column.first..].iter().zip(&column.weights) {
++                for (sum, value) in sum.iter_mut().zip(pixel) {
++                    *sum += value * weight;
++                }
++            }
++            for (out, sum) in out.iter_mut().zip(sum) {
++                // The same as `round`, without a call for each value.
++                let sum = sum.clamp(0.0, 255.0);
++                let whole = sum as u8;
++                *out = whole + u8::from(sum - f32::from(whole) >= 0.5);
++            }
++        }
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn same_bytes_as_the_image_crate() {
++        let mut seed = 7u32;
++        let mut noise = || {
++            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++            (seed >> 24) as u8
++        };
++        for ((w, h), (to_w, to_h)) in [((301, 200), (64, 43)), ((97, 131), (96, 130)), ((40, 9), (16, 1)), ((5, 300), (1, 64)), ((30, 20), (45, 60))]
++        {
++            let img = RgbaImage::from_fn(w, h, |_, _| image::Rgba([noise(), noise(), noise(), noise()]));
++            let expected = image::imageops::resize(&img, to_w, to_h, image::imageops::FilterType::Triangle);
++            assert!(triangle(&img, to_w, to_h) == expected, "{w}×{h} to {to_w}×{to_h}");
++        }
++    }
++}
