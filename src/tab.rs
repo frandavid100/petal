@@ -1023,10 +1023,9 @@ impl Tab {
                 }
                 let text = copied["text"].as_str().unwrap_or_default();
                 parts.push(gdk::ContentProvider::for_value(&text.to_value()));
-                let _ = self
-                    .canvas
-                    .clipboard()
-                    .set_content(Some(&gdk::ContentProvider::new_union(&parts)));
+                let content = gdk::ContentProvider::new_union(&parts);
+                let _ = self.canvas.clipboard().set_content(Some(&content));
+                COPIED.replace(Some(content.downgrade()));
             }
             Err(error) => self.refuse(&error),
         }
@@ -1035,8 +1034,10 @@ impl Tab {
 
     fn paste(self: &Rc<Self>) {
         let clipboard = self.canvas.clipboard();
-        // Lo copiado en Petal lo guarda el motor entero, con objetos y formato.
-        if clipboard.is_local() {
+        // Lo copiado de una diapositiva lo guarda el motor entero, con objetos y formato. Lo
+        // copiado en las notas o en la búsqueda también es de Petal, pero es solo texto.
+        let copied = COPIED.with_borrow(|c| c.as_ref().and_then(|c| c.upgrade()));
+        if copied.is_some() && clipboard.content() == copied {
             self.command("edit.paste", json!({}));
             return;
         }
@@ -1148,6 +1149,11 @@ impl Tab {
         });
         popover.popup();
     }
+}
+
+thread_local! {
+    /// Lo último que se copió de una diapositiva, en cualquier ventana.
+    static COPIED: RefCell<Option<glib::WeakRef<gdk::ContentProvider>>> = const { RefCell::new(None) };
 }
 
 /// Copiar, cortar y pegar solo valen con el foco en el lienzo o en las diapositivas; en las
