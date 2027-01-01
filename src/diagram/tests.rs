@@ -221,3 +221,43 @@ fn diagrams_from_real() {
     }
     assert_eq!(wrong, 0);
 }
+
+#[test]
+fn new_diagrams_come_back_whole_and_can_be_edited() {
+    for kind in Kind::ALL {
+        let mut doc = defaults::new_presentation(None);
+        let mut shape = new::build(&mut doc, kind, None).unwrap();
+        // Como cuando ocupa el hueco del contenido.
+        shape.ph = Some(deckcraft_engine::model::Placeholder {
+            idx: 1,
+            ..Default::default()
+        });
+        let (id, drawn) = (shape.id, shape.clone());
+        Arc::make_mut(&mut doc.slides[0]).shapes = vec![shape];
+        let old = items(&doc, 0, id).unwrap();
+        let mut more = old.clone();
+        more.push(Item {
+            text: "Podar".into(),
+            level: old.last().unwrap().level,
+            ..Default::default()
+        });
+        assert!(set_items(&mut doc, 0, id, &more));
+        if let Some(out) = std::env::var_os("PETAL_OUT") {
+            let mut both = doc.clone();
+            let mut first = (*both.slides[0]).clone();
+            first.shapes = vec![drawn];
+            both.slides.insert(0, Arc::new(first));
+            let to = std::path::Path::new(&out).join(format!("{}.pptx", kind.id()));
+            std::fs::write(&to, deckcraft_pptx::export(&both).unwrap()).unwrap();
+            for n in 0..2 {
+                let (png, ..) = deckcraft_engine::cmd::file::render_png(&both, n, 0.5, true);
+                std::fs::write(to.with_extension(format!("{n}.png")), png).unwrap();
+            }
+        }
+        let (doc, id) = again(&doc);
+        assert_eq!(texts(&doc, id).len(), old.len() + 1, "{kind:?}");
+        assert!(doc.slides[0].shapes[0].ph.is_some());
+        assert!(text::mess(find_shape(&doc.slides[0].shapes, id).unwrap()) < 0.01);
+        assert!(outcome(&doc, 0, id, &more).unseen.iter().all(|u| !u));
+    }
+}

@@ -1268,3 +1268,21 @@ msgstr "Bajar"
 
 msgid "With this change, items that were moved by hand will go back to their usual place."
 msgstr "Con este cambio, los elementos que se movieron a mano volverán a su sitio habitual."
+
+msgid "Insert Diagram"
+msgstr "Insertar diagrama"
+
+msgid "Process"
+msgstr "Proceso"
+
+msgid "Cycle"
+msgstr "Ciclo"
+
+msgid "Hierarchy"
+msgstr "Jerarquía"
+
+msgid "Item {n}"
+msgstr "Elemento {n}"
+
+msgid "List"
+msgstr "Lista"

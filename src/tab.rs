@@ -142,6 +142,17 @@ impl Tab {
             let alt = action("alt-text", Tab::alt_text);
             action("comment", review::comment);
             action("diagram-items", diagram::edit);
+            let diagram = gio::SimpleAction::new("diagram-insert", Some(glib::VariantTy::STRING));
+            diagram.connect_activate({
+                let weak = weak.clone();
+                move |_, id| {
+                    let kind = id.and_then(|id| id.str()).and_then(diagram::Kind::from_id);
+                    if let (Some(tab), Some(kind)) = (weak.upgrade(), kind) {
+                        diagram::insert(&tab, kind);
+                    }
+                }
+            });
+            group.add_action(&diagram);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
             action("paste", Tab::paste);
