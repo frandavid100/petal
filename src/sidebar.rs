@@ -30,6 +30,8 @@ struct Row {
     picture: gtk::Picture,
     number: gtk::Label,
     drawn: RefCell<Option<Drawn>>,
+    /// Con qué se puso al día: la diapositiva, su sitio y su alto.
+    shown: RefCell<Option<(Arc<Slide>, usize, i32)>>,
 }
 
 pub struct Sidebar {
@@ -79,6 +81,13 @@ impl Sidebar {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_, key, _, state| {
+                if state.contains(gdk::ModifierType::ALT_MASK) {
+                    return match key {
+                        gdk::Key::Up | gdk::Key::KP_Up => this.shift(false),
+                        gdk::Key::Down | gdk::Key::KP_Down => this.shift(true),
+                        _ => glib::Propagation::Proceed,
+                    };
+                }
                 let command = match key {
                     gdk::Key::Delete | gdk::Key::BackSpace => "slide.delete",
                     gdk::Key::Return | gdk::Key::KP_Enter => "slide.new",
@@ -108,13 +117,46 @@ impl Sidebar {
         rows.iter().map(|r| (r.id, r.picture.clone())).collect()
     }
 
+    /// Mueve la diapositiva un sitio, con Alt y las flechas. El teclado se queda en ella, y el lector
+    /// de pantalla dice su número nuevo al volver a enfocarla.
+    fn shift(self: &Rc<Self>, down: bool) -> glib::Propagation {
+        let from = self.list.selected_row().map(|row| row.index() as usize);
+        let uid = self.uid.get();
+        let divided = engine::read(uid, |d| !d.doc.sections.is_empty());
+        if let Some(from) = from.filter(|_| divided == Some(true)) {
+            self.keep_focus(|| {
+                engine::step(uid, "Move Slide", |doc, selection| {
+                    sections::shift(doc, selection, from, down).then_some(())
+                });
+            });
+            return glib::Propagation::Stop;
+        }
+        let to = from.and_then(|from| {
+            if down {
+                Some(from + 1).filter(|to| *to < self.rows.borrow().len())
+            } else {
+                from.checked_sub(1)
+            }
+        });
+        if let (Some(from), Some(to)) = (from, to) {
+            self.run("slide.move", json!({"from": from, "to": to}));
+        }
+        glib::Propagation::Stop
+    }
+
+    fn run(self: &Rc<Self>, command: &str, params: serde_json::Value) {
+        self.keep_focus(|| {
+            let result = engine::run(self.uid.get(), command, params);
+            if let ("slide.new", Ok(new)) = (command, result) {
+                footers::follow(self.uid.get(), &new);
+            }
+        });
+    }
+
     /// Hace algo con la diapositiva elegida sin que el teclado salga de la lista. Las filas se rehacen
     /// ya, y sin el foco: si se quita la que lo tiene, GTK lo mueve después por su cuenta.
-    fn run(self: &Rc<Self>, command: &str, params: serde_json::Value) {
-        let result = engine::run(self.uid.get(), command, params);
-        if let ("slide.new", Ok(new)) = (command, result) {
-            footers::follow(self.uid.get(), &new);
-        }
+    fn keep_focus(self: &Rc<Self>, act: impl FnOnce()) {
+        act();
         // Sin diapositivas, que GTK lleve el foco a lo siguiente.
         let empty = engine::read(self.uid.get(), |d| d.doc.slides.is_empty()).unwrap_or(true);
         if let Some(window) = self.list.root().and_downcast::<gtk::Window>()
@@ -168,17 +210,27 @@ impl Sidebar {
         }
         self.head(&doc);
         let ratio = doc.slide_size.height / doc.slide_size.width.max(1.0);
+        let height = (WIDTH * ratio) as i32;
         for (i, (row, slide)) in self.rows.borrow().iter().zip(&doc.slides).enumerate() {
+            // Con cada letra cambia una sola: repasar todas costaba más que dibujarla.
+            let same = |s: &(Arc<Slide>, usize, i32)| {
+                Arc::ptr_eq(&s.0, slide) && (s.1, s.2) == (i, height)
+            };
+            if row.shown.borrow().as_ref().is_some_and(same) {
+                continue;
+            }
+            row.shown.replace(Some((slide.clone(), i, height)));
             row.number.set_label(&(i + 1).to_string());
-            row.picture
-                .set_size_request(WIDTH as i32, (WIDTH * ratio) as i32);
+            row.picture.set_size_request(WIDTH as i32, height);
             row.picture
                 .set_opacity(if slide.hidden { 0.35 } else { 1.0 });
-            row.row.set_tooltip_text(
-                slide
-                    .hidden
-                    .then_some(t!("Hidden: skipped when presenting")),
-            );
+            let tip = slide
+                .hidden
+                .then_some(t!("Hidden: skipped when presenting"));
+            // Ponerlo pregunta a la pantalla dónde está el puntero, aunque sea el mismo.
+            if row.row.tooltip_text().as_deref() != tip {
+                row.row.set_tooltip_text(tip);
+            }
             let number = (i + 1).to_string();
             let mut name = t!("Slide {number}").replace("{number}", &number);
             let title = slide.title();
@@ -198,6 +250,13 @@ impl Sidebar {
         }
         self.syncing.set(false);
         self.draw(doc);
+    }
+
+    /// Cuántas filas hay y cuál está elegida.
+    #[cfg(test)]
+    pub fn state(&self) -> (usize, Option<i32>) {
+        let row = self.list.selected_row().map(|r| r.index());
+        (self.rows.borrow().len(), row)
     }
 
     /// Pone el nombre de cada sección encima de su primera miniatura.
@@ -452,6 +511,7 @@ impl Sidebar {
             picture,
             number,
             drawn: RefCell::new(None),
+            shown: RefCell::new(None),
         })
     }
 }

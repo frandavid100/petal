@@ -4,7 +4,7 @@ DeckCraft lee y escribe los PPTX con `craft-pptx`, una pieza de
 [craft-libs](https://github.com/storytold/craft-libs), que se apoya en `craft-drawingml`.
 `vendor/craft-pptx` y `vendor/craft-drawingml` son sus copias en la revisión `c7f3ca30` con los
 arreglos de esta tabla que van a craft-libs. Los que van a deckcraft
-están en la rama `petal` de [nuestra copia](https://github.com/frandavid100/deckcraft/tree/petal),
+están en la rama `petal-estable` de [nuestra copia](https://github.com/frandavid100/deckcraft/tree/petal-estable),
 que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` apunta a ella.
 
 | Rama de la propuesta | Qué arregla | Se propone a |
@@ -91,6 +91,19 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/typing-in-field` | Un número de diapositiva o una fecha son una sola pieza: escribir dentro los partía, y borrar una parte dejaba el resto | deckcraft |
 | `fix/shrunk-text-size` | El texto que se encoge para caber guardaba su tamaño redondeado hacia arriba: al volver a abrir podía saltar de línea en otro sitio | deckcraft |
 | `fix/layout-animations` | Al cambiar de diseño, un hueco vacío que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
+| `fix/ppt-properties` | El título, el autor y las fechas de un .ppt, que no se leían: al guardar como .pptx se perdían | deckcraft |
+| `fix/ppt-comments` | Los comentarios de un .ppt: no se leían, y al guardar como .pptx se perdían | deckcraft |
+| `fix/ppt-transitions` | Las transiciones de un .ppt y el paso automático de sus diapositivas, que no se leían | deckcraft |
+| `fix/ppt-connectors` | Las líneas de un .ppt siguen unidas a sus formas; se guardaban sueltas | deckcraft |
+| `fix/ppt-shows` | Cómo se presenta un .ppt (en bucle, en un quiosco, sin tiempos, solo unas diapositivas) y sus selecciones | deckcraft |
+| `fix/ppt-tables` | Las tablas de un .ppt, que llegaban como un grupo de rectángulos y líneas | deckcraft |
+| `fix/ppt-embedded` | Los objetos incrustados de un `.ppt` (hojas de cálculo, documentos) conservan sus datos, y no solo su imagen. | deckcraft |
+| `fix/ppt-fonts` | Las letras incrustadas en un `.ppt`, que se perdían al guardarlo como `.pptx` |
+| espera a craft-libs 4280 y 2890 | Las animaciones de un `.ppt`, que se perdían enteras | deckcraft |
+| espera a la propuesta 65 y a craft-libs 4280 y 2890 | Los sonidos y los vídeos de un `.ppt`, que se quedaban en su imagen | deckcraft |
+| `perf/shrink-pictures` | Las fotos grandes se reducen por filas antes de dibujarlas: más deprisa y con los mismos píxeles | deckcraft |
+| `perf/read-slides-once` | Al abrir, cada diapositiva se lee y se copia una sola vez | deckcraft |
+| no se propone: los autores solo dan una de esas pasadas | Al abrir, las partes sin contenido alternativo no se recorren buscándolo | craft-libs |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.

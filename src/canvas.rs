@@ -65,6 +65,9 @@ impl Frame {
 /// Dónde está el cursor: solo se desliza dentro del mismo objeto.
 type Place = (usize, ShapeId);
 
+/// Con qué medidas y color se dibujó lo que va encima de la diapositiva.
+type Seen = (i32, i32, (f64, f64), f64, gdk::RGBA);
+
 #[derive(Default)]
 pub struct Inner {
     uid: Cell<u64>,
@@ -88,6 +91,10 @@ pub struct Inner {
     cell: RefCell<Motion<Place, 4>>,
     /// Cuándo empezó a parpadear el cursor; nada, si tiene que empezar de nuevo.
     blink: Cell<Option<i64>>,
+    /// Lo que va encima de la diapositiva menos el cursor, para no repetirlo mientras solo se
+    /// mueva o parpadee el cursor.
+    above: RefCell<Option<(Seen, gsk::RenderNode)>>,
+    line: RefCell<Option<(Place, [Point; 2])>>,
     shown: Cell<bool>,
     ticking: Cell<bool>,
     pins: RefCell<Vec<(Pin, gtk::Button)>>,
@@ -552,9 +559,15 @@ impl Canvas {
 
     // --- Dibujo ---------------------------------------------------------------------------
 
+    /// Vuelve a dibujar también lo que va encima de la diapositiva.
+    fn redraw(&self) {
+        self.imp().above.take();
+        self.queue_draw();
+    }
+
     /// Vuelve a dibujar lo que haya cambiado. La imagen anterior sigue a la vista mientras tanto.
     pub fn refresh(&self) {
-        self.queue_draw();
+        self.redraw();
         self.sync_crop();
         let imp = self.imp();
         if imp.busy.get() || self.width() < 1 {
@@ -645,7 +658,7 @@ impl Canvas {
                     imp.undrawable.replace(Some(frame));
                 }
             }
-            canvas.queue_draw();
+            canvas.redraw();
             canvas.refresh();
         });
     }
@@ -679,24 +692,39 @@ impl Canvas {
         if let Some(crop) = imp.crop.borrow().as_ref() {
             crop.draw_image(snapshot, (ox, oy), k);
         }
-        let bounds = graphene::Rect::new(0.0, 0.0, self.width() as f32, self.height() as f32);
-        let cr = snapshot.append_cairo(&bounds);
         let accent = adw::StyleManager::default().accent();
-        imp.shown.set(false);
+        let (width, height) = (self.width(), self.height());
+        let seen = (width, height, imp.origin.get(), k, accent);
+        let kept = imp.above.borrow().as_ref().is_some_and(|a| a.0 == seen);
         engine::session(|s| {
-            let tool = s.tool.clone();
-            let animate = posy_ui::animates(self) && !tool.dragging();
-            let points = s
-                .active()
-                .filter(|d| d.uid == imp.uid.get())
-                .and_then(|d| tool.editing_points(d));
-            if let Some(state) = s.documents().iter().find(|d| d.uid == imp.uid.get()) {
-                self.draw_selection(&cr, state, &accent, points);
-                self.draw_cell(&cr, state, &accent, animate);
-                self.draw_text_edit(&cr, state, &accent, animate);
-                self.draw_gesture(&cr, &tool, &accent);
+            let animate = posy_ui::animates(self) && !s.tool.dragging();
+            let state = s.documents().iter().find(|d| d.uid == imp.uid.get());
+            if !kept || imp.cell.borrow().is_moving() {
+                let above = gtk::Snapshot::new();
+                let bounds = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+                let cr = above.append_cairo(&bounds);
+                imp.line.take();
+                if let Some(state) = state {
+                    let points = s
+                        .active()
+                        .filter(|d| d.uid == state.uid)
+                        .and_then(|d| s.tool.editing_points(d));
+                    self.draw_selection(&cr, state, &accent, points);
+                    self.draw_cell(&cr, state, &accent, animate);
+                    self.draw_text_range(&cr, state, &accent);
+                    self.draw_gesture(&cr, &s.tool, &accent);
+                    imp.line.replace(self.caret_place(state));
+                }
+                drop(cr);
+                imp.above.replace(above.to_node().map(|node| (seen, node)));
             }
+            if let Some((_, node)) = imp.above.borrow().as_ref() {
+                snapshot.append_node(node);
+            }
+            self.draw_caret(snapshot, animate);
             if let Some(crop) = imp.crop.borrow().as_ref() {
+                let bounds = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+                let cr = snapshot.append_cairo(&bounds);
                 crop.draw_frame(&cr, self.to_widget(), &accent);
             }
         });
@@ -825,52 +853,55 @@ impl Canvas {
         }
     }
 
-    fn draw_text_edit(
-        &self,
-        cr: &gtk::cairo::Context,
-        st: &DocState,
-        accent: &gdk::RGBA,
-        animate: bool,
-    ) {
-        let target = st.selection.text.as_ref().filter(|t| !t.notes);
-        let line = target
-            .filter(|t| !t.is_range() && self.has_focus())
-            .and_then(|t| {
-                let (top, bottom) = text::caret_line(st, t)?;
-                Some(((st.selection.slide, t.shape), [top, bottom]))
-            });
-        let line = self.imp().caret.borrow_mut().go(line, self.now(), animate);
-        self.imp().shown.set(line.is_some());
-        let Some(target) = target else {
+    fn draw_text_range(&self, cr: &gtk::cairo::Context, st: &DocState, accent: &gdk::RGBA) {
+        let target = st.selection.text.as_ref();
+        let Some(target) = target.filter(|t| !t.notes && t.is_range()) else {
+            return;
+        };
+        let Some((layout, transform)) = text::text_frame(st, target) else {
             return;
         };
         let view = self.to_widget();
-        if target.is_range() {
-            if let Some((layout, transform)) = text::text_frame(st, target) {
-                let (a, b) = target.ordered();
-                let pos = |p: (usize, usize)| Pos { para: p.0, ch: p.1 };
-                color(cr, accent, 0.3);
-                for rect in layout.selection_rects(pos(a), pos(b)) {
-                    polygon(cr, quad(rect).map(|p| view * transform * p));
-                    let _ = cr.fill();
-                }
-            }
-        } else if let Some(line) = line {
-            let [top, bottom] = line.map(|p| view * p);
-            let opacity = self.caret_opacity();
-            // Con un borde claro se ve también sobre un fondo oscuro.
-            for (width, shade) in [(3.0, 1.0), (1.5, 0.0)] {
-                cr.set_source_rgba(
-                    shade,
-                    shade,
-                    shade,
-                    if shade > 0.5 { 0.6 } else { 1.0 } * opacity,
-                );
-                cr.set_line_width(width);
-                cr.move_to(top.x, top.y);
-                cr.line_to(bottom.x, bottom.y);
-                let _ = cr.stroke();
-            }
+        let (a, b) = target.ordered();
+        let pos = |p: (usize, usize)| Pos { para: p.0, ch: p.1 };
+        color(cr, accent, 0.3);
+        for rect in layout.selection_rects(pos(a), pos(b)) {
+            polygon(cr, quad(rect).map(|p| view * transform * p));
+            let _ = cr.fill();
+        }
+    }
+
+    /// Dónde va el cursor, si se está escribiendo.
+    fn caret_place(&self, st: &DocState) -> Option<(Place, [Point; 2])> {
+        let target = st.selection.text.as_ref();
+        let target = target.filter(|t| !t.notes && !t.is_range() && self.has_focus())?;
+        let (top, bottom) = text::caret_line(st, target)?;
+        Some(((st.selection.slide, target.shape), [top, bottom]))
+    }
+
+    /// El cursor va aparte y ocupa solo su sitio: al parpadear no se vuelve a pintar el lienzo.
+    fn draw_caret(&self, snapshot: &gtk::Snapshot, animate: bool) {
+        let line = *self.imp().line.borrow();
+        let line = self.imp().caret.borrow_mut().go(line, self.now(), animate);
+        self.imp().shown.set(line.is_some());
+        let Some(line) = line else { return };
+        let view = self.to_widget();
+        let [top, bottom] = line.map(|p| view * p);
+        let (left, right) = (top.x.min(bottom.x) - 3.0, top.x.max(bottom.x) + 3.0);
+        let (up, down) = (top.y.min(bottom.y) - 3.0, top.y.max(bottom.y) + 3.0);
+        let (x, y) = (left.floor(), up.floor());
+        let (w, h) = (right.ceil() - x, down.ceil() - y);
+        let bounds = graphene::Rect::new(x as f32, y as f32, w as f32, h as f32);
+        let cr = snapshot.append_cairo(&bounds);
+        let opacity = self.caret_opacity();
+        // Con un borde claro se ve también sobre un fondo oscuro.
+        for (width, shade) in [(3.0, 1.0), (1.5, 0.0)] {
+            let strength = if shade > 0.5 { 0.6 } else { 1.0 };
+            cr.set_source_rgba(shade, shade, shade, strength * opacity);
+            cr.set_line_width(width);
+            cr.move_to(top.x, top.y);
+            cr.line_to(bottom.x, bottom.y);
+            let _ = cr.stroke();
         }
     }
 
@@ -1095,7 +1126,7 @@ impl Canvas {
                 canvas.send(PointerKind::Move, x, y, controller.current_event_state());
                 canvas.set_cursor_from_name(Some(canvas.cursor_name()));
                 if engine::session(|s| !s.tool.sites.is_empty()) {
-                    canvas.queue_draw();
+                    canvas.redraw();
                 }
             }
         ));
@@ -1311,7 +1342,7 @@ impl Canvas {
             input,
             move |_| {
                 input.focus_out();
-                canvas.queue_draw();
+                canvas.redraw();
             }
         ));
         self.add_controller(focus);
@@ -1444,7 +1475,7 @@ impl Canvas {
     fn wake_caret(&self) {
         self.imp().blink.set(None);
         self.place_input();
-        self.queue_draw();
+        self.redraw();
     }
 
     fn now(&self) -> i64 {
@@ -1575,4 +1606,36 @@ fn handle(cr: &gtk::cairo::Context, at: Point, accent: &gdk::RGBA, filled: bool)
     }
     cr.set_line_width(1.5);
     let _ = cr.stroke();
+}
+
+#[cfg(test)]
+impl Canvas {
+    /// Se ve la presentación como está ahora.
+    pub fn settled(&self) -> bool {
+        let imp = self.imp();
+        let now = engine::read(imp.uid.get(), |d| (d.doc.clone(), d.selection.slide));
+        !imp.busy.get()
+            && now.is_some_and(|(doc, slide)| {
+                let drawn = imp.drawn.borrow();
+                doc.slides.is_empty()
+                    || drawn
+                        .as_ref()
+                        .is_some_and(|(f, _)| f.slide == slide && Arc::ptr_eq(&f.doc, &doc))
+            })
+    }
+
+    /// El centro de un objeto, en puntos del lienzo, si está a la vista.
+    pub fn center(&self, id: u32) -> Option<(f64, f64)> {
+        let place = engine::read(self.imp().uid.get(), |d| {
+            let shape = d.shape(ShapeId(id))?;
+            let x = cmd::xfrm_of(&d.doc, &d.selection, shape);
+            Some(x.affine() * Point::new(x.w / 2.0, x.h / 2.0))
+        })??;
+        let at = self.to_widget() * place;
+        let inside = at.x > 0.0
+            && at.y > 0.0
+            && at.x < f64::from(self.width())
+            && at.y < f64::from(self.height());
+        inside.then_some((at.x, at.y))
+    }
 }

@@ -389,8 +389,17 @@ fn kept_parts(pkg: &Package, pres_path: &str) -> Vec<crate::KeptPart> {
     out
 }
 
+/// False when no `AlternateContent` is written in `xml`. Two-byte text is not looked into.
+fn may_have_alternatives(xml: &[u8]) -> bool {
+    xml.iter().take(4).any(|b| matches!(b, 0 | 0xFE | 0xFF)) || xml.windows(16).any(|w| w == b"AlternateContent")
+}
+
 fn load(pkg: &Package, name: &str) -> Option<Doc> {
     let mut d = pkg.xml(name)?;
+    // Most parts have no alternatives to choose from.
+    if pkg.get(name).is_some_and(|b| !may_have_alternatives(b)) {
+        return Some(d);
+    }
     let rels = pkg.rels(name);
     note_equation_pictures(&mut d.root, 0);
     note_pdf_copies(&mut d.root, 0);
@@ -1309,6 +1318,12 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
     m
 }
 
+/// See [`crate::animations`].
+pub(crate) fn listed(kept: &crate::KeptTiming, tree: &El, shapes: &[crate::Shape]) -> Vec<crate::anim::Animation> {
+    let ids: HashMap<u32, crate::ShapeId> = kept.shapes.iter().copied().collect();
+    timing::animations(&|id| ids.get(&id).copied(), tree, shapes)
+}
+
 /// What a master or layout does in a show: its transition, its shapes' effects and its `p:hf`.
 type Behaviour = (Option<crate::anim::Transition>, Vec<crate::anim::Animation>, Option<crate::KeptTiming>, Option<String>);
 
@@ -1316,7 +1331,7 @@ fn behaviour(imp: &mut Imp, part: &Part, ctx: &shapes::IdCtx, root: &El, shapes:
     let transition = root.child(Local("transition")).and_then(|t| timing::transition(imp, part, t));
     // PowerPoint leaves an empty tree in most of them.
     let tree = root.child(Local("timing")).filter(|t| t.find_all(Local("cTn")).nth(1).is_some());
-    let animations = tree.map(|t| timing::animations(ctx, t, shapes)).unwrap_or_default();
+    let animations = tree.map(|t| timing::animations(&|id| ctx.lookup(id), t, shapes)).unwrap_or_default();
     let kept = tree.and_then(|t| timing::keep(imp, part, ctx, t));
     let hf = root.child(Local("hf")).filter(|e| !has_rel_refs(e)).map(|e| part.keep(e));
     (transition, animations, kept, hf)
@@ -1411,7 +1426,7 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
         s.transition = timing::transition(imp, part, t);
     }
     if let Some(t) = root.child(Local("timing")) {
-        s.animations = timing::animations(&ctx, t, &s.shapes);
+        s.animations = timing::animations(&|id| ctx.lookup(id), t, &s.shapes);
         timing::media_settings(t, &ctx, &mut s.shapes);
         s.timing = timing::keep(imp, part, &ctx, t);
     }

@@ -1,0 +1,283 @@
+From 42b0dbc5363efe241d807b2df440d20bd7d8da91 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 16:55:21 +0000
+Subject: [PATCH] Read the tables of an old .ppt as tables
+
+They were a group of rectangles and lines: their cells could not be edited as
+such, and the .pptx the file was saved as had no table. A cell's text keeps
+its place when it is centred across, which was not drawn.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ crates/ppt/src/convert.rs  |  15 ++++-
+ crates/ppt/src/draw.rs     |   1 +
+ crates/ppt/src/lib.rs      |   1 +
+ crates/ppt/src/table.rs    | 132 +++++++++++++++++++++++++++++++++++++
+ crates/ppt/src/tests.rs    |  44 +++++++++++++
+ crates/render/src/table.rs |   1 +
+ 6 files changed, 192 insertions(+), 2 deletions(-)
+ create mode 100644 crates/ppt/src/table.rs
+
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index 0a1d44fa..a93e5b4e 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -576,7 +576,17 @@ impl<'a> Ctx<'a> {
+             // Children are placed in slide points; the group's child space is its own box.
+             let at = s.xfrm.unwrap_or_default();
+             let inner = Map::into_group(&at, &raw.group_rect.unwrap_or(anchor));
+-            let children = raw.children.iter().filter_map(|c| self.shape(c, scope, depth + 1, inner)).collect();
++            let children: Vec<Shape> = raw.children.iter().filter_map(|c| self.shape(c, scope, depth + 1, inner)).collect();
++            if raw.props.get(prop::TABLE_BOOLS).is_some_and(|v| v & 1 != 0)
++                && let Some(table) = crate::table::table(&children)
++            {
++                // Nothing can be joined to a cell.
++                for child in &raw.children {
++                    self.drawn.remove(&child.spid);
++                }
++                s.kind = ShapeKind::Table(table);
++                return Some(s);
++            }
+             let child = Xfrm::new(at.x, at.y, at.w, at.h);
+             s.kind = ShapeKind::Group { children, child };
+             return Some(s);
+@@ -1063,7 +1073,8 @@ impl<'a> Ctx<'a> {
+             bold: Some(cf.bold.unwrap_or(false)),
+             italic: Some(cf.italic.unwrap_or(false)),
+             underline: Some(if cf.underline.unwrap_or(false) { "sng" } else { "none" }.into()),
+-            baseline: cf.position.filter(|p| *p != 0).map(|p| f64::from(p) / 100.0),
++            // Said even when there is none: a table takes what its text does not say from elsewhere.
++            baseline: Some(f64::from(cf.position.unwrap_or(0)) / 100.0),
+             fill: cf.color.map(|c| Fill::solid(ColorRef::rgb(text_color(c, scheme)))),
+             shadow: cf.shadow.filter(|&on| on).map(|_| text_shadow(scheme)),
+             ..Default::default()
+diff --git a/crates/ppt/src/draw.rs b/crates/ppt/src/draw.rs
+index f718c666..e8163514 100644
+--- a/crates/ppt/src/draw.rs
++++ b/crates/ppt/src/draw.rs
+@@ -70,6 +70,7 @@ pub mod prop {
+     pub const HSP_MASTER: u16 = 0x0301;
+     pub const NAME: u16 = 0x0380;
+     pub const DESCRIPTION: u16 = 0x0381;
++    pub const TABLE_BOOLS: u16 = 0x039F;
+     pub const GROUP_BOOLS: u16 = 0x03BF;
+     /// The properties whose value is an array: a freeform's points, segments, connection sites
+     /// and their angles, adjust handles, guides and text boxes, a gradient's colours, a line's dashes.
+diff --git a/crates/ppt/src/lib.rs b/crates/ppt/src/lib.rs
+index 239942ec..c62112a1 100644
+--- a/crates/ppt/src/lib.rs
++++ b/crates/ppt/src/lib.rs
+@@ -18,6 +18,7 @@ mod geom;
+ mod meta;
+ mod record;
+ mod show;
++mod table;
+ mod text;
+ 
+ use deckcraft_model::Presentation;
+diff --git a/crates/ppt/src/table.rs b/crates/ppt/src/table.rs
+new file mode 100644
+index 00000000..4402111f
+--- /dev/null
++++ b/crates/ppt/src/table.rs
+@@ -0,0 +1,132 @@
++//! A table, which a `.ppt` keeps as a group: a rectangle for each cell, and a line for each border.
++
++use deckcraft_model::table::Row;
++use deckcraft_model::{Cell, Fill, Line, Shape, ShapeKind, Table};
++
++/// Edges closer than this, in points, are one.
++const SAME: f64 = 0.05;
++/// Most cells; PowerPoint 2003 made tables of up to 25 by 25, and later ones are of 75 by 75.
++const MAX_CELLS: usize = 10_000;
++
++/// The table that the converted `shapes` of the group draw, or `None` if they are not the cells and
++/// borders of one: then it stays a group.
++pub fn table(shapes: &[Shape]) -> Option<Table> {
++    let (lines, cells): (Vec<_>, Vec<_>) = shapes.iter().partition(|s| s.is_line());
++    let plain = |s: &&Shape| matches!(s.kind, ShapeKind::Shape) && s.geom.preset_name() == Some("rect");
++    if cells.is_empty() || !cells.iter().all(plain) || shapes.iter().any(|s| s.xfrm.is_none_or(|x| x.rot != 0.0)) {
++        return None;
++    }
++    // Left, top, right and bottom.
++    let sides = |s: &Shape| s.xfrm.map(|x| [x.x, x.y, x.x + x.w, x.y + x.h]);
++    let edges = |low: usize, high: usize| {
++        let mut all: Vec<f64> = cells.iter().filter_map(|s| sides(s)).flat_map(|b| [b.get(low).copied(), b.get(high).copied()]).flatten().collect();
++        all.sort_by(f64::total_cmp);
++        all.dedup_by(|a, b| *a - *b < SAME);
++        all
++    };
++    let (xs, ys) = (edges(0, 2), edges(1, 3));
++    let at = |edges: &[f64], v: f64| {
++        let i = edges.partition_point(|&e| e < v - SAME);
++        edges.get(i).is_some_and(|&e| (e - v).abs() <= SAME).then_some(i)
++    };
++    let (columns, rows) = (xs.len().checked_sub(1)?, ys.len().checked_sub(1)?);
++    if columns == 0 || rows == 0 || columns.checked_mul(rows)? > MAX_CELLS {
++        return None;
++    }
++    // Every cell has one place, and every place a cell.
++    let mut grid: Vec<Vec<Option<Cell>>> = vec![vec![None; columns]; rows];
++    for s in &cells {
++        let [left, top, right, bottom] = sides(s)?;
++        let (c0, r0, c1, r1) = (at(&xs, left)?, at(&ys, top)?, at(&xs, right)?, at(&ys, bottom)?);
++        if c1 <= c0 || r1 <= r0 {
++            return None;
++        }
++        for (r, row) in grid.iter_mut().enumerate().take(r1).skip(r0) {
++            for (c, place) in row.iter_mut().enumerate().take(c1).skip(c0) {
++                if place.is_some() {
++                    return None;
++                }
++                *place = Some(if (r, c) == (r0, c0) {
++                    Cell { grid_span: u32::try_from(c1 - c0).ok()?, row_span: u32::try_from(r1 - r0).ok()?, ..cell(s) }
++                } else {
++                    Cell { h_merge: c > c0, v_merge: r > r0, grid_span: 1, row_span: 1, ..Default::default() }
++                });
++            }
++        }
++    }
++    let cells: Vec<Vec<Cell>> = grid.into_iter().map(|row| row.into_iter().collect::<Option<_>>()).collect::<Option<_>>()?;
++    let sizes = |edges: &[f64]| edges.windows(2).map(|w| w.iter().rev().copied().reduce(|high, low| high - low).unwrap_or(0.0)).collect::<Vec<_>>();
++    let mut table = Table {
++        cols: sizes(&xs),
++        rows: sizes(&ys).into_iter().zip(cells).map(|(height, cells)| Row { height, cells }).collect(),
++        // Everything it shows is in its cells.
++        style: "none".into(),
++        first_row: false,
++        band_row: false,
++        ..Default::default()
++    };
++    for s in lines {
++        let Some(line) = s.line.as_ref().filter(|l| l.fill != Some(Fill::None)) else { continue };
++        let [left, top, right, bottom] = sides(s)?;
++        let (x0, y0, x1, y1) = (at(&xs, left)?, at(&ys, top)?, at(&xs, right)?, at(&ys, bottom)?);
++        if y0 == y1 {
++            for c in x0..x1 {
++                border(&mut table, y0.checked_sub(1), Some(c), BOTTOM, line);
++                border(&mut table, Some(y0), Some(c), TOP, line);
++            }
++        } else if x0 == x1 {
++            for r in y0..y1 {
++                border(&mut table, Some(r), x0.checked_sub(1), RIGHT, line);
++                border(&mut table, Some(r), Some(x0), LEFT, line);
++            }
++        } else {
++            return None;
++        }
++    }
++    join_borders(&mut table);
++    Some(table)
++}
++
++const LEFT: usize = 0;
++const RIGHT: usize = 1;
++const TOP: usize = 2;
++const BOTTOM: usize = 3;
++
++fn border(t: &mut Table, row: Option<usize>, column: Option<usize>, side: usize, line: &Line) {
++    let cell = row.and_then(|r| t.rows.get_mut(r)).and_then(|r| r.cells.get_mut(column?));
++    if let Some(slot) = cell.and_then(|c| c.borders.get_mut(side)) {
++        *slot = Some(line.clone());
++    }
++}
++
++/// A merged cell has the right border of its last column and the bottom one of its last row.
++fn join_borders(t: &mut Table) {
++    for r in 0..t.rows.len() {
++        for c in 0..t.cols.len() {
++            let Some(cell) = t.rows.get(r).and_then(|row| row.cells.get(c)).filter(|cell| !cell.is_covered()) else { continue };
++            let (last_row, last_column) = (r + cell.row_span as usize - 1, c + cell.grid_span as usize - 1);
++            for (row, column, side) in [(r, last_column, RIGHT), (last_row, c, BOTTOM)] {
++                let from = t.rows.get(row).and_then(|row| row.cells.get(column)).and_then(|cell| cell.borders.get(side)).cloned().flatten();
++                if let (Some(line), true) = (from, (row, column) != (r, c)) {
++                    border(t, Some(r), Some(c), side, &line);
++                }
++            }
++        }
++    }
++}
++
++/// The cell a rectangle draws. Its margins and the place of its text are the cell's, not the text's.
++fn cell(s: &Shape) -> Cell {
++    let mut text = s.text.clone().unwrap_or_default();
++    let body = std::mem::take(&mut text.body);
++    let margins = || Some([body.inset_l?, body.inset_r?, body.inset_t?, body.inset_b?]);
++    Cell {
++        fill: s.fill.clone(),
++        margins: margins(),
++        anchor: body.anchor,
++        anchor_ctr: body.anchor_ctr,
++        vertical: body.vert,
++        text,
++        ..Default::default()
++    }
++}
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index ace325ba..0726982f 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1489,3 +1489,47 @@ fn the_show_is_read() {
+     let p = with(0xC).show;
+     assert_eq!((p.range, p.custom_show), (Some((2, 5)), None));
+ }
++
++/// A table is a group of rectangles and lines in the file, and one table in the presentation.
++#[test]
++fn tables_are_read() {
++    let inside = |id: u32, kind: u16, at: [u32; 4], more: Vec<u8>| {
++        container(rt::SP_CONTAINER, 0, &[fsp(kind, id, 0x2), fopt(&[(prop::TEXT_LEFT, 12700)]), atom(rt::CHILD_ANCHOR, 0, &le32(&at)), more])
++    };
++    let cell = |id, at, text| inside(id, 1, at, text_box(4, text, &[]));
++    let line = |id, at| inside(id, 20, at, vec![]);
++    // Three columns and two rows; the first cell of the second row goes over two columns.
++    let cells = [
++        cell(2061, [0, 0, 100, 50], "A"),
++        cell(2062, [100, 0, 300, 50], "B"),
++        cell(2063, [300, 0, 400, 50], "C"),
++        cell(2064, [0, 50, 300, 150], "D"),
++    ];
++    let last = cell(2065, [300, 50, 400, 150], "E");
++    // Under the first row, and after the cell of two columns.
++    let lines = [line(2066, [0, 50, 400, 50]), line(2067, [300, 50, 300, 150])];
++    let group = |is_table: u32, parts: &[Vec<u8>]| {
++        let leader = container(
++            rt::SP_CONTAINER,
++            0,
++            &[atom(rt::FSPGR, 1, &le32(&[0, 0, 400, 150])), fsp(0, 2060, 0x201), fopt(&[(prop::TABLE_BOOLS, is_table)]), anchor(400, 500, 900, 550)],
++        );
++        let art = [&[leader], parts].concat();
++        slide_of(&[container(rt::SPGR_CONTAINER, 0, &art)], &[]).shapes[0].clone()
++    };
++    let all = [&cells[..], &[last], &lines[..]].concat();
++    let ShapeKind::Table(t) = group(0x0001_0001, &all).kind else { panic!("no table") };
++    let text: Vec<Vec<String>> = t.rows.iter().map(|r| r.cells.iter().map(|c| c.text.text()).collect()).collect();
++    assert_eq!(text, [["A", "B", "C"], ["D", "", "E"]]);
++    assert!((t.cols[1] - 2.0 * t.cols[0]).abs() < 1e-6 && (t.rows[1].height - 2.0 * t.rows[0].height).abs() < 1e-6, "{t:?}");
++    let (wide, covered) = (&t.rows[1].cells[0], &t.rows[1].cells[1]);
++    assert_eq!((wide.grid_span, wide.row_span, covered.h_merge, covered.v_merge), (2, 1, true, false));
++    assert_eq!(wide.margins.map(|m| m[0]), Some(1.0));
++    let drawn = |c: &deckcraft_model::Cell| [0, 1, 2, 3].map(|side: usize| c.borders[side].is_some());
++    assert_eq!((drawn(wide), drawn(&t.rows[0].cells[0])), ([false, true, true, false], [false, false, false, true]));
++    assert!(t.rows[1].cells[2].borders[0].is_some());
++    // A group that isn't marked as one, or with a cell missing, stays as it is.
++    for (marked, parts) in [(0, &all[..]), (0x0001_0001, &cells[..])] {
++        assert!(matches!(group(marked, parts).kind, ShapeKind::Group { .. }));
++    }
++}
+diff --git a/crates/render/src/table.rs b/crates/render/src/table.rs
+index 3c786610..77d801d8 100644
+--- a/crates/render/src/table.rs
++++ b/crates/render/src/table.rs
+@@ -323,6 +323,7 @@ pub fn cell_body_with_def(rctx: &Ctx, def: Option<&TableStyleDef>, t: &Table, r:
+     body.body.inset_t = Some(mt);
+     body.body.inset_b = Some(mb);
+     body.body.anchor = Some(cell.anchor.unwrap_or(Anchor::Top));
++    body.body.anchor_ctr = cell.anchor_ctr;
+     if cell.vertical.is_some() {
+         body.body.vert = cell.vertical;
+     }
+-- 
+2.43.0
+

@@ -1,0 +1,164 @@
+From 008118dd3528293063fc26edd981880868de5491 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 16:30:35 +0000
+Subject: [PATCH] Read how an old .ppt is shown, and its custom shows
+
+Showing it again and again, as a kiosk, without its timings or only some slides
+was forgotten, and so were the named selections of slides.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ crates/ppt/src/convert.rs |  4 ++++
+ crates/ppt/src/doc.rs     |  9 ++++++++
+ crates/ppt/src/show.rs    | 48 +++++++++++++++++++++++++++++++++++++--
+ crates/ppt/src/tests.rs   | 30 ++++++++++++++++++++++++
+ 4 files changed, 89 insertions(+), 2 deletions(-)
+
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index e69e5cda..0a1d44fa 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -133,6 +133,10 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+     for (s, id) in &slides {
+         cx.slide_ids.entry(s.slide_id).or_insert(*id);
+     }
++    cx.p.custom_shows = crate::show::custom_shows(&d.document, &cx.slide_ids);
++    if let Some(show) = crate::show::settings(&d.document) {
++        cx.p.show = show;
++    }
+ 
+     // Main masters first, then title masters as layouts of theirs.
+     let mut masters: HashMap<u32, MasterInfo<'a>> = HashMap::new();
+diff --git a/crates/ppt/src/doc.rs b/crates/ppt/src/doc.rs
+index 7cb5dbb1..719de450 100644
+--- a/crates/ppt/src/doc.rs
++++ b/crates/ppt/src/doc.rs
+@@ -23,6 +23,10 @@ pub mod rt {
+     pub const SLIDE_PERSIST_ATOM: u16 = 0x03F3;
+     pub const MAIN_MASTER: u16 = 0x03F8;
+     pub const SLIDE_SHOW_SLIDE_INFO: u16 = 0x03F9;
++    pub const SLIDE_SHOW_DOC_INFO: u16 = 0x0401;
++    pub const NAMED_SHOWS: u16 = 0x0410;
++    pub const NAMED_SHOW: u16 = 0x0411;
++    pub const NAMED_SHOW_SLIDES: u16 = 0x0412;
+     pub const DRAWING_GROUP: u16 = 0x040B;
+     pub const DRAWING: u16 = 0x040C;
+     pub const COLOR_SCHEME: u16 = 0x07F0;
+@@ -388,6 +392,11 @@ fn cstring_units(b: &[u8]) -> impl Iterator<Item = u16> + '_ {
+     b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|&u| u != 0)
+ }
+ 
++/// The text of a `CString` body.
++pub fn cstring(b: &[u8]) -> String {
++    String::from_utf16_lossy(&cstring_units(b).collect::<Vec<u16>>())
++}
++
+ /// The slides' headers and footers in `container` (a slide, or the document for every slide).
+ pub fn headers_footers(container: &Rec) -> Option<HeadersFooters> {
+     let hf = container.children().find(|r| r.kind == rt::HEADERS_FOOTERS && r.instance == 3)?;
+diff --git a/crates/ppt/src/show.rs b/crates/ppt/src/show.rs
+index 186daf0a..d617df2a 100644
+--- a/crates/ppt/src/show.rs
++++ b/crates/ppt/src/show.rs
+@@ -1,9 +1,12 @@
+ //! How a slide comes in and goes, and the named selections of slides ([MS-PPT] §2.4.17, §2.6.6).
+ 
+-use deckcraft_model::Transition;
++use std::collections::HashMap;
++
++use deckcraft_color::Rgba;
+ use deckcraft_model::anim::TRANSITIONS;
++use deckcraft_model::{CustomShow, ShowSettings, SlideId, Transition};
+ 
+-use crate::doc::rt;
++use crate::doc::{cstring, rt};
+ use crate::record::Rec;
+ 
+ /// A slide's transition and its automatic timing (`SlideShowSlideInfoAtom`), if it has either.
+@@ -67,3 +70,44 @@ fn effect(kind: u8, direction: u8) -> (&'static str, &'static str) {
+         _ => ("none", ""),
+     }
+ }
++
++/// How the presentation is shown (`SlideShowDocInfoAtom`).
++pub fn settings(document: &Rec) -> Option<ShowSettings> {
++    let info = document.child(rt::SLIDE_SHOW_DOC_INFO)?;
++    let flags = info.u16(76)?;
++    let on = |bit: u16| flags & (1 << bit) != 0;
++    let named = || Some(cstring(info.data.get(12..76)?)).filter(|name| !name.is_empty());
++    let range = || info.u16(8).zip(info.u16(10)).filter(|&(from, to)| from > 0 && to >= from).map(|(from, to)| (from.into(), to.into()));
++    let mut out = ShowSettings {
++        use_timings: on(0),
++        without_animation: on(1),
++        range: on(2).then(range).flatten(),
++        custom_show: (on(3) && !on(2)).then(named).flatten(),
++        without_narration: on(6),
++        loop_until_esc: on(7),
++        ..Default::default()
++    };
++    if on(4) || on(5) {
++        out.show_type = if on(5) { "kiosk" } else { "browsed" }.into();
++    }
++    // A `ColorIndexStruct` with a colour of its own, not one of the scheme's.
++    if info.u8(3) == Some(0xFE)
++        && let (Some(r), Some(g), Some(b)) = (info.u8(0), info.u8(1), info.u8(2))
++    {
++        out.pen_color = Rgba::rgb(r, g, b);
++    }
++    Some(out)
++}
++
++/// The named selections of slides (`NamedShowsContainer`). Slides that are not in the file are left
++/// out, and so is a selection with none.
++pub fn custom_shows(document: &Rec, slides: &HashMap<u32, SlideId>) -> Vec<CustomShow> {
++    let Some(list) = document.child(rt::NAMED_SHOWS) else { return vec![] };
++    let show = |r: Rec| {
++        let name = cstring(r.child(rt::CSTRING)?.data);
++        let ids = r.child(rt::NAMED_SHOW_SLIDES)?;
++        let slides: Vec<SlideId> = (0..ids.data.len() / 4).filter_map(|i| slides.get(&ids.u32(i * 4)?).copied()).collect();
++        (!slides.is_empty()).then_some(CustomShow { name, slides })
++    };
++    list.children_of(rt::NAMED_SHOW).filter_map(show).collect()
++}
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index 04a896fb..ace325ba 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1459,3 +1459,33 @@ fn connectors_stay_joined() {
+     assert_eq!(children[1].kind, ShapeKind::Connector { start: None, end: None });
+     assert_eq!(plain.kind, ShapeKind::Connector { start: None, end: Some((rect.id, 2)) });
+ }
++
++/// How the presentation is shown, and its named selections of slides.
++#[test]
++fn the_show_is_read() {
++    let with = |flags: u16| {
++        let mut name = utf16("Short");
++        name.resize(64, 0);
++        let range = [2u16, 5].iter().flat_map(|v| v.to_le_bytes()).collect();
++        let info = [vec![0x11, 0x22, 0x33, 0xFE], le32(&[0]), range, name, flags.to_le_bytes().to_vec(), vec![0; 2]].concat();
++        let named = |name: &str, slides: &[u32]| {
++            container(rt::NAMED_SHOW, 0, &[atom(rt::CSTRING, 0, &utf16(name)), atom(rt::NAMED_SHOW_SLIDES, 0, &le32(slides))])
++        };
++        // The same slide twice, one that isn't in the file, and a selection of only those.
++        let shows = container(rt::NAMED_SHOWS, 0, &[named("Short", &[SLIDE_ID, 9999, SLIDE_ID]), named("Lost", &[9999])]);
++        let extra = [atom(rt::SLIDE_SHOW_DOC_INFO, 0, &info), shows];
++        open_streams(streams_with_document(0xE391_C05F, 1, master(), slide(), None, &[], &extra))
++    };
++    let p = with(0x1);
++    let [show] = &p.custom_shows[..] else { panic!("{:?}", p.custom_shows) };
++    assert_eq!((show.name.as_str(), &show.slides[..]), ("Short", &[p.slides[0].id, p.slides[0].id][..]));
++    assert_eq!((p.show.show_type.as_str(), p.show.use_timings, p.show.loop_until_esc), ("speaker", true, false));
++    assert_eq!((p.show.range, p.show.custom_show), (None, None));
++    assert_eq!(p.show.pen_color, Rgba::rgb(0x11, 0x22, 0x33));
++    // In a kiosk, again and again, with only the named slides; and a range, which comes first.
++    let p = with(0xA8).show;
++    assert_eq!((p.show_type.as_str(), p.use_timings, p.loop_until_esc), ("kiosk", false, true));
++    assert_eq!(p.custom_show.as_deref(), Some("Short"));
++    let p = with(0xC).show;
++    assert_eq!((p.range, p.custom_show), (Some((2, 5)), None));
++}
+-- 
+2.43.0
+

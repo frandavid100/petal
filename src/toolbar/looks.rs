@@ -25,12 +25,13 @@ impl Toolbar {
         });
         self.late.borrow_mut().push(late.clone());
         let page = page.clone();
-        menu.popover.connect_show(glib::clone!(
+        // Este menú se llena al abrirlo: `connect_show` no llegaría a tiempo la primera vez.
+        menu.connect_opening(glib::clone!(
             #[weak(rename_to = this)]
             self,
             #[weak]
             late,
-            move |_| {
+            move || {
                 if late.sync.get().is_none() {
                     this.syncing.set(true);
                     let _ = late.sync.set(build(&this, &page));

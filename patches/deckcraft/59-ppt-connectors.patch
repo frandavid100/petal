@@ -1,0 +1,178 @@
+From 337a22349ffc40bce60e1140d5638f9e1c31ff98 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 16:29:58 +0000
+Subject: [PATCH] Keep the connectors of an old .ppt joined to their shapes
+
+Connectors came joined to nothing: a shape that was moved left its lines
+behind, and the .pptx the file was saved as had them loose.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ crates/ppt/src/convert.rs | 33 +++++++++++++++++++++++++++++++++
+ crates/ppt/src/doc.rs     |  2 ++
+ crates/ppt/src/draw.rs    | 20 ++++++++++++++++++++
+ crates/ppt/src/tests.rs   | 26 ++++++++++++++++++++++++++
+ 4 files changed, 81 insertions(+)
+
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index 419f69c3..e69e5cda 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -88,6 +88,8 @@ struct Ctx<'a> {
+     /// (`hspMaster`). Keyed by master too, so a shape id repeated in another master can't replace
+     /// this master's shape.
+     master_props: HashMap<(u32, u32), Props<'a>>,
++    /// The shapes of the drawing being converted, by the id they have in the file.
++    drawn: HashMap<u32, ShapeId>,
+ }
+ 
+ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+@@ -110,6 +112,7 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+         links: doc::ex_links(&d.document),
+         slide_ids: HashMap::new(),
+         master_props: HashMap::new(),
++        drawn: HashMap::new(),
+     };
+     let environment = d.document.child(rt::ENVIRONMENT);
+     if let Some(hf) = doc::headers_footers(&d.document) {
+@@ -165,6 +168,27 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+     cx.p
+ }
+ 
++/// The shape and the point of its outline that each end of a connector is joined to.
++type Joints = HashMap<ShapeId, (Option<(ShapeId, u32)>, Option<(ShapeId, u32)>)>;
++
++fn join(shapes: &mut [Shape], joints: &Joints, depth: usize) {
++    if joints.is_empty() || depth > MAX_DEPTH {
++        return;
++    }
++    for s in shapes {
++        match &mut s.kind {
++            ShapeKind::Group { children, .. } => join(children, joints, depth + 1),
++            // A plain line can be joined too.
++            ShapeKind::Connector { .. } | ShapeKind::Shape if s.geom.preset_name().is_some_and(|g| g == "line" || g.contains("Connector")) => {
++                if let Some(&(start, end)) = joints.get(&s.id).filter(|(start, end)| start.or(*end).is_some()) {
++                    s.kind = ShapeKind::Connector { start, end };
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
+ /// A converted master: where it went and what its slides inherit.
+ #[derive(Clone)]
+ struct MasterInfo<'a> {
+@@ -393,7 +417,9 @@ impl<'a> Ctx<'a> {
+         } else {
+             None
+         };
++        self.drawn.clear();
+         let mut shapes: Vec<Shape> = drawing.shapes.iter().filter_map(|r| self.shape(r, &scope, 0, TOP)).collect();
++        join(&mut shapes, &self.joints(&s.rec), 0);
+         // The slide's own headers and footers, else the document's for every slide.
+         if let Some(mut hf) = doc::headers_footers(&s.rec).or_else(|| doc::headers_footers(&d.document)) {
+             if let Some(pieces) = info.as_ref().map(|m| &m.footer).filter(|p| !p.is_empty()) {
+@@ -421,6 +447,12 @@ impl<'a> Ctx<'a> {
+         })
+     }
+ 
++    /// What each connector of the drawing just converted is joined to.
++    fn joints(&self, container: &Rec) -> Joints {
++        let end = |to: Option<(u32, u32)>| to.and_then(|(shape, point)| Some((*self.drawn.get(&shape)?, point)));
++        draw::joined(container).iter().filter_map(|j| Some((*self.drawn.get(&j.connector)?, (end(j.start), end(j.end))))).collect()
++    }
++
+     /// The date, footer and slide number placeholders `hf` turns on, for those the slide doesn't
+     /// hold itself. They take their place and look from the layout and master.
+     fn footers(&mut self, shapes: &mut Vec<Shape>, hf: &doc::HeadersFooters) {
+@@ -535,6 +567,7 @@ impl<'a> Ctx<'a> {
+             let slot = if i.hover { &mut s.hover } else { &mut s.click };
+             *slot = slot.take().or(link);
+         }
++        self.drawn.insert(raw.spid, s.id);
+         if raw.is_group {
+             // Children are placed in slide points; the group's child space is its own box.
+             let at = s.xfrm.unwrap_or_default();
+diff --git a/crates/ppt/src/doc.rs b/crates/ppt/src/doc.rs
+index 90cd2116..7cb5dbb1 100644
+--- a/crates/ppt/src/doc.rs
++++ b/crates/ppt/src/doc.rs
+@@ -72,6 +72,8 @@ pub mod rt {
+     pub const SPGR_CONTAINER: u16 = 0xF003;
+     pub const SP_CONTAINER: u16 = 0xF004;
+     pub const FBSE: u16 = 0xF007;
++    pub const SOLVER: u16 = 0xF005;
++    pub const CONNECTOR_RULE: u16 = 0xF012;
+     pub const FSPGR: u16 = 0xF009;
+     pub const FSP: u16 = 0xF00A;
+     pub const FOPT: u16 = 0xF00B;
+diff --git a/crates/ppt/src/draw.rs b/crates/ppt/src/draw.rs
+index 6dd77afe..f718c666 100644
+--- a/crates/ppt/src/draw.rs
++++ b/crates/ppt/src/draw.rs
+@@ -259,6 +259,26 @@ pub fn drawing<'a>(container: &Rec<'a>) -> Drawing<'a> {
+     out
+ }
+ 
++/// What a connector is joined to (`OfficeArtFConnectorRule`): shape ids, and the number of the point
++/// of each shape's outline.
++#[derive(Clone, Copy, Debug)]
++pub struct Joined {
++    pub connector: u32,
++    pub start: Option<(u32, u32)>,
++    pub end: Option<(u32, u32)>,
++}
++
++/// The joined connectors of a slide or master.
++pub fn joined(container: &Rec) -> Vec<Joined> {
++    let Some(rules) = container.child(rt::DRAWING).and_then(|d| d.child(rt::DG_CONTAINER)).and_then(|d| d.child(rt::SOLVER)) else { return vec![] };
++    let end = |r: &Rec, shape: usize, point: usize| r.u32(shape).filter(|&id| id != 0).zip(r.u32(point).filter(|&n| n <= MAX_POINT));
++    let rule = |r: Rec| Some(Joined { connector: r.u32(12)?, start: end(&r, 4, 16), end: end(&r, 8, 20) });
++    rules.children_of(rt::CONNECTOR_RULE).filter_map(rule).collect()
++}
++
++/// Highest point number kept; none is `u32::MAX`.
++const MAX_POINT: u32 = 0xFFFF;
++
+ fn group_children<'a>(gr: &Rec<'a>, depth: usize) -> Vec<RawShape<'a>> {
+     if depth > MAX_DEPTH {
+         return vec![];
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index d2fb89c0..04a896fb 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1433,3 +1433,29 @@ fn transitions_are_read() {
+     assert_eq!(of(6, 0, CLICK, 1, 5000).unwrap().advance_after_ms, None);
+     assert_eq!(of(0, 0, CLICK, 1, 5000), None);
+ }
++
++/// A connector knows the shapes it is joined to, in a group too.
++#[test]
++fn connectors_stay_joined() {
++    let shape = |id: u32, kind: u16| container(rt::SP_CONTAINER, 0, &[fsp(kind, id, 0xA00), anchor(400, 500, 2000, 1200)]);
++    let inside = |id: u32, kind: u16| container(rt::SP_CONTAINER, 0, &[fsp(kind, id, 0x2), atom(rt::CHILD_ANCHOR, 0, &le32(&[0, 0, 500, 500]))]);
++    let leader = container(rt::SP_CONTAINER, 0, &[atom(rt::FSPGR, 1, &le32(&[0, 0, 1000, 500])), fsp(0, 2060, 0x201), anchor(400, 500, 2000, 1200)]);
++    let group = container(rt::SPGR_CONTAINER, 0, &[leader, inside(2061, 1), inside(2062, 32)]);
++    let rule = |from: u32, to: u32, connector: u32, a: u32, b: u32| atom(rt::CONNECTOR_RULE, 0, &le32(&[2, from, to, connector, a, b]));
++    // From the rectangle's second point to the one in the group; and from nothing to a lost shape.
++    let rules = container(rt::SOLVER, 2, &[rule(2050, 2061, 2051, 1, 3), rule(0, 9999, 2062, u32::MAX, 0), rule(0, 2050, 2052, u32::MAX, 2)]);
++    let mut art = drawing(None, &[shape(2050, 1), shape(2051, 32), group, shape(2052, 20)]);
++    // The rules are the last record of the drawing and of its container.
++    art.extend_from_slice(&rules);
++    for at in [0, 8] {
++        let len = u32::from_le_bytes(art[at + 4..at + 8].try_into().unwrap()) + rules.len() as u32;
++        art[at + 4..at + 8].copy_from_slice(&len.to_le_bytes());
++    }
++    let slide = container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, 0x7), art]);
++    let p = open_streams(streams_with_first(&[], master(), slide));
++    let [rect, line, group, plain] = &p.slides[0].shapes[..] else { panic!("{:?}", p.slides[0].shapes) };
++    let ShapeKind::Group { children, .. } = &group.kind else { panic!("{group:?}") };
++    assert_eq!(line.kind, ShapeKind::Connector { start: Some((rect.id, 1)), end: Some((children[0].id, 3)) });
++    assert_eq!(children[1].kind, ShapeKind::Connector { start: None, end: None });
++    assert_eq!(plain.kind, ShapeKind::Connector { start: None, end: Some((rect.id, 2)) });
++}
+-- 
+2.43.0
+

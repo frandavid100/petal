@@ -162,6 +162,31 @@ pub fn place(
     selection.text = None;
 }
 
+/// Lleva la diapositiva un sitio más arriba o más abajo. En el borde de su sección pasa a la de al
+/// lado, que puede estar vacía, sin cambiar de orden. Falso si ya no puede ir más allá.
+pub fn shift(doc: &mut Presentation, selection: &mut Selection, from: usize, down: bool) -> bool {
+    let groups = groups(doc);
+    let (Some(section), Some(slide)) = (at(&groups, from), doc.slides.get(from)) else {
+        return false;
+    };
+    let (id, group) = (slide.id, &groups[section]);
+    let edge = if down {
+        from + 1 == group.start + group.count
+    } else {
+        from == group.start
+    };
+    let (to, section) = match (down, edge) {
+        (true, false) => (Some(from + 1), section),
+        (false, false) => (Some(from - 1), section),
+        (true, true) if section + 1 < groups.len() => (None, section + 1),
+        // La última de la anterior: el mismo sitio, sin contarla a ella.
+        (false, true) if section > 0 => (Some(from), section - 1),
+        _ => return false,
+    };
+    place(doc, selection, id, to, section);
+    true
+}
+
 fn change(tab: &Rc<Tab>, label: &str, run: impl FnOnce(&mut Presentation, &mut Selection)) {
     engine::change(tab.uid.get(), label, run);
     tab.update();
@@ -315,6 +340,42 @@ mod tests {
 
     fn named(list: &[(&str, usize)]) -> Vec<(String, usize)> {
         list.iter().map(|(n, c)| ((*n).into(), *c)).collect()
+    }
+
+    /// Con el teclado, una diapositiva recorre las secciones de un extremo al otro y vuelve.
+    #[test]
+    fn a_slide_walks_through_the_sections() {
+        let uid = deck(4);
+        engine::change(uid, "Add Section", |d, _| add(d, 2, "B")).unwrap();
+        engine::change(uid, "Add Section", |d, _| add(d, 3, "C")).unwrap();
+        let first = engine::read(uid, |d| d.doc.slides[0].id).unwrap();
+        let place = || {
+            let found = engine::read(uid, |d| {
+                let index = d.doc.slide_index(first).unwrap();
+                (index, at(&groups(&d.doc), index).unwrap())
+            });
+            found.unwrap()
+        };
+        let walk = |down| {
+            let mut seen = vec![place()];
+            while engine::step(uid, "Move Slide", |d, s| {
+                shift(d, s, place_of(d, first), down).then_some(())
+            })
+            .is_some()
+            {
+                seen.push(place());
+            }
+            seen
+        };
+        let down = walk(true);
+        assert_eq!(down, [(0, 0), (1, 0), (1, 1), (2, 1), (2, 2), (3, 2)]);
+        let mut up = walk(false);
+        up.reverse();
+        assert_eq!(up, down);
+    }
+
+    fn place_of(doc: &Presentation, id: SlideId) -> usize {
+        doc.slide_index(id).unwrap()
     }
 
     #[test]

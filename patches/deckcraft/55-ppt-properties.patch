@@ -1,0 +1,236 @@
+From bfa9c1ac766255c5e03710a1bd6410bf637043b0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 16:05:27 +0000
+Subject: [PATCH] Read the title, author and dates of an old .ppt
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ Cargo.lock              |  2 +
+ Cargo.toml              |  1 +
+ crates/ppt/Cargo.toml   |  2 +
+ crates/ppt/src/lib.rs   |  5 ++-
+ crates/ppt/src/meta.rs  | 97 +++++++++++++++++++++++++++++++++++++++++
+ crates/ppt/src/tests.rs | 44 +++++++++++++++++++
+ 6 files changed, 150 insertions(+), 1 deletion(-)
+ create mode 100644 crates/ppt/src/meta.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 01edc292..348bcf63 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2595,6 +2595,8 @@ dependencies = [
+ name = "deckcraft-ppt"
+ version = "0.20.0"
+ dependencies = [
++ "chrono",
++ "craft-codepage",
+  "deckcraft-color",
+  "deckcraft-engine",
+  "deckcraft-geom",
+diff --git a/Cargo.toml b/Cargo.toml
+index 51d3eb63..41c5e554 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -15,6 +15,7 @@ repository = "https://github.com/storytold/deckcraft"
+ craft-opc = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "0.1.0" }
+ # Compound File Binary directory reads (password-protected deck detection).
+ craft-cfb = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "0.1.0" }
++craft-codepage = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "0.1.0" }
+ # Bounded XML reader and writer primitives.
+ craft-xml = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "0.1.0" }
+ # DrawingML colours, themes, charts, tables and text (craft-libs#778, #792).
+diff --git a/crates/ppt/Cargo.toml b/crates/ppt/Cargo.toml
+index e0cc5d01..6623856a 100644
+--- a/crates/ppt/Cargo.toml
++++ b/crates/ppt/Cargo.toml
+@@ -12,6 +12,8 @@ workspace = true
+ deckcraft-model = { workspace = true }
+ deckcraft-geom = { workspace = true }
+ deckcraft-color = { workspace = true }
++chrono = { workspace = true }
++craft-codepage = { workspace = true }
+ miniz_oxide = { workspace = true }
+ thiserror = { workspace = true }
+ log = { workspace = true }
+diff --git a/crates/ppt/src/lib.rs b/crates/ppt/src/lib.rs
+index 0c204a5e..9a58446f 100644
+--- a/crates/ppt/src/lib.rs
++++ b/crates/ppt/src/lib.rs
+@@ -15,6 +15,7 @@ mod convert;
+ mod doc;
+ mod draw;
+ mod geom;
++mod meta;
+ mod record;
+ mod text;
+ 
+@@ -61,7 +62,9 @@ pub fn import_checked(bytes: &[u8]) -> Result<(Presentation, Vec<String>), PptEr
+     // A damaged or missing picture stream costs the pictures, not the presentation.
+     let pictures = file.read_root_stream("Pictures").unwrap_or_default();
+     let d = doc::read(&current_user, &stream)?;
+-    Ok((convert::convert(&d, &pictures), d.lost.clone()))
++    let mut presentation = convert::convert(&d, &pictures);
++    presentation.props = meta::read(&file);
++    Ok((presentation, d.lost.clone()))
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/ppt/src/meta.rs b/crates/ppt/src/meta.rs
+new file mode 100644
+index 00000000..e91921ff
+--- /dev/null
++++ b/crates/ppt/src/meta.rs
+@@ -0,0 +1,97 @@
++//! The document's properties (title, author, dates…) from its two property set streams, per the
++//! public [MS-OLEPS] and [MS-OSHARED] specifications.
++
++use chrono::{DateTime, SecondsFormat};
++use deckcraft_model::Properties;
++
++use crate::cfb::{CompoundFile, u16_at, u32_at};
++
++const SUMMARY: &str = "\u{5}SummaryInformation";
++const DOCUMENT_SUMMARY: &str = "\u{5}DocumentSummaryInformation";
++
++/// Most bytes of one text property: PowerPoint keeps them to 255 characters.
++const MAX_TEXT: usize = 1 << 16;
++/// Most properties looked at in a stream; PowerPoint writes about fifteen.
++const MAX_PROPERTIES: usize = 256;
++
++pub fn read(file: &CompoundFile) -> Properties {
++    let stream = |name| file.read_root_stream(name).unwrap_or_default();
++    let (summary, document) = (stream(SUMMARY), stream(DOCUMENT_SUMMARY));
++    let (summary, document) = (Set::new(&summary), Set::new(&document));
++    let text = |set: &Option<Set>, id| set.as_ref().and_then(|s| s.text(id)).unwrap_or_default();
++    let date = |id| summary.as_ref().and_then(|s| s.date(id)).unwrap_or_default();
++    Properties {
++        title: text(&summary, 2),
++        subject: text(&summary, 3),
++        author: text(&summary, 4),
++        keywords: text(&summary, 5),
++        comments: text(&summary, 6),
++        last_modified_by: text(&summary, 8),
++        revision: text(&summary, 9).trim().parse().unwrap_or(0),
++        created: date(12),
++        modified: date(13),
++        category: text(&document, 2),
++        company: text(&document, 15),
++    }
++}
++
++/// The first property set of a stream.
++struct Set<'a> {
++    /// From the set's start: the properties' offsets count from it.
++    data: &'a [u8],
++    code_page: u16,
++}
++
++impl<'a> Set<'a> {
++    fn new(stream: &'a [u8]) -> Option<Self> {
++        let data = stream.get(u32_at(stream, 44)? as usize..)?;
++        let mut set = Set { data, code_page: 1252 };
++        // PIDSI_CODEPAGE, a VT_I2.
++        if let Some(page) = set.value(1).filter(|v| u32_at(v, 0) == Some(2)).and_then(|v| u16_at(v, 4)) {
++            set.code_page = page;
++        }
++        Some(set)
++    }
++
++    /// The typed value of property `id`.
++    fn value(&self, id: u32) -> Option<&'a [u8]> {
++        let count = (u32_at(self.data, 4)? as usize).min(MAX_PROPERTIES);
++        let at = (0..count).map(|i| 8 + i * 8).find(|&at| u32_at(self.data, at) == Some(id))?;
++        self.data.get(u32_at(self.data, at + 4)? as usize..)
++    }
++
++    fn text(&self, id: u32) -> Option<String> {
++        let v = self.value(id)?;
++        let size = u32_at(v, 4)? as usize;
++        let wide = |bytes: &[u8]| {
++            let units = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|&u| u != 0);
++            String::from_utf16_lossy(&units.collect::<Vec<_>>())
++        };
++        // The length of a VT_LPSTR (30) is in bytes, and of a VT_LPWSTR (31) in characters.
++        let bytes = |len: usize| v.get(8..8 + len.min(MAX_TEXT).min(v.len().checked_sub(8)?));
++        match u32_at(v, 0)? {
++            30 if self.code_page == 1200 => Some(wide(bytes(size)?)),
++            30 => narrow(bytes(size)?.split(|&b| b == 0).next()?, self.code_page),
++            31 => Some(wide(bytes(size.saturating_mul(2))?)),
++            _ => None,
++        }
++    }
++
++    /// A VT_FILETIME (64) as ISO 8601. Zero is no date.
++    fn date(&self, id: u32) -> Option<String> {
++        let v = self.value(id).filter(|v| u32_at(v, 0) == Some(64))?;
++        let ticks = u64::from(u32_at(v, 8)?) << 32 | u64::from(u32_at(v, 4)?);
++        // 100 ns steps since 1601, 11,644,473,600 s before 1970.
++        let seconds = i64::try_from(ticks / 10_000_000).ok()?.checked_sub(11_644_473_600)?;
++        let date = DateTime::from_timestamp(seconds, 0).filter(|_| ticks != 0)?;
++        Some(date.to_rfc3339_opts(SecondsFormat::Secs, true))
++    }
++}
++
++/// `None` in a code page this can't read, rather than the wrong letters.
++fn narrow(bytes: &[u8], code_page: u16) -> Option<String> {
++    if code_page == 65001 || bytes.is_ascii() {
++        return Some(String::from_utf8_lossy(bytes).into_owned());
++    }
++    craft_codepage::is_byte_code_page(code_page).then(|| bytes.iter().map(|&b| craft_codepage::code_page_byte(code_page, b)).collect())
++}
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index c91a3231..3ff22b25 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1333,3 +1333,47 @@ fn a_click_and_the_pointer_over_the_same_text_are_apart() {
+     let (calc, next) = (Some(Action::Program { path: "calc.exe".into() }), Some(Action::NextSlide));
+     assert_eq!(got, [("ab", calc.clone(), None), ("cd", calc, next.clone()), ("ef", None, next)]);
+ }
++
++/// A property set stream: its code page, then each (id, type, value).
++fn property_set(code_page: u16, properties: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
++    let page = (1, 2, [&code_page.to_le_bytes()[..], &[0; 2]].concat());
++    let all: Vec<_> = std::iter::once(&page).chain(properties).collect();
++    let (mut list, mut values) = (vec![], vec![]);
++    for (id, kind, value) in &all {
++        list.extend(le32(&[*id, (8 + all.len() * 8 + values.len()) as u32]));
++        values.extend([le32(&[*kind]), value.clone()].concat());
++    }
++    let set = [le32(&[0, all.len() as u32]), list, values].concat();
++    [vec![0; 44], le32(&[48]), set].concat()
++}
++
++/// A file's title, author and dates are its properties, in the letters its code page says.
++#[test]
++fn imports_the_document_properties() {
++    let narrow = |text: &[u8]| [le32(&[text.len() as u32 + 1]), text.to_vec(), vec![0]].concat();
++    let summary = property_set(
++        1251,
++        &[(2, 30, narrow(b"\xcf\xeb\xe0\xed")), (4, 31, [le32(&[4]), utf16("Ana\0")].concat()), (12, 64, le32(&[0xD53E_8000, 0x019D_B1DE]))],
++    );
++    // Code page 932 isn't read: no title is better than a wrong one.
++    let document = property_set(932, &[(2, 30, narrow(b"\x8a\xe9")), (15, 30, narrow(b"Petal"))]);
++    let (cu, doc, pics) = streams(0xE391_C05F);
++    let streams = |summary: &[u8]| {
++        let all = [
++            ("Current User", &cu[..]),
++            ("PowerPoint Document", &doc),
++            ("Pictures", &pics),
++            ("\u{5}SummaryInformation", summary),
++            ("\u{5}DocumentSummaryInformation", &document),
++        ];
++        crate::import(&crate::cfb::build(&all)).unwrap().props
++    };
++    let props = streams(&summary);
++    assert_eq!((props.title.as_str(), props.author.as_str()), ("План", "Ana"));
++    assert_eq!((props.category.as_str(), props.company.as_str()), ("", "Petal"));
++    assert_eq!(props.created, "1970-01-01T00:00:00Z");
++    // Cut anywhere, the presentation still opens.
++    for end in 0..summary.len() {
++        streams(&summary[..end]);
++    }
++}
+-- 
+2.43.0
+
