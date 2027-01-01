@@ -1,0 +1,415 @@
+diff --git a/crates/drawingml/src/theme/read.rs b/crates/drawingml/src/theme/read.rs
+index 0fc8221..ad3a79c 100644
+--- a/crates/drawingml/src/theme/read.rs
++++ b/crates/drawingml/src/theme/read.rs
+@@ -43,7 +43,7 @@ fn read_colors(cs: &El, usual: [Rgba; 12], sys_colors: &mut Vec<SysColor>) -> Co
+                 ColorBase::Preset { name } => crate::color::preset(&name).unwrap_or(Rgba::BLACK),
+                 ColorBase::Scheme { .. } => continue,
+             };
+-            scheme.set(slot, rgb);
++            scheme.set(slot, crate::color::apply(rgb, &c.mods));
+         }
+     }
+     extra_colors(cs, &mut scheme);
+diff --git a/crates/drawingml/src/theme/write.rs b/crates/drawingml/src/theme/write.rs
+index 851fbb2..814d41f 100644
+--- a/crates/drawingml/src/theme/write.rs
++++ b/crates/drawingml/src/theme/write.rs
+@@ -86,7 +86,7 @@ fn color_scheme(w: &mut Writer, name: &str, colors: &ColorScheme, sys_colors: &[
+         let rgb = colors.get(slot);
+         match sys_colors.iter().find(|s| s.slot == slot && s.last == rgb && crate::color::is_system_name(&s.name)) {
+             Some(s) => w.tag("a:sysClr").attr("val", &s.name).attr("lastClr", rgb.hex()).empty(),
+-            None => w.tag("a:srgbClr").attr("val", rgb.hex()).empty(),
++            None => crate::write::color(w, &crate::style::ColorRef::rgb(rgb)),
+         }
+         w.close();
+     }
+diff --git a/crates/drawingml/src/write.rs b/crates/drawingml/src/write.rs
+index 5843e77..c456afe 100644
+--- a/crates/drawingml/src/write.rs
++++ b/crates/drawingml/src/write.rs
+@@ -523,8 +523,15 @@ pub(crate) fn valid_effects(raw: &str) -> Option<(&str, Option<String>)> {
+         return None;
+     }
+     let wrap = format!("<r xmlns:a14=\"{}\">{raw}</r>", crate::ns::NS_A14);
+-    let doc = crate::xmlx::parse(wrap.as_bytes()).ok()?;
+-    let ours = |e: &craft_xml::El| e.prefix() == "a14" && !crate::xmlx::has_rel_refs(e);
++    // It is written as it is, so nothing in it may need repairing.
++    let strict = crate::xmlx::options().strict();
++    if crate::xmlx::has_rel_refs(&strict.parse(wrap.as_bytes()).ok()?) {
++        return None;
++    }
++    // Whatever prefix the file has for the namespace.
++    let names = craft_xml::Canonical::new(&[("a14", crate::ns::NS_A14)]);
++    let doc = craft_xml::Options { names: craft_xml::Names::Canonical(&names), ns_decls: false, ..strict }.parse(wrap.as_bytes()).ok()?;
++    let ours = |e: &craft_xml::El| e.prefix() == "a14";
+     let whole = doc.elements().count() == doc.children.len() && doc.elements().all(|e| e.local() == "imgEffect" && ours(e) && e.elements().all(ours));
+     let artistic = doc.elements().flat_map(|e| e.elements()).map(|e| e.local().to_string()).find(|n| n.starts_with("artistic"));
+     whole.then_some((raw, artistic))
+@@ -926,6 +933,18 @@ mod tests {
+     use super::*;
+     use crate::color::Rgba;
+ 
++    #[test]
++    fn effects_are_kept_only_when_they_can_be_written_as_they_are() {
++        let fx = format!(r#"<fx:imgEffect xmlns:fx="{}"><fx:artisticBlur radius="7"/></fx:imgEffect>"#, crate::ns::NS_A14);
++        for raw in [r#"<a14:imgEffect><a14:artisticBlur radius="7"/></a14:imgEffect>"#, &fx] {
++            assert_eq!(valid_effects(raw), Some((raw, Some("artisticBlur".into()))));
++        }
++        let other = fx.replace(crate::ns::NS_A14, "urn:x");
++        for raw in ["</r>", "<a14:imgEffect/></r>", "</r><r>", "<a14:imgEffect>", "<a14:imgEffect/>&x;", "<fx:imgEffect/>", &other] {
++            assert_eq!(valid_effects(raw), None, "{raw}");
++        }
++    }
++
+     #[test]
+     fn unknown_preset_and_system_names_save_as_black_and_window_text() {
+         let write = |base: ColorBase| {
+diff --git a/crates/drawingml/src/xmlx.rs b/crates/drawingml/src/xmlx.rs
+index e59f214..4226c2a 100644
+--- a/crates/drawingml/src/xmlx.rs
++++ b/crates/drawingml/src/xmlx.rs
+@@ -20,7 +20,12 @@ pub const MAX_NODES: usize = 4_000_000;
+ /// Parses a part: names as written, namespace declarations kept, [`MAX_DEPTH`] and
+ /// [`MAX_NODES`].
+ pub fn parse(bytes: &[u8]) -> Result<El, craft_xml::Error> {
+-    Options { limits: Limits { max_depth: MAX_DEPTH, max_nodes: MAX_NODES, ..Limits::DEFAULT }, ..Options::default() }.parse(bytes)
++    options().parse(bytes)
++}
++
++/// How [`parse`] reads.
++pub(crate) fn options() -> Options<'static> {
++    Options { limits: Limits { max_depth: MAX_DEPTH, max_nodes: MAX_NODES, ..Limits::DEFAULT }, ..Options::default() }
+ }
+ 
+ /// The namespace declarations on `root` as (`xmlns:p`, URI) pairs.
+diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
+index f501959..2206e30 100644
+--- a/crates/pptx/src/read.rs
++++ b/crates/pptx/src/read.rs
+@@ -57,6 +57,8 @@ pub struct Imp<'a> {
+     /// `shapes::drawn_on_chart`): many charts can point at one part.
+     pub overlay_bytes: usize,
+     pub overlay_shapes: usize,
++    /// Something drawn over a chart was left out for want of room.
++    pub overlay_cut: bool,
+     /// Room left for the drawings made only to show what the file has no drawing of.
+     pub drawn: diagram::Room,
+     /// Add-in tags parts, parsed once each, by normalized part name.
+@@ -65,6 +67,10 @@ pub struct Imp<'a> {
+     pub tag_bytes: usize,
+     /// The tag budget ran out and the warning was given.
+     pub tags_capped: bool,
++    /// Bytes of the theme overrides read so far (see `MAX_OVERRIDE_BYTES`).
++    pub override_bytes: usize,
++    /// The override budget ran out and the warning was given.
++    pub overrides_capped: bool,
+     /// Whether a part has relationships of its own, by normalized part name: looked up once
+     /// however many embedded objects point at the part.
+     pub has_rels: HashMap<String, bool>,
+@@ -95,11 +101,14 @@ impl<'a> Imp<'a> {
+             rejected_kept: HashMap::new(),
+             overlay_bytes: 0,
+             overlay_shapes: 0,
++            overlay_cut: false,
+             drawn: diagram::Room::default(),
+             chart_decode_bytes: 0,
+             tags_by_part: HashMap::new(),
+             tag_bytes: 0,
+             tags_capped: false,
++            override_bytes: 0,
++            overrides_capped: false,
+             has_rels: HashMap::new(),
+             warnings: vec![],
+         }
+@@ -530,7 +539,10 @@ fn import_report_with_chart_points(
+     p.header_footer = header_footer(&p);
+     p.embedded_fonts = read_embedded_fonts(&mut imp, &pres_part, pres_el);
+     if imp.drawn.cut() {
+-        imp.warn("some SmartArt or text over a chart is too large to show in full; a save keeps all of it".into());
++        imp.warn("some SmartArt or text over a chart is too large to show in full".into());
++    }
++    if imp.overlay_cut {
++        imp.warn("too much is drawn over the charts to show all of it".into());
+     }
+     p.media = std::mem::take(&mut imp.media);
+     p.next_id = imp.next;
+@@ -650,7 +662,7 @@ fn read_presentation_settings(imp: &mut Imp, p: &mut Presentation, pres_part: &P
+     }
+     p.first_slide_number = pres_el.attr_local("firstSlideNum").and_then(value::to_u32_lossy).unwrap_or(1).min(9999);
+     p.save_subset_fonts = pres_el.attr_local("saveSubsetFonts").and_then(value::to_bool).unwrap_or(false);
+-    p.settings = SETTINGS.iter().filter_map(|k| Some((k.to_string(), pres_el.attr_local(k)?.to_string()))).collect();
++    p.settings = SETTINGS.iter().filter_map(|k| Some((k.to_string(), pres_el.attr(k)?.to_string()))).collect();
+     if let Some(dts) = pres_el.child(Local("defaultTextStyle")) {
+         p.default_text_style = dml::list_style(&mut Src(imp, pres_part), dts);
+     }
+@@ -1315,11 +1327,23 @@ fn color_map_override(root: &El) -> Option<Vec<(String, String)>> {
+     root.child(Local("clrMapOvr"))?.child(Local("overrideClrMapping")).map(color_map)
+ }
+ 
++/// Most bytes of theme overrides read, each counted for every slide that has it.
++const MAX_OVERRIDE_BYTES: usize = 64 << 20;
++
+ /// The colours a layout or slide has instead of its theme's.
+-fn theme_override(imp: &Imp, part: &Part) -> Option<craft_drawingml::color::ColorScheme> {
++fn theme_override(imp: &mut Imp, part: &Part) -> Option<craft_drawingml::color::ColorScheme> {
+     let rel = part.rels.first("themeOverride").filter(|r| !r.external)?;
+-    // A colour scheme is a few KB; any number of slides can point at one part.
+-    imp.pkg.get(&rel.target).filter(|b| b.len() <= 256 * 1024)?;
++    // A colour scheme is a few KB; any number of slides can point at one part, and each has a copy.
++    let len = imp.pkg.get(&rel.target).map(|b| b.len()).filter(|len| *len <= 256 * 1024)?;
++    let bytes = imp.override_bytes.saturating_add(len);
++    if bytes > MAX_OVERRIDE_BYTES {
++        if !imp.overrides_capped {
++            imp.warn("too many slides have colours of their own; the rest have their theme's".into());
++            imp.overrides_capped = true;
++        }
++        return None;
++    }
++    imp.override_bytes = bytes;
+     craft_drawingml::theme::read_override_colors(&imp.pkg.xml(&rel.target)?.root)
+ }
+ 
+diff --git a/crates/pptx/src/read/diagram.rs b/crates/pptx/src/read/diagram.rs
+index 97c2601..bb3db53 100644
+--- a/crates/pptx/src/read/diagram.rs
++++ b/crates/pptx/src/read/diagram.rs
+@@ -408,6 +408,7 @@ impl<'a> Layout<'a> {
+         depth: usize,
+     ) {
+         if self.nodes.len() >= MAX_NODES || depth > MAX_DEPTH {
++            self.room.cut.set(true);
+             return;
+         }
+         let Some(p) = self.points.get(point) else { return };
+diff --git a/crates/pptx/src/read/diagram/tests.rs b/crates/pptx/src/read/diagram/tests.rs
+index 841e14d..8d7e6e2 100644
+--- a/crates/pptx/src/read/diagram/tests.rs
++++ b/crates/pptx/src/read/diagram/tests.rs
+@@ -271,3 +271,18 @@ fn copies_of_one_background_are_limited() {
+     assert!(!room.cut());
+     assert_eq!((shapes(), room.cut()), (0, true));
+ }
++
++#[test]
++fn a_diagram_with_too_many_points_is_known_to_be_cut() {
++    let ids: Vec<String> = (0..MAX_NODES).map(|k| format!("b{k}")).collect();
++    let mut pres = vec![ROW[0]];
++    pres.extend(ids.iter().map(|id| (id.as_str(), "box", "n0", "t", "")));
++    let lo = layout(&format!(r#"<dgm:alg type="lin"/><dgm:shape/>{BOX}"#));
++    let cut = |pres: &[_]| {
++        let (d, room) = (data(&["A"], pres), Room::default());
++        let shown = Layout::open(&d, &lo, &room).unwrap().nodes.len();
++        (shown, room.cut())
++    };
++    assert_eq!(cut(&pres[..MAX_NODES]), (MAX_NODES, false));
++    assert_eq!(cut(&pres), (MAX_NODES, true));
++}
+diff --git a/crates/pptx/src/read/shapes.rs b/crates/pptx/src/read/shapes.rs
+index 292ead4..1d56fcd 100644
+--- a/crates/pptx/src/read/shapes.rs
++++ b/crates/pptx/src/read/shapes.rs
+@@ -31,6 +31,8 @@ pub struct IdCtx {
+     /// Always allocate new ids (shapes pulled in from other parts).
+     pub fresh: bool,
+     pub count: usize,
++    /// Shapes were left out for being too many or too deep.
++    pub cut: bool,
+ }
+ 
+ impl IdCtx {
+@@ -61,11 +63,13 @@ pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: us
+     let mut out = vec![];
+     if depth > MAX_TREE_DEPTH {
+         log::warn!("pptx: group nesting too deep in {}", part.name);
++        ctx.cut = true;
+         return out;
+     }
+     for e in tree.elements() {
+         if ctx.count >= MAX_SHAPES {
+             log::warn!("pptx: too many shapes in {}", part.name);
++            ctx.cut = true;
+             break;
+         }
+         let s = match e.local() {
+@@ -793,7 +797,7 @@ fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: u
+     let name = imp.pkg.rels(&chart).all("chartUserShapes").find(|r| !r.external)?.target.clone();
+     let bytes = imp.overlay_bytes.saturating_add(imp.pkg.get(&name)?.len());
+     if bytes > MAX_OVERLAY_BYTES || imp.overlay_shapes >= MAX_SHAPES {
+-        imp.warn("too much is drawn over the charts to show all of it; a save keeps it".into());
++        imp.overlay_cut = true;
+         return None;
+     }
+     imp.overlay_bytes = bytes;
+@@ -841,6 +845,7 @@ fn drawn_on_chart(imp: &mut Imp, part: &Part, rid: &str, frame: &Shape, depth: u
+         }
+     }
+     imp.overlay_shapes = sub.count;
++    imp.overlay_cut |= sub.cut;
+     if children.is_empty() {
+         return None;
+     }
+diff --git a/crates/pptx/src/write.rs b/crates/pptx/src/write.rs
+index ea5d898..1dd76e2 100644
+--- a/crates/pptx/src/write.rs
++++ b/crates/pptx/src/write.rs
+@@ -796,7 +796,7 @@ pub fn export(p: &Presentation, defaults: &dyn Defaults, main_ct: &str) -> Resul
+     for (i, s) in p.slides.iter().enumerate() {
+         let sname = format!("ppt/slides/slide{}.xml", i + 1);
+         let mut so = Out::new(&sname);
+-        so.slide_number = Some(p.slide_number(i));
++        so.slide_number = Some(first_number(p).saturating_add(u32::try_from(i).unwrap_or(u32::MAX)));
+         if let Some(lp) = layout_parts.get(&s.layout) {
+             so.rels.add("slideLayout", &craft_opc::relative(&sname, lp), false);
+         }
+@@ -1301,12 +1301,17 @@ fn write_embedded_fonts(x: &mut Exp, o: &mut Out) -> Vec<WrittenFont> {
+     out
+ }
+ 
++/// The number of the first slide, as far as a file can hold it.
++fn first_number(p: &Presentation) -> u32 {
++    p.first_slide_number.min(9999)
++}
++
+ fn presentation_xml(x: &mut Exp, o: &mut Out, masters: &[(u64, String)], notes: Option<&str>, handout: Option<&str>, slides: &[String]) -> Vec<u8> {
+     let fonts = write_embedded_fonts(x, o);
+     let p = x.p;
+     let ids = slide_ids(p);
+     let mut w = Writer::document();
+-    let first = (p.first_slide_number != 1).then_some(p.first_slide_number.min(9999));
++    let first = Some(first_number(p)).filter(|n| *n != 1);
+     let mut a = A::new().t("saveSubsetFonts", p.save_subset_fonts).t("embedTrueTypeFonts", !fonts.is_empty()).o("firstSlideNum", first);
+     for name in crate::read::SETTINGS {
+         a = a.o(name, p.settings.iter().find(|(k, _)| k == name).map(|(_, v)| v));
+diff --git a/crates/pptx/tests/it/chart_shapes.rs b/crates/pptx/tests/it/chart_shapes.rs
+index 29541d9..58bc8bd 100644
+--- a/crates/pptx/tests/it/chart_shapes.rs
++++ b/crates/pptx/tests/it/chart_shapes.rs
+@@ -153,3 +153,14 @@ fn the_text_drawn_over_all_the_charts_has_one_limit() {
+     let last = charts[9].drawing.as_ref().unwrap();
+     assert_eq!(last.children().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Arrow"], "what has no text is still drawn");
+ }
++
++/// Shapes cut from the last part read are told of as well, and once however many parts are cut.
++#[test]
++fn shapes_left_out_over_a_chart_are_told_of() {
++    let told = |boxes: usize, charts: usize| {
++        let many = OVER.replace("</c:userShapes>", &anchored(&BOX.repeat(boxes)));
++        let warnings = craft_pptx::import_report(&pptx_over(&many, charts), &craft_pptx::Plain).unwrap().2;
++        warnings.iter().filter(|w| w.contains("drawn over the charts")).count()
++    };
++    assert_eq!([told(10, 1), told(20_001, 1), told(9_000, 4)], [0, 1, 1]);
++}
+diff --git a/crates/pptx/tests/it/notes.rs b/crates/pptx/tests/it/notes.rs
+index 764be13..9dee823 100644
+--- a/crates/pptx/tests/it/notes.rs
++++ b/crates/pptx/tests/it/notes.rs
+@@ -207,4 +207,9 @@ fn a_moved_slide_and_its_notes_have_their_new_number() {
+         let xml = part(&bytes, &format!("ppt/{name}.xml"));
+         assert!(xml.contains(&format!("<a:t>{n}</a:t></a:fld>")), "{name}: {xml}");
+     }
++    // The first number is cut to what a file can hold, and the fields go on from there.
++    p.first_slide_number = 20_000;
++    let bytes = export(&p);
++    assert!(part(&bytes, "ppt/presentation.xml").contains("firstSlideNum=\"9999\""));
++    assert!(part(&bytes, "ppt/notesSlides/notesSlide2.xml").contains("<a:t>10000</a:t></a:fld>"));
+ }
+diff --git a/crates/pptx/tests/it/objects.rs b/crates/pptx/tests/it/objects.rs
+index 7695ae7..0828717 100644
+--- a/crates/pptx/tests/it/objects.rs
++++ b/crates/pptx/tests/it/objects.rs
+@@ -62,6 +62,12 @@ fn value<'a>(xml: &'a str, from: &str, attr: &str) -> &'a str {
+     at.split(&format!("{attr}=\"")).nth(1).unwrap().split('"').next().unwrap()
+ }
+ 
++/// The value of `attr` on the tag `from` starts itself.
++fn on_tag<'a>(xml: &'a str, from: &str, attr: &str) -> Option<&'a str> {
++    let at = &xml[xml.find(from).unwrap_or_else(|| panic!("no {from} in {xml}"))..];
++    at.split('>').next()?.split(&format!(" {attr}=\"")).nth(1)?.split('"').next()
++}
++
+ /// Ink as PowerPoint writes it: the strokes in a part of their own, and a picture of them.
+ fn ink() -> Vec<u8> {
+     let shape = format!(
+@@ -205,7 +211,7 @@ fn turned_ink_stays_on_its_picture() {
+     let second = &turned[turned.rfind("<mc:Choice").unwrap()..];
+     for form in [turned.as_str(), second] {
+         assert_eq!(at(form, "<p14:xfrm"), [130, 110, 160, 60]);
+-        assert_eq!(value(form, "<p14:xfrm", "rot"), "5400000");
++        assert_eq!(on_tag(form, "<p14:xfrm", "rot"), Some("5400000"));
+     }
+     let flipped = slide(&twice, Xfrm { flip_h: true, ..Xfrm::new(100.0, 100.0, 200.0, 100.0) });
+     assert_eq!(at(&flipped, "<p14:xfrm"), [130, 110, 160, 60]);
+diff --git a/crates/pptx/tests/it/untouched.rs b/crates/pptx/tests/it/untouched.rs
+index c249f62..8c3e9ca 100644
+--- a/crates/pptx/tests/it/untouched.rs
++++ b/crates/pptx/tests/it/untouched.rs
+@@ -154,6 +154,14 @@ fn a_corrected_picture_keeps_its_original() {
+     let saved = export(&import(&export(&p)));
+     assert!(part(&saved, SLIDE).contains(effects), "{}", part(&saved, SLIDE));
+     assert!(part(&saved, rels_part).contains(photo));
++    // Another prefix for the same namespace.
++    let other = rewrite(
++        &pptx,
++        |_, data| Some(String::from_utf8(data.to_vec()).map_or(data.to_vec(), |s| s.replace("a14:", "fx:").replace(":a14=", ":fx=").into_bytes())),
++        &[],
++    );
++    let xml = part(&export(&import(&other)), SLIDE);
++    assert!(xml.contains("<fx:artisticBlur radius=\"7\"/>"), "{xml}");
+ 
+     let other = p.media.iter().find(|m| m.name.ends_with(".wdp")).unwrap().id;
+     let slide = std::sync::Arc::make_mut(&mut p.slides[0]);
+@@ -174,7 +182,7 @@ fn a_slide_keeps_its_own_theme_colours() {
+     };
+     let colours = |accent: &str| {
+         format!(
+-            r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:clrScheme name="Own"><a:accent1><a:srgbClr val="{accent}"/></a:accent1></a:clrScheme></a:themeOverride>"#
++            r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:clrScheme name="Own"><a:accent1><a:srgbClr val="{accent}"/></a:accent1><a:accent2><a:srgbClr val="FFFFFF"><a:shade val="0"/></a:srgbClr></a:accent2><a:accent3><a:srgbClr val="123456"><a:alpha val="50196"/></a:srgbClr></a:accent3></a:clrScheme></a:themeOverride>"#
+         )
+     };
+     let pptx = changed(&[
+@@ -190,5 +198,44 @@ fn a_slide_keeps_its_own_theme_colours() {
+         assert_eq!(accent(&p.slides[0].theme_colors).as_deref(), Some("123456"));
+         assert_eq!(accent(&p.masters[0].layouts[0].theme_colors).as_deref(), Some("654321"));
+         assert_eq!(p.slides[1].theme_colors, None);
++        // A colour changed by others is the colour that gives.
++        let own = p.slides[0].theme_colors.as_ref().unwrap();
++        let slot = |s| own.get(s);
++        assert_eq!(slot(craft_drawingml::color::SchemeSlot::Accent2).hex(), "000000");
++        assert_eq!(slot(craft_drawingml::color::SchemeSlot::Accent3).a, 128);
++    }
++}
++
++/// Any number of slides can point at one part: what they copy from it has a limit.
++#[test]
++fn the_colours_of_all_the_slides_have_one_limit() {
++    let mut p = deck();
++    for _ in 0..299 {
++        common::add_slide(&mut p);
+     }
++    let over = format!(
++        r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:clrScheme name="{}"/></a:themeOverride>"#,
++        "x".repeat(250 << 10)
++    );
++    let rel = r#"<Relationship Id="rId80" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/themeOverride" Target="../theme/themeOverride1.xml"/></Relationships>"#;
++    let pptx = rewrite(
++        &export(&p),
++        |name, data| {
++            let slide = name.starts_with("ppt/slides/_rels/");
++            Some(if slide { String::from_utf8_lossy(data).replace("</Relationships>", rel).into_bytes() } else { data.to_vec() })
++        },
++        &[("ppt/theme/themeOverride1.xml", &over)],
++    );
++    let p = import(&pptx);
++    let own = p.slides.iter().filter(|s| s.theme_colors.is_some()).count();
++    assert_eq!(p.slides.len(), 300);
++    assert!((200..300).contains(&own), "{own}");
++}
++
++/// An attribute of an extension is not a setting, though its name without the prefix is that of one.
++#[test]
++fn an_extension_attribute_is_not_a_setting() {
++    let name = "ppt/presentation.xml";
++    let p = import(&changed(&[(name, "<p:presentation ", r#"<p:presentation xmlns:x="urn:x" x:rtl="1" "#)]));
++    assert!(p.settings.is_empty(), "{:?}", p.settings);
+ }

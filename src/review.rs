@@ -677,6 +677,7 @@ fn choose_version(tab: &Rc<Tab>) {
                             by_position: false,
                             revised: Arc::new(loaded.doc),
                             rejected: Default::default(),
+                            stay: Default::default(),
                         });
                     }
                 });
