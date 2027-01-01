@@ -35,6 +35,10 @@ const PATIENCE: Duration = Duration::from_secs(8);
 /// El lado mayor de la portada, en píxeles.
 const COVER: i32 = 1280;
 
+/// El volumen con el que PowerPoint añade un vídeo. Al no ser el que se da por supuesto, el archivo
+/// lleva el apartado que dice cómo se reproduce, sin el que PowerPoint no enseña los controles.
+const VOLUME: f64 = 0.8;
+
 /// La extensión, el tipo y si lo reproduce el PowerPoint de hoy, según la ayuda de Microsoft: WMV,
 /// AVI, MPEG, WMA y AIFF están en retirada, y de MKV, OGG y FLAC no dice nada.
 const VIDEOS: [(&str, &str, bool); 14] = [
@@ -376,7 +380,7 @@ async fn insert(uid: u64, path: PathBuf) -> Result<Option<&'static str>, &'stati
     };
     let clip = MediaClip {
         video: format.video,
-        volume: 1.0,
+        volume: VOLUME,
         duration_ms: look.duration_ms,
         width: found.map_or(0, |(w, _)| w as u32),
         height: found.map_or(0, |(_, h)| h as u32),
@@ -732,7 +736,7 @@ mod tests {
     fn clip(video: bool) -> MediaClip {
         MediaClip {
             video,
-            volume: 1.0,
+            volume: VOLUME,
             width: 1920,
             height: 1080,
             ..Default::default()

@@ -10,7 +10,6 @@ use super::super::{Exp, Out};
 use super::{Eff, Ids};
 use crate::anim::{AnimClass, AnimStart, Animation, TextBuild};
 use crate::read::timing::effects;
-use crate::text::Action;
 use crate::{KeptTiming, MediaClip, Shape, ShapeId, ShapeKind, walk};
 
 /// Lists that go when nothing in them can be written; anything else goes with what it needs.
@@ -288,8 +287,6 @@ fn child_path<'a>(e: &'a mut El, names: &[&str]) -> Option<&'a mut El> {
 pub fn media_nodes(tree: &mut El, shapes: &[Shape], anims: &[Animation], ids: &IdMap, next: &mut Ids) -> Vec<El> {
     struct Clip<'a> {
         clip: &'a MediaClip,
-        /// Its click plays it: PowerPoint shows no play controls for it without a node.
-        clicked: bool,
         /// An effect starts it, so the node itself doesn't.
         played: bool,
         found: bool,
@@ -317,13 +314,12 @@ pub fn media_nodes(tree: &mut El, shapes: &[Shape], anims: &[Animation], ids: &I
         if let ShapeKind::Media(m) = &s.kind
             && let Some(id) = ids.get(s.id)
         {
-            let clicked = s.click.as_ref().is_some_and(|c| c.action == Action::PlayMedia);
             let played = anims.iter().any(|a| a.shape == s.id && a.class == AnimClass::Media && a.effect == "play" && a.trigger.is_none());
-            clips.insert(id, Clip { clip: m, clicked, played, found: false });
+            clips.insert(id, Clip { clip: m, played, found: false });
         }
     });
     rec(tree, &mut clips, 0, 0);
-    let mut missing: Vec<_> = clips.into_iter().filter(|(_, c)| !c.found && (c.clicked || *c.clip != plain(c.clip))).collect();
+    let mut missing: Vec<_> = clips.into_iter().filter(|(_, c)| !c.found && *c.clip != plain(c.clip)).collect();
     missing.sort_unstable_by_key(|(id, _)| *id);
     let new = missing.into_iter().map(|(id, Clip { clip, played, .. })| {
         let cond = El::new("p:cond").with_attr("delay", if clip.autoplay && !played { "0" } else { "indefinite" });

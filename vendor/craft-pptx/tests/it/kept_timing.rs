@@ -198,21 +198,3 @@ fn a_clip_starts_by_itself_or_stops_doing_so() {
     });
     assert_eq!(delay(&t), Some("indefinite"));
 }
-
-#[test]
-fn a_new_clip_played_by_its_click_has_a_node() {
-    let d = deck();
-    let plain = |click: bool| {
-        let (_, t, _) = saved(&d, |s| {
-            s.timing = None;
-            s.animations.truncate(1);
-            let shape = s.shapes.iter_mut().find(|x| x.id == d.video).unwrap();
-            shape.click = click.then(|| serde_json::from_value(serde_json::json!({"action": {"kind": "playMedia"}})).unwrap());
-            let ShapeKind::Media(m) = &mut shape.kind else { panic!("a clip") };
-            *m = MediaClip { media: m.media, video: true, volume: 1.0, ..Default::default() };
-        });
-        delay(&t).map(str::to_owned)
-    };
-    assert_eq!(plain(true).as_deref(), Some("indefinite"));
-    assert_eq!(plain(false), None);
-}
