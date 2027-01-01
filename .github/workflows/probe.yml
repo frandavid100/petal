@@ -1,0 +1,32 @@
+# Prueba de una vez: cómo salen los emojis con la letra de Mac y la de Windows. Se borra después.
+name: Emojis en Mac y Windows
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: frandavid100/deckcraft
+          ref: fix/picture-emoji
+          path: dc
+      - run: |
+          rustup toolchain install stable --profile minimal
+          mkdir -p dc/crates/engine/examples && cp probe/emo.rs dc/crates/engine/examples/
+          cd dc && cargo +stable build --release -p deckcraft-engine --example emo
+      - run: |
+          cd dc
+          python3 ../probe/mem.py || python ../probe/mem.py
+          ls -la /System/Library/Fonts/*Emoji* C:/Windows/Fonts/seguiemj.ttf 2>/dev/null || true
+          echo PNGSTART; base64 < ../out-0.png | tr -d '\r\n' | fold -w 4000; echo; echo PNGEND
