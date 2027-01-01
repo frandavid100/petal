@@ -17,6 +17,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/theme-window-colour` | El blanco y el negro del sistema: no los de la última pantalla que guardó | craft-libs |
 | `fix/theme-system-colours` | Los colores del sistema del tema, sin fijarlos | deckcraft |
 | `fix/pptx-slide-ids` | El número interno de cada diapositiva, que se renumeraba al guardar | craft-libs |
+| `fix/connectors-stay` | Cambiar un color o un texto ya no recoloca los conectores que el archivo tiene en otro sitio | deckcraft |
 | `fix/spelling-suggestions` | Las sugerencias de ortografía: de un segundo por falta a milésimas | deckcraft |
 | `fix/compare-pptx` | Comparar con otro .pptx: empareja por contenido, no por números internos | deckcraft |
 | espera a craft-libs 4280 y 2890 | Las animaciones tal como estaban: sonidos, texto por letras, efectos sin nombre propio y ajustes de vídeo | craft-libs y deckcraft |
