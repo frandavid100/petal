@@ -55,6 +55,22 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.8" date="2027-01-02" type="development">
+      <description>
+        <ul>
+          <li>Fixes a crash when dragging a tab out of the window after moving it and closing others.</li>
+          <li xml:lang="es">Corrige un cierre al sacar una pestaña de la ventana después de moverla y cerrar otras.</li>
+          <li>The Mac pictures of an old .ppt are kept when saved as .pptx.</li>
+          <li xml:lang="es">Las imágenes de Mac de un .ppt antiguo se conservan al guardarlo como .pptx.</li>
+          <li>The fonts embedded in a presentation are only used in that presentation.</li>
+          <li xml:lang="es">Las letras incrustadas en una presentación solo se usan en ella.</li>
+          <li>Text that shrinks to fit keeps its line breaks when reopened.</li>
+          <li xml:lang="es">El texto que se encoge para caber conserva sus saltos de línea al reabrirlo.</li>
+          <li>Exporting to PDF with every slide hidden says why it cannot be done.</li>
+          <li xml:lang="es">Al exportar a PDF con todas las diapositivas ocultas, dice por qué no se puede.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-beta.7" date="2027-01-01" type="development">
       <description>
         <ul>
