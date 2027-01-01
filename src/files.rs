@@ -154,6 +154,9 @@ pub async fn save(
         file::mark_saved_snapshot(s, uid, snapshot, Some(path.to_string_lossy().into_owned()))
             .map_err(|e| e.to_string())
     })?;
+    if engine::read(uid, |d| d.is_dirty()) == Some(false) {
+        recovery::discard(uid);
+    }
     Ok(true)
 }
 

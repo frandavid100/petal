@@ -104,6 +104,7 @@ pub fn close(uid: u64) {
             s.close_document(i);
         }
     });
+    crate::recovery::discard(uid);
     // Las imágenes de una presentación grande dejan cientos de MB sin devolver al sistema. Se espera
     // a que la pestaña haya desaparecido.
     gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(1), || {
