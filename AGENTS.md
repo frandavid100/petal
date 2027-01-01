@@ -20,7 +20,7 @@
 | Archivo | Qué hace |
 | --- | --- |
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
-| `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara |
+| `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara. Lo que Petal hace sin el motor (recorte, tamaño, pie, enlaces, vídeo, tablas, sombra) está en `own_edit`: añade ahí lo nuevo |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
 | `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
 | `recent.rs`, `theme.rs`, `preferences.rs` | Presentaciones recientes, tema claro u oscuro y lo que se recuerda |

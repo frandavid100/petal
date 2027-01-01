@@ -471,15 +471,13 @@ fn keep_equation(shape: &mut Shape, change: impl FnOnce(&mut Shape)) {
     }
 }
 
-/// El dibujo de un SmartArt que no lo traía, o lo que un gráfico lleva encima.
+/// Lo que un gráfico lleva encima. El dibujo de un SmartArt que no lo traía se deja como está: el
+/// motor ve que ya no mide lo que su marco y lo hace de nuevo.
 fn drawing(shape: &mut Shape, k: f64) {
     if let Some(drawing) = &mut shape.drawing
-        && !matches!(shape.kind, ShapeKind::Shape)
+        && matches!(shape.kind, ShapeKind::Chart(_))
     {
-        // La letra de un SmartArt sale de sus datos, que no cambian.
-        if matches!(shape.kind, ShapeKind::Chart(_)) {
-            chart_sizes(drawing, k);
-        }
+        chart_sizes(drawing, k);
         drawing.xfrm = shape.xfrm;
         shrink(&mut drawing.kind, k);
     }

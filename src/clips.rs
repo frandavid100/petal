@@ -451,6 +451,22 @@ fn put(
     Some(id)
 }
 
+/// Para las pruebas al azar: un vídeo o un sonido cualquiera, sin elegir archivo.
+#[cfg(test)]
+pub fn put_any(uid: u64, video: bool) -> Option<()> {
+    let clip = MediaClip {
+        video,
+        volume: VOLUME,
+        ..Default::default()
+    };
+    let (name, mime) = if video {
+        ("prueba.mp4", "video/mp4")
+    } else {
+        ("prueba.mp3", "audio/mpeg")
+    };
+    put(uid, clip, (name, mime, vec![1, 2, 3]), drawn_cover(video)).map(|_| ())
+}
+
 /// Un vídeo, a su tamaño si cabe; un sonido, pequeño. En el centro.
 fn place(doc: &Presentation, clip: &MediaClip) -> Xfrm {
     let slide = doc.slide_size;

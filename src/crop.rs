@@ -31,7 +31,7 @@ const LARGEST: f64 = 4096.0;
 pub struct Picture {
     pub id: ShapeId,
     /// El recuadro de lo que se ve, en la diapositiva.
-    frame: Xfrm,
+    pub frame: Xfrm,
     /// La imagen entera, en las medidas del recuadro: sin recorte, las dos cosas coinciden.
     whole: Rect,
     shape: Shape,

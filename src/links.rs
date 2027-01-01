@@ -177,7 +177,7 @@ fn set(uid: u64, place: &Place, action: Option<Action>, words: &str) -> Result<(
                 if let Some(body) = body {
                     edit::format(body, *a, *b, &|run| change(&mut run.link));
                     // La marca de fin de párrafo no se pulsa.
-                    for paragraph in &mut body.paragraphs[a.0..=b.0] {
+                    for paragraph in body.paragraphs.get_mut(a.0..=b.0).into_iter().flatten() {
                         paragraph.end_props.link = None;
                     }
                 }
@@ -186,6 +186,13 @@ fn set(uid: u64, place: &Place, action: Option<Action>, words: &str) -> Result<(
         Some(())
     });
     Ok(())
+}
+
+/// Para las pruebas al azar: lo mismo que el diálogo, sin abrirlo.
+#[cfg(test)]
+pub fn put(uid: u64, object: bool, action: Option<Action>) -> Option<()> {
+    let place = engine::read(uid, |d| place(d, object)).flatten()?;
+    set(uid, &place, action, "Enlace ñ").ok()
 }
 
 fn renew(old: Option<Hyperlink>, action: Action) -> Hyperlink {
