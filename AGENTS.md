@@ -22,8 +22,10 @@
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
 | `steady.rs` | Evita los cierres de libadwaita al arrastrar pestañas |
 | `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara |
+| `workday.rs` | Prueba aparte: jornadas de trabajo con la app de verdad, que maneja `tools/workday.py`. Repetirla en cada beta y con la candidata, con el GTK del paquete |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
 | `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
+| `losses/old.rs` | Lo que tiene un `.ppt`, leído sin el motor, para avisar también de lo que el motor no lee |
 | `recent.rs`, `theme.rs`, `preferences.rs` | Presentaciones recientes, tema claro u oscuro y lo que se recuerda |
 | `start.rs`, `recovery.rs` | Inicio: plantillas y copias de recuperación, que se guardan cada 30 segundos |
 | `structure.rs` | Estructura: secciones, títulos, tablas, imágenes y gráficos |
@@ -47,6 +49,7 @@
 | `platform.rs` | Lo que en Windows y en Mac va con el programa: idioma, tipos de letra, diccionarios y GStreamer |
 | `memory.rs` | Cuándo devuelve glibc la memoria: al abrir y en reposo, no mientras se trabaja |
 | `graphics.rs` | Sin tarjeta gráfica, dibujar sin cargar OpenGL, y el estilo que eso pide |
+| `icons.rs` | Conserva los iconos de la app: GTK se cierra a veces al volver a pedir uno que ya ha soltado. Uno nuevo se añade a `NAMES` |
 | `updates.rs` | Actualizar desde dentro en Mac, con Sparkle (pieza de posy-ui): órdenes y sección del menú. La lista de versiones la escribe `packaging/appcast.py` |
 | `check.rs` | `petal --check-package`: prueba un paquete abriendo, editando, guardando y reproduciendo |
 | `print.rs` | Imprimir con el diálogo del sistema |

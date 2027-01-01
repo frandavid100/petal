@@ -13,6 +13,7 @@ use posy_ui::{
     FileWatch, History, Search, Sidebar as Panel, View, Zoom,
     history::Room,
     losses::LossesButton,
+    menu::fill_when_opened,
     search::{Act, Query},
 };
 use serde_json::{Value, json};
@@ -51,12 +52,14 @@ pub struct Tab {
     losses: LossesButton,
     /// Avisa si otro programa cambia el archivo.
     pub watch: FileWatch,
+    /// Avisa si no se puede guardar la copia de recuperación.
+    unkept: adw::Banner,
     pub panel: Rc<Panel>,
     pub reviewer: Reviewer,
     /// Aún enseña Inicio, porque no se ha escrito ni abierto nada.
     pub starting: Cell<bool>,
     window: RefCell<std::rc::Weak<Window>>,
-    sidebar: Rc<Sidebar>,
+    pub sidebar: Rc<Sidebar>,
     toolbar: Rc<Toolbar>,
     title: adw::WindowTitle,
     modified: gtk::Label,
@@ -68,7 +71,7 @@ pub struct Tab {
     gates: Vec<(gio::SimpleAction, &'static str)>,
     image: gio::SimpleAction,
     alt: gio::SimpleAction,
-    notes: gtk::TextView,
+    pub notes: gtk::TextView,
     notes_area: gtk::Box,
     search: Search,
     /// Los resultados de la búsqueda, como los da el motor, y el documento en el que se buscó.
@@ -78,7 +81,8 @@ pub struct Tab {
     repeat: Repeat,
     repeating: gio::SimpleAction,
     find: gtk::ToggleButton,
-    zoom: Zoom,
+    /// No existe hasta que se abre el menú del documento.
+    zoom: Rc<OnceCell<Zoom>>,
     syncing: Cell<bool>,
     pending: Cell<bool>,
 }
@@ -310,6 +314,14 @@ impl Tab {
                 on_window(|window, tab| window.save_action(Some(tab), true)),
             );
 
+            let unkept = adw::Banner::builder()
+                .title(t!(
+                    "The recovery copy can’t be written. Save your changes as soon as you can."
+                ))
+                .button_label(t!("Save"))
+                .action_name("win.save")
+                .build();
+
             let bars = ui::column(0);
             bars.append(&header);
             let bar = adw::TabBar::new();
@@ -322,6 +334,7 @@ impl Tab {
             let content = adw::ToolbarView::new();
             content.add_top_bar(&bars);
             content.add_top_bar(&watch.root);
+            content.add_top_bar(&unkept);
             content.set_content(Some(&toasts));
             if let Some(bar) = toolbar.root() {
                 content.add_bottom_bar(bar);
@@ -506,6 +519,7 @@ impl Tab {
                 lost: RefCell::default(),
                 losses,
                 watch,
+                unkept,
                 panel,
                 reviewer: Reviewer::new(weak.clone()),
                 starting: Cell::new(true),
@@ -709,6 +723,17 @@ impl Tab {
         self.bar.set_visible(true);
     }
 
+    /// Dice si la última copia de recuperación se ha podido escribir.
+    pub fn set_kept(&self, kept: bool) {
+        let new = !kept && !self.unkept.is_revealed();
+        self.unkept.set_revealed(!kept && self.is_dirty());
+        if new && self.unkept.is_mapped() {
+            let title = self.unkept.title();
+            self.unkept
+                .announce(&title, gtk::AccessibleAnnouncementPriority::Medium);
+        }
+    }
+
     pub fn toast(&self, text: &str) {
         let toast = adw::Toast::builder()
             .title(text)
@@ -769,6 +794,10 @@ impl Tab {
     /// El lienzo se pone al día en el acto; lo demás, una vez por vuelta del bucle.
     pub fn changed(self: &Rc<Self>) {
         self.canvas.refresh();
+        // Deshacer y rehacer, ya: si se pulsan muy seguidos, la tecla llegaría antes que su permiso.
+        for (action, command) in &self.gates[..2] {
+            action.set_enabled(engine::enabled(self.uid.get(), command));
+        }
         if self.pending.replace(true) {
             return;
         }
@@ -802,6 +831,9 @@ impl Tab {
         self.alt
             .set_enabled(engine::read(uid, |d| d.selection.shapes.len() == 1) == Some(true));
         let (name, dirty) = (self.name(), self.is_dirty());
+        if !dirty {
+            self.unkept.set_revealed(false);
+        }
         let path = self.path();
         if self.folder.borrow().0 != path {
             let label = path.as_deref().map(files::folder_label);
@@ -844,7 +876,9 @@ impl Tab {
     }
 
     pub fn show_zoom(self: &Rc<Self>) {
-        self.zoom.set(self.canvas.zoom() * 100.0);
+        if let Some(zoom) = self.zoom.get() {
+            zoom.set(self.canvas.zoom() * 100.0);
+        }
         // Las acciones son de la ventana: valen para la pestaña que está a la vista.
         if let Some(window) = self.window()
             && window.current().is_some_and(|tab| Rc::ptr_eq(&tab, self))
@@ -1235,8 +1269,11 @@ fn main_menu() -> gtk::MenuButton {
     help.append(Some(t!("Keyboard Shortcuts")), Some("win.shortcuts"));
     help.append(Some(t!("About Petal")), Some("win.about"));
     menu.append_section(None, &help);
-    let popover = gtk::PopoverMenu::from_model(Some(&menu));
-    popover.add_child(&theme::selector(), "theme");
+    let popover = gtk::PopoverMenu::from_model(gio::MenuModel::NONE);
+    fill_when_opened(&popover, move |popover| {
+        popover.set_menu_model(Some(&menu));
+        popover.add_child(&theme::selector(), "theme");
+    });
     gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .tooltip_text(t!("Main Menu"))
@@ -1253,7 +1290,7 @@ fn present_here() -> gio::MenuItem {
 
 /// El menú del documento, su zoom y la sección de presentar, que cambia con el ancho.
 /// `steps` es la sección de deshacer, que está vacía mientras los botones quepan en la cabecera.
-fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
+fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Rc<OnceCell<Zoom>>, gio::Menu) {
     let menu = gio::Menu::new();
     let first = gio::Menu::new();
     first.append_item(&Zoom::item());
@@ -1272,14 +1309,21 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Zoom, gio::Menu) {
     menu.append_section(None, &deck);
     let show = gio::Menu::new();
     menu.append_section(None, &show);
-    let popover = gtk::PopoverMenu::from_model(Some(&menu));
-    let zoom = Zoom::new(
-        "win.zoom-out",
-        "win.zoom-in",
-        &[(t!("Fit to Window"), "win.zoom(0)")],
-        |percent| format!("win.zoom({percent})"),
-    );
-    zoom.attach(&popover);
+    let popover = gtk::PopoverMenu::from_model(gio::MenuModel::NONE);
+    let zoom = Rc::new(OnceCell::new());
+    let made = zoom.clone();
+    fill_when_opened(&popover, move |popover| {
+        popover.set_menu_model(Some(&menu));
+        let zoom = made.get_or_init(|| {
+            Zoom::new(
+                "win.zoom-out",
+                "win.zoom-in",
+                &[(t!("Fit to Window"), "win.zoom(0)")],
+                |percent| format!("win.zoom({percent})"),
+            )
+        });
+        zoom.attach(popover);
+    });
     let button = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
         .tooltip_text(t!("Document Menu"))

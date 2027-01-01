@@ -1,0 +1,68 @@
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+index befb4b8..1b7afc9 100644
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -794,6 +794,13 @@ pub struct Slide {
+     pub raw_ext: Option<String>,
+ }
+ 
++/// The effects that `timing` plays on `shapes`, as a slide with that tree would have them: for a
++/// tree made elsewhere, such as one read from an older format.
++pub fn animations(timing: &KeptTiming, shapes: &[Shape]) -> Vec<Animation> {
++    let Ok(doc) = package::parse(timing.xml.as_bytes()) else { return vec![] };
++    read::listed(timing, &doc.root, shapes)
++}
++
+ /// A slide's `p:timing` as the file has it. The animation list is a summary of it: effects without a
+ /// name of their own, sounds, text by letters, chart builds and media nodes are only here.
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+diff --git a/crates/pptx/src/read.rs b/crates/pptx/src/read.rs
+index 7d048ff..4f13333 100644
+--- a/crates/pptx/src/read.rs
++++ b/crates/pptx/src/read.rs
+@@ -1309,6 +1309,12 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
+     m
+ }
+ 
++/// See [`crate::animations`].
++pub(crate) fn listed(kept: &crate::KeptTiming, tree: &El, shapes: &[crate::Shape]) -> Vec<crate::anim::Animation> {
++    let ids: HashMap<u32, crate::ShapeId> = kept.shapes.iter().copied().collect();
++    timing::animations(&|id| ids.get(&id).copied(), tree, shapes)
++}
++
+ /// What a master or layout does in a show: its transition, its shapes' effects and its `p:hf`.
+ type Behaviour = (Option<crate::anim::Transition>, Vec<crate::anim::Animation>, Option<crate::KeptTiming>, Option<String>);
+ 
+@@ -1316,7 +1322,7 @@ fn behaviour(imp: &mut Imp, part: &Part, ctx: &shapes::IdCtx, root: &El, shapes:
+     let transition = root.child(Local("transition")).and_then(|t| timing::transition(imp, part, t));
+     // PowerPoint leaves an empty tree in most of them.
+     let tree = root.child(Local("timing")).filter(|t| t.find_all(Local("cTn")).nth(1).is_some());
+-    let animations = tree.map(|t| timing::animations(ctx, t, shapes)).unwrap_or_default();
++    let animations = tree.map(|t| timing::animations(&|id| ctx.lookup(id), t, shapes)).unwrap_or_default();
+     let kept = tree.and_then(|t| timing::keep(imp, part, ctx, t));
+     let hf = root.child(Local("hf")).filter(|e| !has_rel_refs(e)).map(|e| part.keep(e));
+     (transition, animations, kept, hf)
+@@ -1411,7 +1417,7 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
+         s.transition = timing::transition(imp, part, t);
+     }
+     if let Some(t) = root.child(Local("timing")) {
+-        s.animations = timing::animations(&ctx, t, &s.shapes);
++        s.animations = timing::animations(&|id| ctx.lookup(id), t, &s.shapes);
+         timing::media_settings(t, &ctx, &mut s.shapes);
+         s.timing = timing::keep(imp, part, &ctx, t);
+     }
+diff --git a/crates/pptx/src/read/timing.rs b/crates/pptx/src/read/timing.rs
+index 73ce145..1df0f6c 100644
+--- a/crates/pptx/src/read/timing.rs
++++ b/crates/pptx/src/read/timing.rs
+@@ -285,8 +285,8 @@ pub struct Effect<'a> {
+ }
+ 
+ /// Flatten the timing tree into the Animation Pane list.
+-pub fn animations(ctx: &IdCtx, timing: &El, shapes: &[Shape]) -> Vec<Animation> {
+-    let out = effects(&|id| ctx.lookup(id), timing);
++pub fn animations(lookup: &dyn Fn(u32) -> Option<ShapeId>, timing: &El, shapes: &[Shape]) -> Vec<Animation> {
++    let out = effects(lookup, timing);
+     // A paragraph build's effects, one per paragraph, become one by-paragraph animation only when
+     // the timeline plays that back exactly: PowerPoint lets each paragraph keep its own start and
+     // effect, and other shapes' effects can sit between them.
