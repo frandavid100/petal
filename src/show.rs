@@ -532,8 +532,8 @@ impl Show {
                 | gdk::Key::Page_Up
                 | gdk::Key::BackSpace
                 | gdk::Key::p => show.back(),
-                gdk::Key::Home => show.jump(|s, d| s.first_index(d)),
-                gdk::Key::End => show.jump(|s, d| s.last_index(d)),
+                gdk::Key::Home => show.jump(ShowState::first),
+                gdk::Key::End => show.jump(ShowState::last),
                 gdk::Key::b | gdk::Key::period => show.blank.set(!show.blank.get()),
                 _ => return glib::Propagation::Proceed,
             }
@@ -747,13 +747,10 @@ impl Show {
         self.apply(action, from, animate);
     }
 
-    fn jump(self: &Rc<Self>, to: impl Fn(&ShowState, &Presentation) -> Option<usize>) {
+    fn jump(self: &Rc<Self>, to: fn(&mut ShowState, &Presentation) -> ShowAction) {
         let from = self.state.borrow().slide;
-        let target = to(&self.state.borrow(), &self.doc);
-        if let Some(i) = target {
-            let action = self.state.borrow_mut().goto(&self.doc, i);
-            self.apply(action, from, false);
-        }
+        let action = to(&mut self.state.borrow_mut(), &self.doc);
+        self.apply(action, from, false);
     }
 
     fn apply(self: &Rc<Self>, action: ShowAction, from: usize, animate: bool) {
