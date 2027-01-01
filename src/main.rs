@@ -160,6 +160,7 @@ fn application() -> adw::Application {
             );
         }
         gtk::Window::set_default_icon_name(app_id());
+        posy_ui::access::show_spin_rows();
         theme::restore();
         recovery::start();
         updates::start(app);
