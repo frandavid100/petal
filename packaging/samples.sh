@@ -13,6 +13,8 @@ video() {
 for format in mp3 m4a wav wma ogg; do sound "$1/sonido.$format"; done
 video "$1/h264.mp4" -c:v libx264 -c:a aac
 video "$1/h264.mov" -c:v libx264 -c:a aac
+# Como lo graba un móvil en vertical: de lado, con el giro apuntado.
+ffmpeg -v error -display_rotation 90 -i "$1/h264.mp4" -c copy "$1/girado.mp4"
 video "$1/hevc.mp4" -c:v libx265 -x265-params log-level=error -c:a aac
 video "$1/video.wmv" -c:v wmv2 -c:a wmav2
 video "$1/video.avi" -c:v mpeg4 -c:a mp3

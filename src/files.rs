@@ -206,7 +206,7 @@ pub fn images() -> gio::ListStore {
     list(filter)
 }
 
-fn list(filter: gtk::FileFilter) -> gio::ListStore {
+pub fn list(filter: gtk::FileFilter) -> gio::ListStore {
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     filters

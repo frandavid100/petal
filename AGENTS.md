@@ -38,6 +38,7 @@
 | `footers.rs` | Número, fecha y pie en todas las diapositivas. No usa `design.headerFooter` del motor, que cambia los tres a la vez y no ve los números puestos a mano |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
+| `clips.rs` | Añadir vídeos y sonidos: formatos, portada, menú y música de fondo |
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |
 | `show.rs`, `hits.rs` | Presentar a pantalla completa, y qué hay debajo del puntero |
 | `show/presenter.rs` | Vista del orador en la segunda pantalla |

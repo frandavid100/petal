@@ -526,7 +526,9 @@ mod tests {
     }
 
     fn change(uid: u64, kind: PhType, on: bool, footer: &str) {
-        engine::edit(uid, "Header & Footer", |doc, _| apply(doc, kind, on, footer));
+        engine::edit(uid, "Header & Footer", |doc, _| {
+            apply(doc, kind, on, footer)
+        });
     }
 
     fn now(uid: u64) -> State {

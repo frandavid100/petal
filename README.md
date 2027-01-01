@@ -8,7 +8,7 @@
 
 - Slides with text, pictures, shapes, tables and charts, from their layouts or your own templates.
 - Transitions, animations and a presenter view with your notes on a second screen.
-- Videos and sounds play during the presentation, as set in the file.
+- Videos and sounds: add them to a slide, and they play during the presentation.
 - Comments, spelling, accessibility checks and comparison between two versions.
 - PDF export, printing, passwords, and recovery of unsaved work.
 - English and Spanish interface.

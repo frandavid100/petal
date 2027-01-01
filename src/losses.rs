@@ -6,9 +6,14 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Cursor, Read},
     path::Path,
+    sync::Arc,
 };
 
-use deckcraft_engine::{cmd::file, compare};
+use deckcraft_engine::{
+    cmd::file,
+    compare,
+    model::{Presentation, Shape, ShapeKind},
+};
 use gtk::gio;
 use quick_xml::events::{BytesStart, Event};
 
@@ -144,7 +149,9 @@ fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
     let bytes = passwords::open(bytes, password).ok()?;
     let before = count(&bytes)?;
     let name = path.to_string_lossy();
-    let read = file::loaded_file(&name, &bytes).ok()?.doc;
+    let mut read = file::loaded_file(&name, &bytes).ok()?.doc;
+    drop(bytes);
+    shorten_clips(&mut read);
     let saved = file::save_bytes(&read, "pptx").ok()?;
     let after = count(&saved)?;
     let left = |part: &Part| after.get(part).copied().unwrap_or(0);
@@ -152,11 +159,47 @@ fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
     let mut lost: Vec<Part> = lost.map(|(part, _)| *part).collect();
     // Lo que se conserva puede volver algo distinto.
     let mut again = file::loaded_file(&name, &saved).ok()?.doc;
+    shorten_clips(&mut again);
     compare::align(&read, &mut again);
     if lost.is_empty() && !compare::diff(&read, &again, true, &Default::default()).is_empty() {
         lost.push(Part::Details);
     }
     Some(lost)
+}
+
+/// Deja solo el principio de los vídeos y sonidos, que al guardar se copian sin mirarlos: con uno
+/// de 400 MB, la comparación ocuparía varias veces eso. Su duración y su tamaño se leen de ellos,
+/// así que tampoco cuentan.
+fn shorten_clips(doc: &mut Presentation) {
+    const START: usize = 64 << 10;
+    fn forget(shapes: &mut [Shape]) {
+        for shape in shapes {
+            match &mut shape.kind {
+                ShapeKind::Media(clip) => {
+                    (clip.duration_ms, clip.width, clip.height) = (0, 0, 0);
+                }
+                ShapeKind::Group { children, .. } => forget(children),
+                _ => {}
+            }
+        }
+    }
+    for item in &mut doc.media {
+        let kind = &item.content_type;
+        let clip = kind.starts_with("video/") || kind.starts_with("audio/");
+        if clip && let Some(start) = item.data.get(..START) {
+            item.data = Arc::new(start.to_vec());
+        }
+    }
+    for slide in &mut doc.slides {
+        forget(&mut Arc::make_mut(slide).shapes);
+    }
+    for master in &mut doc.masters {
+        let master = Arc::make_mut(master);
+        forget(&mut master.shapes);
+        for layout in &mut master.layouts {
+            forget(&mut layout.shapes);
+        }
+    }
 }
 
 /// Nada si no es un paquete de Office: los `.ppt` antiguos se guardan siempre con otro nombre.

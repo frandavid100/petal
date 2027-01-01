@@ -1310,3 +1310,69 @@ msgstr "La diapositiva a la que llevaba este enlace ya no existe."
 
 msgid "“{text}”"
 msgstr "«{text}»"
+
+msgid "Videos"
+msgstr "Vídeos"
+
+msgid "Sounds"
+msgstr "Sonidos"
+
+msgid "Video"
+msgstr "Vídeo"
+
+msgid "Sound"
+msgstr "Sonido"
+
+msgid "Choose a Video"
+msgstr "Elegir un vídeo"
+
+msgid "Choose a Sound"
+msgstr "Elegir un sonido"
+
+msgid "This file isn’t a video or a sound that Petal knows."
+msgstr "Este archivo no es un vídeo ni un sonido que Petal conozca."
+
+msgid "The file couldn’t be read."
+msgstr "No se ha podido leer el archivo."
+
+msgid "It’s too large. A video or a sound can take up to 500 MB."
+msgstr "Es demasiado grande. Un vídeo o un sonido puede ocupar hasta 500 MB."
+
+msgid "Added, but it can’t be played on this computer."
+msgstr "Añadido, pero este equipo no puede reproducirlo."
+
+msgid "PowerPoint may not play this kind of video. MP4 is the safest."
+msgstr "Puede que PowerPoint no reproduzca este tipo de vídeo. MP4 es el más seguro."
+
+msgid "PowerPoint may not play this kind of sound. MP3 is the safest."
+msgstr "Puede que PowerPoint no reproduzca este tipo de sonido. MP3 es el más seguro."
+
+msgid "Video and Sound"
+msgstr "Vídeo y sonido"
+
+msgid "Play Automatically"
+msgstr "Reproducir automáticamente"
+
+msgid "Repeat"
+msgstr "Repetir"
+
+msgid "Background Music"
+msgstr "Música de fondo"
+
+msgid "Cover Image…"
+msgstr "Imagen de portada…"
+
+msgid "Cover Image"
+msgstr "Imagen de portada"
+
+msgid "Insert Video…"
+msgstr "Insertar vídeo…"
+
+msgid "Insert Sound…"
+msgstr "Insertar sonido…"
+
+msgid "Insert Video"
+msgstr "Insertar vídeo"
+
+msgid "Insert Sound"
+msgstr "Insertar sonido"
