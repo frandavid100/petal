@@ -4,18 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <channel>
 <title>Petal</title>
 <item>
-<title>0.1.0-beta.1</title>
-<pubDate>Thu, 31 Dec 2026 09:31:54 -0000</pubDate>
-<sparkle:version>10020101</sparkle:version>
-<sparkle:shortVersionString>0.1.0-beta.1</sparkle:shortVersionString>
+<title>0.1.0-beta.2</title>
+<pubDate>Fri, 01 Jan 2027 10:09:43 -0000</pubDate>
+<sparkle:version>10020201</sparkle:version>
+<sparkle:shortVersionString>0.1.0-beta.2</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
 <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-<description xml:lang="en"><![CDATA[<ul><li>First beta, tried with more than 7,000 real presentations.</li><li>Presentations from PowerPoint 97 to 2003 look much closer to the original: shapes, arrows, callouts, colors and text. Their organization charts and diagrams are now shown.</li><li>Saving keeps the original of retouched pictures, the colors of a single slide, zooms, and the animations and transitions of slide masters.</li><li>Tells you when another program has changed the open file, and asks before overwriting it.</li><li>Tables, charts and SmartArt keep their place and size after changing the layout of a slide, saving and reopening.</li><li>The Home panel shows your recent presentations, with a preview of each.</li><li>The slide list follows the slide you have just added.</li><li>On a Mac, Petal looks for new versions once a day and can install them itself, and Finder offers it to open presentations. If you have an earlier version, install this one by hand.</li></ul>]]></description>
-<description xml:lang="es"><![CDATA[<ul><li>Primera beta, probada con más de 7.000 presentaciones reales.</li><li>Las presentaciones de PowerPoint 97 a 2003 se parecen mucho más a las originales: formas, flechas, bocadillos, colores y textos. Ahora se ven sus organigramas y diagramas.</li><li>Al guardar se conservan el original de las imágenes retocadas, los colores propios de una diapositiva, los zooms, y las animaciones y transiciones de los patrones.</li><li>Avisa cuando otro programa ha cambiado el archivo abierto, y pregunta antes de sobrescribirlo.</li><li>Las tablas, los gráficos y los SmartArt conservan su sitio y su tamaño tras cambiar el diseño de una diapositiva, guardar y volver a abrir.</li><li>El panel Inicio enseña tus presentaciones recientes, con una miniatura de cada una.</li><li>La lista de diapositivas sigue a la que acabas de añadir.</li><li>En Mac, Petal busca versiones nuevas una vez al día y puede instalarlas ella misma, y el Finder la ofrece para abrir presentaciones. Si tienes una anterior, instala esta a mano.</li></ul>]]></description>
-<enclosure url="https://github.com/frandavid100/petal/releases/download/v0.1.0-beta.1-macos.1/Petal-0.1.0-beta.1-macos.1-arm64.zip" length="52234052" type="application/octet-stream" sparkle:edSignature="4B99CsJILSkq54DZVpZ9P6kMwvaH4dNuEuRKBcy88bOQz20Lho2p/EcwDvK0waFRglArRSZl3oSPkzkH+M9NDw=="></enclosure>
+<description xml:lang="en"><![CDATA[<ul><li>Fixes lines with text that lost it, without warning, when they were attached to a shape and the presentation was saved.</li><li>Uses much less memory on computers without a graphics card, and less processor while presenting.</li><li>After moving slides, their numbers are saved up to date, also in the notes.</li><li>PowerPoint 97 to 2003 presentations: fixes missing circles, indents, rotated text and contrast.</li><li>In the bar, tables now come before charts. If you customized yours, it stays as it is.</li><li>The icon is larger, like those of other GNOME apps.</li><li>Says that it cannot open OpenDocument presentations (.odp) yet, instead of calling them damaged.</li><li>On Windows, Petal appears in “Open with”. On a Mac, the question about saving gets the keyboard when you quit from the Dock.</li></ul>]]></description>
+<description xml:lang="es"><![CDATA[<ul><li>Corrige las líneas con texto que lo perdían sin aviso al engancharlas a una forma y guardar.</li><li>Gasta mucha menos memoria en los equipos sin tarjeta gráfica, y menos procesador al presentar.</li><li>Al mover diapositivas, sus números se guardan al día, también en las notas.</li><li>Presentaciones de PowerPoint 97 a 2003: corrige círculos que no salían, sangrías, textos girados y contraste.</li><li>En la barra, las tablas van ahora antes que los gráficos. Si has personalizado la tuya, se queda como está.</li><li>El icono es más grande, como los de otras aplicaciones de GNOME.</li><li>Dice que aún no puede abrir presentaciones de OpenDocument (.odp), en vez de darlas por dañadas.</li><li>En Windows, Petal aparece en «Abrir con». En Mac, la pregunta de guardar recibe el teclado al salir desde el Dock.</li></ul>]]></description>
+<enclosure url="https://github.com/frandavid100/petal/releases/download/v0.1.0-beta.2-macos.1/Petal-0.1.0-beta.2-macos.1-arm64.zip" length="52276969" type="application/octet-stream" sparkle:edSignature="W2Kb9SKWIIaJ8Y8hgvXT27WAthKSCnNlep80345sGhzXEINxfL6Xyp+h22FsAvN+xvKUeYcMb0L4JspxnEdZBQ=="></enclosure>
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: kNCvn/mnawe/5b0lq3cZjqXegK+KQQzQ91iIlNHVGSe4rpcP0E7aVeovoQ8I4QfmeOMDSMk9cuHApJztRyPaDg==
-length: 3171
+edSignature: TXi1I73FhFohbq0XvXy1BRlTtt63Hs9bbkDFf1+xq/Tu2plzFfTn/J/osVfy/kMtZz1o7gF3SM1l094y5KVMDQ==
+length: 2857
 -->
