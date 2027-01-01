@@ -158,7 +158,7 @@ impl Tab {
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
             toolbar.chart.install(&weak, &group);
-            toolbar.clip.install(&weak, &group);
+            toolbar.clip.install(weak, &group);
             // La misma acción, en gris cuando lo elegido no es un gráfico.
             group.add_action(&toolbar.chart.alt);
             group.add_action(&toolbar.animations.paragraphs);
