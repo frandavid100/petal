@@ -19,14 +19,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: frandavid100/deckcraft
-          ref: fix/picture-emoji
+          ref: fix/last-resort-font
+          fetch-depth: 2
           path: dc
       - run: |
           rustup toolchain install stable --profile minimal
-          mkdir -p dc/crates/engine/examples && cp probe/emo.rs dc/crates/engine/examples/
-          cd dc && cargo +stable build --release -p deckcraft-engine --example emo
-      - run: |
-          cd dc
-          python3 ../probe/mem.py || python ../probe/mem.py
-          ls -la /System/Library/Fonts/*Emoji* C:/Windows/Fonts/seguiemj.ttf 2>/dev/null || true
-          echo PNGSTART; base64 < ../out-0.png | tr -d '\r\n' | fold -w 4000; echo; echo PNGEND
+          cd dc; mkdir -p crates/engine/examples; cp ../probe/emo.rs crates/engine/examples/
+          for r in new old; do
+            [ $r = old ] && git checkout -q HEAD~ -- crates/fonts
+            cargo +stable build --release -p deckcraft-engine --example emo
+            target/release/examples/emo ../probe/signs.pptx ../$r
+          done
+          ls -la /System/Library/Fonts/LastResort*
+          for r in old new; do echo PNGSTART $r; base64 < ../$r-0.png | tr -d '\r\n' | fold -w 4000; echo; echo PNGEND; done
