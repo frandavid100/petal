@@ -1,8 +1,12 @@
 //! La única sesión del motor, compartida por todas las pestañas para que se pueda
 //! copiar de una presentación a otra. El documento, el historial y la selección son suyos.
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
-use deckcraft_engine::{DocState, Session, UiRequest, model::ShapeKind};
+use deckcraft_engine::{
+    DocState, HistoryEntry, Result as Done, Selection, Session, UiRequest,
+    model::{Presentation, ShapeKind},
+    undo_cost,
+};
 use serde_json::Value;
 
 thread_local! {
@@ -53,6 +57,34 @@ pub fn run(uid: u64, command: &str, params: Value) -> Result<Value, String> {
         }
     }
     result
+}
+
+/// Cambia el documento sin una orden del motor, como un paso que se puede deshacer.
+pub fn step(
+    uid: u64,
+    label: &str,
+    change: impl FnOnce(&mut Presentation, &mut Selection) -> Done<()>,
+) {
+    let result = with(uid, |s| {
+        let before = s.doc()?;
+        let (doc, selection) = (before.doc.clone(), before.selection.clone());
+        s.edit(change)?;
+        let state = s.doc_mut()?;
+        let cost = undo_cost(&doc, &state.doc);
+        let history = &mut state.history;
+        history.costs.insert(Arc::as_ptr(&doc) as usize, cost);
+        history.redo.clear();
+        history.undo.push(HistoryEntry {
+            label: label.into(),
+            doc,
+            selection,
+            vertex_kind: None,
+        });
+        Done::Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("petal: {error}");
+    }
 }
 
 /// ¿Se puede ejecutar ahora la orden? El motor acepta las de tablas y de imágenes con cualquier

@@ -617,6 +617,7 @@ impl Toolbar {
         self.colors(&page, "format.color", None);
         let page = menu.submenu(t!("Highlight"));
         self.colors(&page, "format.highlight", Some(t!("No Highlight")));
+        menu.home().command(t!("Link…"), "deck.link");
         self.order(menu.home(), t!("Clear Formatting"), |this| {
             this.send("format.clear", json!({}))
         });
@@ -760,6 +761,7 @@ impl Toolbar {
         let home = menu.home();
         home.command(t!("Replace…"), "deck.image-replace");
         home.command(t!("Alternative Text…"), "deck.alt-text");
+        home.command(t!("Link…"), "deck.link-object");
         home.command(t!("Restore Original"), "deck.image-reset");
         menu.insert().command(t!("Insert Image…"), "deck.image-add");
         menu
@@ -804,6 +806,7 @@ impl Toolbar {
         }
         page.widget(&widths);
         self.gate(&widths, "shape.line");
+        menu.home().command(t!("Link…"), "deck.link-object");
         menu.insert().heading(t!("Insert Shape"));
         let grid = gtk::Grid::new();
         grid.set_halign(gtk::Align::Center);

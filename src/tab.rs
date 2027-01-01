@@ -21,7 +21,7 @@ use crate::{
     canvas::Canvas,
     engine, files,
     history::{self, Repeat},
-    losses,
+    links, losses,
     passwords::Password,
     placeholder, recent,
     review::{self, Reviewer},
@@ -68,6 +68,8 @@ pub struct Tab {
     gates: Vec<(gio::SimpleAction, &'static str)>,
     image: gio::SimpleAction,
     alt: gio::SimpleAction,
+    /// Poner un enlace en lo elegido, y en el objeto aunque se esté escribiendo en él.
+    links: [gio::SimpleAction; 2],
     notes: gtk::TextView,
     notes_area: gtk::Box,
     search: Search,
@@ -140,6 +142,10 @@ impl Tab {
             action("image-add", |t| t.choose_image("insert.picture"));
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
+            let links = [
+                action("link", |tab| links::open(tab, false)),
+                action("link-object", |tab| links::open(tab, true)),
+            ];
             action("comment", review::comment);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
@@ -519,6 +525,7 @@ impl Tab {
                 gates,
                 image,
                 alt,
+                links,
                 notes,
                 notes_area,
                 search,
@@ -783,6 +790,9 @@ impl Tab {
             .set_enabled(engine::enabled(uid, "picture.change"));
         self.alt
             .set_enabled(engine::read(uid, |d| d.selection.shapes.len() == 1) == Some(true));
+        for (action, object) in self.links.iter().zip([false, true]) {
+            action.set_enabled(links::possible(uid, object));
+        }
         let (name, dirty) = (self.name(), self.is_dirty());
         let path = self.path();
         if self.folder.borrow().0 != path {
@@ -1121,6 +1131,7 @@ impl Tab {
             let own = gio::Menu::new();
             own.append(Some(t!("Duplicate")), Some("deck.duplicate"));
             own.append(Some(t!("Alternative Text…")), Some("deck.alt-text"));
+            own.append(Some(t!("Link…")), Some("deck.link"));
             own.append(Some(t!("Delete")), Some("deck.delete"));
             menu.append_section(None, &own);
         }
