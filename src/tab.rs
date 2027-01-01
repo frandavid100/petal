@@ -220,7 +220,7 @@ impl Tab {
             group.add_action(&toolbar.slide_size);
             action("footers", footers::dialog);
             group.add_action(&toolbar.shared);
-            toolbar.chart.install(&weak, &group);
+            toolbar.chart.install(weak, &group);
             toolbar.clip.install(weak, &group);
             // La misma acción, en gris cuando lo elegido no es un gráfico.
             group.add_action(&toolbar.chart.alt);

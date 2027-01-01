@@ -1575,15 +1575,6 @@ msgstr "Selección"
 msgid "Next slide after (s)"
 msgstr "Pasar sola a los (s)"
 
-msgid "The text has its own fonts and won’t change."
-msgstr "El texto tiene sus propias letras y no cambiará."
-
-msgid "Most of the text has its own fonts and won’t change."
-msgstr "La mayor parte del texto tiene sus propias letras y no cambiará."
-
-msgid "Some of the text has its own fonts and won’t change."
-msgstr "Parte del texto tiene sus propias letras y no cambiará."
-
 msgid "Back to Slides"
 msgstr "Volver a las diapositivas"
 

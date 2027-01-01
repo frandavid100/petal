@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use deckcraft_engine::{cmd::file, model::Presentation};
+use deckcraft_engine::{
+    cmd::file,
+    model::{Presentation, ShapeKind, resolve, walk},
+};
 use serde_json::json;
 
 use super::*;
@@ -73,7 +76,7 @@ fn families(uid: u64) -> Vec<String> {
 }
 
 /// El título, la lista, una tabla y un cuadro de texto nuevos siguen a las letras del tema. Lo que
-/// lleva otra puesta a mano no, y el menú lo dice.
+/// lleva otra puesta a mano no.
 #[test]
 fn only_what_follows_the_theme_changes_its_font() {
     let uid = engine::session(|s| {
@@ -92,7 +95,6 @@ fn only_what_follows_the_theme_changes_its_font() {
     let mut seen = families(uid);
     seen.sort();
     assert_eq!(seen, ["Arial", "Arial", "Arial", "Times New Roman"]);
-    assert_eq!(kept(&doc(uid)), None);
 
     engine::run(uid, "edit.selectAll", json!({})).unwrap();
     engine::run(uid, "format.font", json!({"family": "Georgia"})).unwrap();
@@ -102,20 +104,6 @@ fn only_what_follows_the_theme_changes_its_font() {
         "{:?}",
         families(uid)
     );
-    assert!(kept(&doc(uid)).is_some());
-}
-
-/// Con archivos reales, qué parte del texto no sigue al tema.
-#[test]
-#[ignore]
-fn own_fonts_from_disk() {
-    let list = std::fs::read_to_string(std::env::var("PETAL_LIST").unwrap()).unwrap();
-    for path in list.lines() {
-        if let Some(loaded) = crate::files::read(Path::new(path), None).ok() {
-            let (theme, own) = written_with(&loaded.doc);
-            println!("PARTE {} {path}", own * 100 / (theme + own).max(1));
-        }
-    }
 }
 
 #[test]
