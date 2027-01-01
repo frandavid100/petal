@@ -34,12 +34,13 @@ use deckcraft_engine::{
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 pub use media::Look;
 use media::{Cues, Player};
+use posy_ui::access::SpokenName;
 use presenter::Presenter;
 
 use crate::{
     drawing::{self, Lane},
     hits::{self, Pick, Triggers},
-    t,
+    memory, reader, t,
 };
 
 /// Ancho de los fotogramas que hay que componer punto a punto (Transformación, giros).
@@ -328,6 +329,9 @@ pub struct Show {
     step_start: Cell<f64>,
     idle_since: Cell<f64>,
     blank: Cell<bool>,
+    /// Lo que se ve, para decirlo con un lector de pantalla.
+    spoken: SpokenName,
+    told: Cell<Option<(usize, bool, bool)>>,
     last: Cell<Option<usize>>,
     moved: Cell<(f64, f64, f64)>,
     presenter: RefCell<Option<Rc<Presenter>>>,
@@ -355,6 +359,8 @@ pub fn start(
     }
     let stage = Stage::new(doc.slide_size.width / doc.slide_size.height.max(1.0));
     stage.set_focusable(true);
+    // Lo que se dice al pasar de diapositiva es su nombre, y sin papel propio no se leería.
+    stage.set_accessible_role(gtk::AccessibleRole::Img);
     let ending = gtk::Label::new(Some(t!("End of the presentation. Click to exit.")));
     ending.add_css_class("show-end");
     ending.set_valign(gtk::Align::Start);
@@ -395,6 +401,8 @@ pub fn start(
         step_start: Cell::new(0.0),
         idle_since: Cell::new(0.0),
         blank: Cell::new(false),
+        spoken: SpokenName::default(),
+        told: Cell::new(None),
         last: Cell::new(None),
         moved: Cell::new((0.0, 0.0, 0.0)),
         presenter: RefCell::default(),
@@ -449,10 +457,12 @@ pub fn start(
             app.uninhibit(*cookie);
         }
         done();
+        memory::used();
         glib::Propagation::Proceed
     });
     window.set_default_size(960, 540);
     show.arrange();
+    show.stage.grab_focus();
 }
 
 fn now() -> f64 {
@@ -775,6 +785,23 @@ impl Show {
         self.ending.set_visible(self.state.borrow().ended);
     }
 
+    /// Dice la diapositiva a la que se llega, o que la pantalla está en negro.
+    fn speak(&self) {
+        let state = self.state.borrow();
+        let seen = Some((state.slide, state.ended, self.blank.get()));
+        if self.told.replace(seen) == seen {
+            return;
+        }
+        let text = if state.ended {
+            t!("End of the presentation. Click to exit.").into()
+        } else if self.blank.get() {
+            t!("Black Screen").into()
+        } else {
+            reader::shown(&self.doc, state.slide)
+        };
+        self.spoken.set(&self.stage, &text);
+    }
+
     fn is_loading(&self) -> bool {
         self.loading.load(Relaxed) != LOADED
     }
@@ -864,6 +891,7 @@ impl Show {
         if self.stage.width() < 2 {
             return;
         }
+        self.speak();
         // Al empezar, la ventana aún no tenía tamaño; después puede cambiar de pantalla.
         if self.width.get() != self.size() {
             let slide = self.state.borrow().slide;
