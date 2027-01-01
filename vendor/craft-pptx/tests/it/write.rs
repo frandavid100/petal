@@ -415,6 +415,22 @@ fn centred_text_in_a_diagram_stays_centred() {
     assert_eq!(anchors, [None, top]);
 }
 
+/// A diagram made wider: what is turned a quarter in it grows along the slide, not along itself.
+#[test]
+fn a_turned_shape_in_a_stretched_diagram_grows_with_it() {
+    let mut p = deck();
+    let turned = Xfrm { rot: 90.0, ..Xfrm::new(20.0, 30.0, 60.0, 40.0) };
+    let children = vec![Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: Some(turned), ..Default::default() }];
+    let kind = ShapeKind::Group { children, child: Xfrm::new(0.0, 0.0, 100.0, 100.0) };
+    let at = Some(Xfrm::new(10.0, 10.0, 300.0, 100.0));
+    add(&mut p, Shape { xfrm: at, kind, diagram: Some(Default::default()), ..Default::default() });
+    let s = common::import(&common::export(&p)).slides[0].shapes[0].clone();
+    let now = s.children()[0].xfrm.unwrap();
+    let centre = |x: &Xfrm| (x.x + x.w / 2.0, x.y + x.h / 2.0);
+    assert_eq!((now.w, now.h, now.rot), (60.0, 120.0, 90.0));
+    assert_eq!(centre(&now), (150.0, 50.0));
+}
+
 #[test]
 fn a_video_stays_in_its_placeholder() {
     let mut p = deck();

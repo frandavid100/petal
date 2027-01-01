@@ -62,7 +62,7 @@ pub struct Tab {
     modified: gtk::Label,
     /// La ruta y su carpeta: preguntarla al portal en cada tecla sería lento.
     folder: RefCell<(Option<PathBuf>, String)>,
-    bar: adw::TabBar,
+    pub bar: adw::TabBar,
     toasts: adw::ToastOverlay,
     toast: RefCell<Option<adw::Toast>>,
     gates: Vec<(gio::SimpleAction, &'static str)>,
@@ -315,6 +315,7 @@ impl Tab {
             let bar = adw::TabBar::new();
             bar.set_view(Some(&window.tabs));
             bar.set_autohide(true);
+            crate::steady::watch(&bar);
             bars.append(&bar);
             let toasts = adw::ToastOverlay::new();
             toasts.set_child(Some(&paned));
@@ -701,7 +702,11 @@ impl Tab {
     /// La pestaña se ha soltado en otra ventana.
     pub fn move_to(&self, window: &Rc<Window>) {
         self.window.replace(Rc::downgrade(window));
+        // Oculta, acaba sus animaciones: si no, la de otra que se cierra sigue con lo que aquí se
+        // libera, y la app se cierra (libadwaita 1.9).
+        self.bar.set_visible(false);
         self.bar.set_view(Some(&window.tabs));
+        self.bar.set_visible(true);
     }
 
     pub fn toast(&self, text: &str) {
