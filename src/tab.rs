@@ -1173,8 +1173,10 @@ fn connect_drop(tab: &std::rc::Weak<Tab>, canvas: &Canvas) {
             return false;
         };
         let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
-        let (decks, images): (Vec<_>, Vec<_>) =
-            paths.into_iter().partition(|p| files::is_presentation(p));
+        // Las de OpenDocument no se pueden abrir, pero así se dice por qué.
+        let (decks, images): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|p| files::is_presentation(p) || files::is_open_document(p));
         for path in images {
             tab.command("insert.picture", json!({"path": path.to_string_lossy()}));
         }
