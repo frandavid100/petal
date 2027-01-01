@@ -2762,6 +2762,7 @@ dependencies = [
  "gstreamer-video",
  "gtk4",
  "libadwaita",
+ "objc2",
  "objc2-core-foundation",
  "objc2-core-text",
  "pango",

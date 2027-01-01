@@ -149,6 +149,22 @@ if MAC:
     print(f"salir pregunta antes: {'bien' if asks else 'MAL'}", flush=True)
     press("Escape")
     check("cancelar la salida y guardar", [["uno dos tres x"] * 2, [""], [""]])
+    # Con otra cosa delante, la pregunta tiene que pasar delante y llevarse las teclas.
+    decks = [["uno dos tres x"] * 2, [""], [""]]
+    for what in ("otra ventana de Petal", "otra aplicación"):
+        press("m", "control")
+        time.sleep(1)
+        if what == "otra aplicación":
+            script('set frontmost of process "Finder" to true')
+        else:
+            press("n", "ctrl", "shift")
+        time.sleep(2)
+        leave()
+        capture(what.replace(" ", "-"))
+        press("Escape")
+        time.sleep(1)
+        decks.append([""])
+        check(f"salir con {what} delante", decks)
     leave()
     gone = app.poll() is not None
     print(f"salir sin cambios: {'bien' if gone else 'MAL'}", flush=True)

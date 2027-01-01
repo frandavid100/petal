@@ -163,3 +163,20 @@ pub fn wake() {
         gtk::glib::MainContext::default().wakeup();
     }
 }
+
+/// En Mac, `present` pone la ventana a la vista, pero si se sale desde el Dock con otra aplicación
+/// delante, las teclas le siguen llegando a esa.
+#[cfg(target_os = "macos")]
+pub fn come_forward() {
+    use objc2::{class, msg_send, runtime::AnyObject};
+
+    // El `activate` que lo sustituye en macOS 14 no quita de delante a otra aplicación.
+    // SAFETY: GTK ya ha creado la aplicación, y esto corre en el hilo principal, como todo GTK.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, activateIgnoringOtherApps: true];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn come_forward() {}
