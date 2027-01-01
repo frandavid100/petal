@@ -7,7 +7,7 @@ La tienda firma gratis los paquetes MSIX, así que Windows no avisa al instalarl
 - `packaging/microsoft-store/package.ps1` envuelve, sin recompilar, el ZIP de una ejecución de `windows-mac.yml` que ha pasado. `test.ps1` lo instala con un certificado de prueba, pasa `--check-package` dentro, abre una presentación desde Windows, la cambia, guarda una copia, hace las capturas de la ficha y lo desinstala. `microsoft-store.yml` hace las dos cosas y pasa las pruebas de Microsoft. No envía nada.
 - Las capturas usan «Un jardín para las abejas» (`examples/`), la presentación de la [web de Posy](https://frandavid100.github.io/posy/petal-es.html), en el naranja de Petal.
 - `identity.json` tiene los valores de **Product identity** de Partner Center, que son públicos y tienen que coincidir. En la tienda se llama «Petal Presentations», nombre que David reservó el 31/12/2026; la reserva caduca a los tres meses si no se envía nada. Su página será https://apps.microsoft.com/detail/9NGGPZPW4TZ8.
-- Las versiones de la tienda son cuatro números que siempre suben: alpha.3-windows.1 es 1.0.31.0 y beta.1-windows.1, 1.0.10011.0. Falta la regla de la versión final.
+- Las versiones de la tienda son cuatro números que siempre suben: beta.1-windows.1 es 1.0.10011.0; rc.1, 1.0.20011.0; 0.1.0, 1.0.30001.0, y 0.1.1, 1.0.30011.0. Los da `packaging/versions.py`. Falta la regla de la 0.2.
 - Preferencias y copias de recuperación van a la carpeta del paquete (`%LOCALAPPDATA%\Packages\…\LocalCache`), y Windows las borra al desinstalar. Las presentaciones no se tocan.
 
 ## El envío, paso a paso
