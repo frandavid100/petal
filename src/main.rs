@@ -27,9 +27,11 @@ mod recent;
 mod recovery;
 mod review;
 mod search;
+mod sections;
 #[cfg(test)]
 mod sessions;
 mod show;
+mod shows;
 mod sidebar;
 mod start;
 mod structure;
