@@ -836,10 +836,7 @@ impl Show {
                         && !matches!(t.kind.as_str(), "none" | "cut" | "")
                         && t.duration_ms > 0
                 })
-                .filter(|_| {
-                    !self.doc.show.without_animation
-                        && self.stage.settings().is_gtk_enable_animations()
-                })
+                .filter(|_| !self.doc.show.without_animation && posy_ui::animates(&self.stage))
                 .map(|t| Transition {
                     from,
                     kind: t.kind.clone(),

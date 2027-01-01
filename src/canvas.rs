@@ -547,7 +547,7 @@ impl Canvas {
         imp.shown.set(false);
         engine::session(|s| {
             let tool = s.tool.clone();
-            let animate = self.settings().is_gtk_enable_animations() && !tool.dragging();
+            let animate = posy_ui::animates(self) && !tool.dragging();
             let points = s
                 .active()
                 .filter(|d| d.uid == imp.uid.get())
