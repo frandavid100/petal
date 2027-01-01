@@ -102,7 +102,9 @@ impl ObjectSubclass for Inner {
 
 impl AccessibleTextImpl for Inner {
     fn contents(&self, start: u32, end: u32) -> Option<glib::Bytes> {
-        let mut text = self.reading.borrow().contents(start..end)?;
+        // Sin contenido, GTK leería lo que no hay: fuera de sus límites, el texto está vacío.
+        let text = self.reading.borrow().contents(start..end);
+        let mut text = text.unwrap_or_default();
         // GTK espera el carácter nulo del final.
         text.push('\0');
         Some(glib::Bytes::from_owned(text.into_bytes()))
@@ -137,15 +139,22 @@ impl AccessibleTextImpl for Inner {
         selection.map(range).into_iter().collect()
     }
 
+    // Ninguna de las dos listas puede estar vacía: GTK (4.24) no lo comprueba y la app se cierra al
+    // pedirlas un lector de pantalla.
     fn attributes(
         &self,
         _offset: u32,
     ) -> Vec<(gtk::AccessibleTextRange, glib::GString, glib::GString)> {
-        vec![]
+        let whole = gtk::AccessibleTextRange::new(0, self.reading.borrow().len());
+        let attributes = self.default_attributes().into_iter();
+        attributes
+            .map(|(name, value)| (whole, name, value))
+            .collect()
     }
 
     fn default_attributes(&self) -> Vec<(glib::GString, glib::GString)> {
-        vec![]
+        let editing = self.reading.borrow().editing;
+        vec![("editable".into(), editing.to_string().into())]
     }
 }
 
