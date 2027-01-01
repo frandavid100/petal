@@ -31,6 +31,7 @@
 | `reader.rs` | Lo que lee un lector de pantalla en el lienzo |
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
+| `bring.rs` | Pegar diapositivas copiadas en otra presentación, con el aspecto de esta o con el suyo. Prueba con parejas reales: `PETAL_DECKS=<carpeta> cargo test --bin petal bring_from_disk -- --ignored --nocapture` |
 | `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
