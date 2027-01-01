@@ -51,6 +51,73 @@ fn two_masters() -> u64 {
     open(&file::save_bytes(&new, "pptx").unwrap()).unwrap()
 }
 
+/// Las letras con que se ve cada texto de la diapositiva elegida, también en las tablas.
+fn families(uid: u64) -> Vec<String> {
+    let doc = doc(uid);
+    let at = engine::read(uid, |d| d.selection.slide).unwrap();
+    let ctx = resolve::Ctx::for_slide(&doc, &doc.slides[at]).unwrap();
+    let mut found = vec![];
+    walk(&doc.slides[at].shapes, &mut |shape, _| {
+        let mut bodies: Vec<_> = shape.text.iter().collect();
+        if let ShapeKind::Table(table) = &shape.kind {
+            bodies.extend(table.rows.iter().flat_map(|r| &r.cells).map(|c| &c.text));
+        }
+        for p in bodies.into_iter().flat_map(|b| &b.paragraphs) {
+            for run in p.runs.iter().filter(|r| !r.text.is_empty()) {
+                let run = resolve::run(&ctx, shape, p, &run.props);
+                found.push(resolve::font_family(&ctx, &run));
+            }
+        }
+    });
+    found
+}
+
+/// El título, la lista, una tabla y un cuadro de texto nuevos siguen a las letras del tema. Lo que
+/// lleva otra puesta a mano no, y el menú lo dice.
+#[test]
+fn only_what_follows_the_theme_changes_its_font() {
+    let uid = engine::session(|s| {
+        s.execute("file.new", &json!({})).unwrap();
+        let new = json!({"layout": "Title and Content", "title": "Uno", "body": "Dos"});
+        s.execute("slide.new", &new).unwrap();
+        s.active().unwrap().uid
+    });
+    engine::run(uid, "insert.table", json!({"rows": 1, "cols": 1})).unwrap();
+    engine::run(uid, "text.edit", json!({"cell": [0, 0]})).unwrap();
+    engine::run(uid, "text.insert", json!({"text": "Tres"})).unwrap();
+    engine::run(uid, "text.exit", json!({})).unwrap();
+    let text = json!({"rect": [40, 40, 300, 50], "text": "Cuatro"});
+    engine::run(uid, "insert.textBox", text).unwrap();
+    set_fonts(uid, Some(("Times New Roman", "Arial"))).unwrap();
+    let mut seen = families(uid);
+    seen.sort();
+    assert_eq!(seen, ["Arial", "Arial", "Arial", "Times New Roman"]);
+    assert_eq!(kept(&doc(uid)), None);
+
+    engine::run(uid, "edit.selectAll", json!({})).unwrap();
+    engine::run(uid, "format.font", json!({"family": "Georgia"})).unwrap();
+    set_fonts(uid, Some(("Calibri", "Calibri"))).unwrap();
+    assert!(
+        families(uid).iter().all(|f| f == "Georgia"),
+        "{:?}",
+        families(uid)
+    );
+    assert!(kept(&doc(uid)).is_some());
+}
+
+/// Con archivos reales, qué parte del texto no sigue al tema.
+#[test]
+#[ignore]
+fn own_fonts_from_disk() {
+    let list = std::fs::read_to_string(std::env::var("PETAL_LIST").unwrap()).unwrap();
+    for path in list.lines() {
+        if let Some(loaded) = crate::files::read(Path::new(path), None).ok() {
+            let (theme, own) = written_with(&loaded.doc);
+            println!("PARTE {} {path}", own * 100 / (theme + own).max(1));
+        }
+    }
+}
+
 #[test]
 fn every_master_changes_and_goes_back() {
     let uid = two_masters();

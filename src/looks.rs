@@ -9,8 +9,9 @@ use adw::prelude::*;
 use deckcraft_engine::{
     DocState, Target,
     model::{
-        Master, SchemeSlot,
+        Master, Presentation, SchemeSlot, ShapeKind, TextBody, resolve,
         theme::{FontScheme, builtin_color_schemes},
+        walk,
     },
 };
 use gtk::{cairo, gio, glib};
@@ -133,6 +134,53 @@ pub fn set_fonts(uid: u64, pair: Option<(&str, &str)>) -> Result<(), String> {
     })
 }
 
+/// Cuántas letras de las diapositivas siguen al tema, y cuántas tienen una letra concreta.
+fn written_with(doc: &Presentation) -> (usize, usize) {
+    let (mut theme, mut own) = (0, 0);
+    for slide in &doc.slides {
+        let Some(ctx) = resolve::Ctx::for_slide(doc, slide) else {
+            continue;
+        };
+        walk(&slide.shapes, &mut |shape, _| {
+            let mut count = |body: &TextBody| {
+                for paragraph in &body.paragraphs {
+                    for run in &paragraph.runs {
+                        let n = run.text.chars().filter(|c| !c.is_whitespace()).count();
+                        let font = resolve::run(&ctx, shape, paragraph, &run.props).font;
+                        if font.is_none_or(|f| f.starts_with('+')) {
+                            theme += n;
+                        } else {
+                            own += n;
+                        }
+                    }
+                }
+            };
+            if let Some(text) = &shape.text {
+                count(text);
+            }
+            if let ShapeKind::Table(table) = &shape.kind {
+                let cells = table.rows.iter().flat_map(|row| &row.cells);
+                cells.for_each(|cell| count(&cell.text));
+            }
+        });
+    }
+    (theme, own)
+}
+
+/// Qué parte del texto no va a cambiar, si se nota: sin decirlo, parecería que no funciona.
+fn kept(doc: &Presentation) -> Option<&'static str> {
+    let (theme, own) = written_with(doc);
+    match (theme, own) {
+        (_, 0) => None,
+        (0, _) => Some(t!("The text has its own fonts and won’t change.")),
+        _ if own > theme => Some(t!("Most of the text has its own fonts and won’t change.")),
+        _ if own * 10 >= theme + own => {
+            Some(t!("Some of the text has its own fonts and won’t change."))
+        }
+        _ => None,
+    }
+}
+
 fn name_of((titles, text): (&str, &str)) -> String {
     if titles == text {
         titles.into()
@@ -208,6 +256,16 @@ fn fill(root: &gtk::Box, tab: &std::rc::Rc<Tab>) {
     root.append(&grid);
 
     root.append(&caption(t!("Fonts")));
+    if let Some(note) = engine::read(uid, |d| kept(&d.doc)).flatten() {
+        let note = gtk::Label::builder()
+            .label(note)
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(30)
+            .css_classes(["caption", "dim-label", "looks-note"])
+            .build();
+        root.append(&note);
+    }
     let own = (&*own_fonts.major.latin, &*own_fonts.minor.latin);
     let now = &master.theme.fonts;
     let now = (&*now.major.latin, &*now.minor.latin);
