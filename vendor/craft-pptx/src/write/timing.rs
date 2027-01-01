@@ -770,7 +770,7 @@ fn tree(x: &mut Exp, o: &mut Out, s: Played, idmap: &IdMap) -> Option<El> {
     }
     if let Some(k) = kept.as_mut() {
         if k.plays(&all) {
-            return k.whole(shapes, idmap);
+            return k.whole(shapes, anims, idmap);
         }
         k.claim(&mut all);
         // Effects written anew get build ids after the ones in the file.
@@ -867,7 +867,7 @@ fn tree(x: &mut Exp, o: &mut Out, s: Played, idmap: &IdMap) -> Option<El> {
         w.close();
         w.close();
     }
-    let missing = kept::media_nodes(&mut media, shapes, idmap, &mut Ids(0));
+    let missing = kept::media_nodes(&mut media, shapes, anims, idmap, &mut Ids(0));
     missing.into_iter().for_each(|m| media.push(m));
     if empty && media.elements().next().is_none() {
         return None;

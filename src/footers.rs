@@ -505,9 +505,7 @@ pub fn dialog(tab: &Rc<Tab>) {
 }
 
 fn change(tab: &Rc<Tab>, change: impl FnOnce(&mut Presentation)) {
-    if let Err(error) = engine::step(tab.uid.get(), "Header & Footer", change) {
-        tab.refuse(&error);
-    }
+    engine::edit(tab.uid.get(), "Header & Footer", |doc, _| change(doc));
     tab.changed();
 }
 
@@ -528,7 +526,9 @@ mod tests {
     }
 
     fn change(uid: u64, kind: PhType, on: bool, footer: &str) {
-        engine::step(uid, "Header & Footer", |doc| apply(doc, kind, on, footer)).unwrap();
+        engine::edit(uid, "Header & Footer", |doc, _| {
+            apply(doc, kind, on, footer)
+        });
     }
 
     fn now(uid: u64) -> State {
@@ -589,7 +589,7 @@ mod tests {
     fn the_title_slide_can_stay_bare() {
         let uid = deck();
         change(uid, PhType::SlideNum, true, "");
-        engine::step(uid, "", |doc| bare_title(doc, true)).unwrap();
+        engine::edit(uid, "", |doc, _| bare_title(doc, true));
         assert_eq!(texts(uid, PhType::SlideNum), ["", "‹#›", "‹#›"]);
         assert!(now(uid).bare_title && now(uid).number);
         // Sigue así al poner otra cosa, y al guardar y volver a abrir.
@@ -599,7 +599,7 @@ mod tests {
         let saved = deckcraft_pptx::export(&doc).unwrap();
         let again = deckcraft_pptx::import(&saved).unwrap();
         assert_eq!(state(&again), now(uid));
-        engine::step(uid, "", |doc| bare_title(doc, false)).unwrap();
+        engine::edit(uid, "", |doc, _| bare_title(doc, false));
         assert_eq!(texts(uid, PhType::Footer), ["Pie"; 3]);
     }
 
@@ -618,15 +618,14 @@ mod tests {
     #[test]
     fn a_number_in_a_text_box_counts() {
         let uid = deck();
-        engine::step(uid, "", |doc| {
+        engine::edit(uid, "", |doc, _| {
             Arc::make_mut(&mut doc.slides[1]).shapes.push(Shape {
                 id: ShapeId(900),
                 text_box: true,
                 text: Some(body(PhType::SlideNum, "")),
                 ..Default::default()
             });
-        })
-        .unwrap();
+        });
         change(uid, PhType::SlideNum, true, "");
         // La portada estaba sin número en una presentación que ya los tenía, y así se queda.
         assert_eq!(texts(uid, PhType::SlideNum), ["", "", "‹#›"]);

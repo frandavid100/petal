@@ -195,17 +195,11 @@ fn same_part(a: &str, b: &str) -> bool {
 
 /// Pone el gráfico cambiado en lugar del que había, como un paso que se puede deshacer.
 pub fn replace(uid: u64, id: ShapeId, label: &str, chart: Chart) {
-    let selection = engine::read(uid, |d| d.selection.clone()).unwrap_or_default();
-    let result = engine::step(uid, label, |doc| {
-        if let Some(shape) =
-            shapes_mut(doc, &selection).and_then(|shapes| find_shape_mut(shapes, id))
-        {
-            shape.kind = ShapeKind::Chart(Box::new(chart));
-        }
+    engine::step(uid, label, |doc, selection| {
+        let shape = shapes_mut(doc, selection).and_then(|shapes| find_shape_mut(shapes, id))?;
+        shape.kind = ShapeKind::Chart(Box::new(chart));
+        Some(())
     });
-    if let Err(error) = result {
-        eprintln!("petal: {error}");
-    }
 }
 
 /// Un gráfico nuevo de ese tipo, con unos datos de muestra y su hoja.

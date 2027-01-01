@@ -47,9 +47,9 @@ const STEP: &str = "Slide Size";
 
 /// Pone ese tamaño, como un paso que se puede deshacer. Al probar varios seguidos se parte siempre
 /// de como estaba antes del primero: si no, el contenido encogería con cada uno.
-pub fn set(uid: u64, id: &str) -> Result<(), String> {
+pub fn set(uid: u64, id: &str) {
     let Some((_, w, h)) = SIZES.iter().find(|(name, ..)| *name == id) else {
-        return Ok(());
+        return;
     };
     let found = engine::read(uid, |d| {
         let steps = d.history.undo.iter().rev();
@@ -58,14 +58,14 @@ pub fn set(uid: u64, id: &str) -> Result<(), String> {
         (current(&d.doc) == Some(id), start)
     });
     let Some((false, start)) = found else {
-        return Ok(());
+        return;
     };
-    engine::step(uid, STEP, |doc| {
+    engine::edit(uid, STEP, |doc, _| {
         *doc = (*start).clone();
         if current(doc) != Some(id) {
             resize(doc, Size::new(*w, *h));
         }
-    })
+    });
 }
 
 /// De un tamaño a otro.

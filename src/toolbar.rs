@@ -17,8 +17,10 @@ use serde_json::{Value, json};
 use crate::{
     animations::Animations,
     chart::{self, look::Kind},
-    colors, engine, preferences, sidebar, slide_size, t, ui,
+    clips, colors, engine, preferences, sidebar, slide_size, t, ui,
 };
+
+mod looks;
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
 
@@ -129,6 +131,7 @@ pub struct Toolbar {
     pub theme: gio::SimpleAction,
     pub slide_size: gio::SimpleAction,
     pub chart: chart::Actions,
+    pub clip: clips::Actions,
     font: gtk::DropDown,
     fonts: gtk::StringList,
     size: gtk::SpinButton,
@@ -138,6 +141,8 @@ pub struct Toolbar {
     textbox: gtk::ToggleButton,
     /// Cada paleta con la orden que da: así se sabe qué color marcar.
     palettes: RefCell<Vec<(Palette, &'static str)>>,
+    /// Los submenús que se llenan la primera vez que se abre su menú.
+    late: RefCell<Vec<Rc<looks::Late>>>,
 }
 
 impl Toolbar {
@@ -175,6 +180,7 @@ impl Toolbar {
                 &"".to_variant(),
             ),
             chart: chart::Actions::new(),
+            clip: clips::Actions::new(),
             font,
             fonts,
             size: gtk::SpinButton::with_range(1.0, 400.0, 1.0),
@@ -183,6 +189,7 @@ impl Toolbar {
             spacings: RefCell::default(),
             textbox: ui::icon_toggle("petal-textbox-symbolic", t!("Text Box")),
             palettes: RefCell::default(),
+            late: RefCell::default(),
         });
         for (action, key) in [(&this.header, "headerRow"), (&this.banded, "bandedRows")] {
             action.connect_activate(glib::clone!(
@@ -208,9 +215,7 @@ impl Toolbar {
             this,
             move |_, id| {
                 if let Some(id) = id.and_then(|id| id.str()) {
-                    if let Err(error) = slide_size::set(this.uid.get(), id) {
-                        eprintln!("petal: {error}");
-                    }
+                    slide_size::set(this.uid.get(), id);
                     (this.run)("", Value::Null);
                 }
             }
@@ -442,7 +447,7 @@ impl Toolbar {
                 t!("Text Box"),
                 &self.textbox,
             ),
-            self.menu("image", icons::IMAGE, &Self::image_menu(), None)
+            self.menu("image", icons::IMAGE, &self.image_menu(), None)
                 .of("image"),
             Self::action(
                 "image-delete",
@@ -487,6 +492,9 @@ impl Toolbar {
                 &self.animations.menu,
                 None,
             ),
+            self.menu("clip", "video-x-generic-symbolic", &Self::clip_menu(), None)
+                .placed(Placement::More)
+                .of("clip"),
             Self::action("comment", icons::COMMENT, t!("Comment…"), "deck.comment")
                 .placed(Placement::More),
         ];
@@ -635,6 +643,7 @@ impl Toolbar {
         self.colors(&page, "format.color", None);
         let page = menu.submenu(t!("Highlight"));
         self.colors(&page, "format.highlight", Some(t!("No Highlight")));
+        menu.home().command(t!("Link…"), "deck.link");
         self.order(menu.home(), t!("Clear Formatting"), |this| {
             this.send("format.clear", json!({}))
         });
@@ -724,6 +733,7 @@ impl Toolbar {
             row.append(&button);
         }
         menu.home().widget(&row);
+        self.paragraph_spacing(&menu);
         menu
     }
 
@@ -773,13 +783,29 @@ impl Toolbar {
         menu
     }
 
-    fn image_menu() -> ElementMenu {
+    fn image_menu(self: &Rc<Self>) -> ElementMenu {
         let menu = ElementMenu::new(t!("Image"));
         let home = menu.home();
+        home.command(t!("Crop"), "deck.image-crop");
         home.command(t!("Replace…"), "deck.image-replace");
         home.command(t!("Alternative Text…"), "deck.alt-text");
+        self.shadow_page(&menu);
+        home.command(t!("Link…"), "deck.link-object");
         home.command(t!("Restore Original"), "deck.image-reset");
         menu.insert().command(t!("Insert Image…"), "deck.image-add");
+        menu
+    }
+
+    fn clip_menu() -> ElementMenu {
+        let menu = ElementMenu::new(t!("Video and Sound"));
+        let home = menu.home();
+        home.switch(t!("Play Automatically"), "deck.clip-auto");
+        home.switch(t!("Repeat"), "deck.clip-repeat");
+        home.switch(t!("Background Music"), "deck.clip-background");
+        home.command(t!("Cover Image…"), "deck.clip-cover");
+        home.command(t!("Alternative Text…"), "deck.clip-alt-text");
+        menu.insert().command(t!("Insert Video…"), "deck.video-add");
+        menu.insert().command(t!("Insert Sound…"), "deck.sound-add");
         menu
     }
 
@@ -789,39 +815,11 @@ impl Toolbar {
         self.colors(&page, "shape.fill", Some(t!("No Fill")));
         let page = menu.submenu(t!("Outline"));
         self.colors(&page, "shape.line", Some(t!("No Outline")));
-        let widths = even_row();
-        for width in WIDTHS {
-            let area = gtk::DrawingArea::new();
-            area.set_content_width(28);
-            area.set_content_height(20);
-            area.set_draw_func(move |area, cr, w, h| {
-                let c = area.color();
-                cr.set_source_rgba(
-                    c.red().into(),
-                    c.green().into(),
-                    c.blue().into(),
-                    c.alpha().into(),
-                );
-                cr.set_line_width(width);
-                cr.move_to(2.0, f64::from(h) / 2.0);
-                cr.line_to(f64::from(w) - 2.0, f64::from(h) / 2.0);
-                let _ = cr.stroke();
-            });
-            let button = gtk::Button::new();
-            button.set_child(Some(&area));
-            button.add_css_class("flat");
-            let label = format!("{} pt", width.to_string().replace('.', decimal()));
-            button.set_tooltip_text(Some(&label));
-            button.update_property(&[gtk::accessible::Property::Label(&label)]);
-            button.connect_clicked(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |_| this.send("shape.line", json!({"width": width}))
-            ));
-            widths.append(&button);
-        }
+        let widths = self.widths(|this, width| this.send("shape.line", json!({"width": width})));
         page.widget(&widths);
         self.gate(&widths, "shape.line");
+        self.shadow_page(&menu);
+        menu.home().command(t!("Link…"), "deck.link-object");
         menu.insert().heading(t!("Insert Shape"));
         let grid = gtk::Grid::new();
         grid.set_halign(gtk::Align::Center);
@@ -865,6 +863,8 @@ impl Toolbar {
         }
         let page = menu.submenu(t!("Cell Color"));
         self.colors(&page, "table.cellFill", Some(t!("No Fill")));
+        self.borders_page(&menu);
+        self.styles_page(&menu);
         let home = menu.home();
         home.switch(t!("Header Row"), "deck.table-header");
         home.switch(t!("Alternating Rows"), "deck.table-banded");
@@ -1053,6 +1053,7 @@ impl Toolbar {
                 Some((ShapeKind::Table(_), _)) => Some("table"),
                 Some((ShapeKind::Picture { .. }, _)) => Some("image"),
                 Some((ShapeKind::Chart(_), _)) => Some("chart"),
+                Some((ShapeKind::Media(_), _)) => Some("clip"),
                 Some((ShapeKind::Shape, false)) => Some("shape"),
                 _ => None,
             };
@@ -1068,10 +1069,10 @@ impl Toolbar {
         }) else {
             return;
         };
-        // El motor deja dar formato al texto de una imagen o de un gráfico, que no se ve.
+        // El motor deja dar formato al texto de una imagen, de un gráfico o de un vídeo, que no se ve.
         let enabled = |command: &str| {
             engine::enabled(uid, command)
-                && (!matches!(state.subject, Some("image" | "chart"))
+                && (!matches!(state.subject, Some("image" | "chart" | "clip"))
                     || !command.starts_with("format."))
         };
         let theme = engine::read(uid, colors::theme).flatten();
@@ -1100,6 +1101,7 @@ impl Toolbar {
         self.slide_size
             .set_state(&size.unwrap_or_default().to_variant());
         self.chart.sync(uid);
+        self.clip.sync(uid);
         if let Some(bar) = self.bar.get() {
             bar.follow(state.subject);
         }
@@ -1130,6 +1132,7 @@ impl Toolbar {
         self.textbox
             .set_active(engine::session(|s| s.tool.kind == ToolKind::TextBox));
         self.syncing.set(false);
+        self.sync_late();
         self.animations.sync();
     }
 }

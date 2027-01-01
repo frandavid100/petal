@@ -184,6 +184,8 @@ fn label(shape: &Shape) -> &'static str {
         ShapeKind::Picture { .. } => t!("Image"),
         ShapeKind::Table(_) => t!("Table"),
         ShapeKind::Chart(_) => t!("Chart"),
+        ShapeKind::Media(clip) if clip.video => t!("Video"),
+        ShapeKind::Media(_) => t!("Sound"),
         ShapeKind::Group { .. } => t!("Group"),
         _ if shape.ph.as_ref().is_some_and(|ph| ph.kind.is_title()) => t!("Title"),
         _ if shape.ph.is_some() || shape.text_box => t!("Text"),

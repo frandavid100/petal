@@ -139,7 +139,7 @@ fn trying_sizes_does_not_pile_up() {
     let doc = || engine::read(uid, |d| d.doc.clone()).unwrap();
     let start = doc();
     for id in ["4:3", "9:16", "16:9"] {
-        set(uid, id).unwrap();
+        set(uid, id);
         assert_eq!(current(&doc()), Some(id));
     }
     assert!(doc() == start);

@@ -160,3 +160,41 @@ fn a_clip_keeps_how_it_plays_without_animations() {
     let c = clip(&again.slides[0]);
     assert!(c.loop_play && c.full_screen && (c.volume - 0.5).abs() < 1e-9, "{c:?}");
 }
+
+/// What the node of a clip says about when it starts.
+fn delay(t: &El) -> Option<&str> {
+    t.find(Local("video"))?.path(&[Local("cMediaNode"), Local("cTn"), Local("stCondLst"), Local("cond")])?.attr("delay")
+}
+
+#[test]
+fn a_clip_starts_by_itself_or_stops_doing_so() {
+    fn clip<'a>(s: &'a mut Slide, d: &Deck) -> &'a mut MediaClip {
+        let shape = s.shapes.iter_mut().find(|x| x.id == d.video).unwrap();
+        let ShapeKind::Media(m) = &mut shape.kind else { panic!("a clip") };
+        m
+    }
+    let d = deck();
+    for whole in [true, false] {
+        let (out, t, _) = saved(&d, |s| {
+            clip(s, &d).autoplay = true;
+            if !whole {
+                s.animations.clear();
+            }
+        });
+        assert_eq!(delay(&t), Some("0"));
+        let mut p = common::import(&out);
+        let s = Arc::make_mut(&mut p.slides[0]);
+        let m = s.shapes.iter_mut().find_map(|x| if let ShapeKind::Media(m) = &mut x.kind { Some(m) } else { None }).unwrap();
+        assert!(std::mem::take(&mut m.autoplay));
+        let again = common::import(&common::export(&p));
+        let m = again.slides[0].shapes.iter().find_map(|x| if let ShapeKind::Media(m) = &x.kind { Some(m) } else { None }).unwrap();
+        assert!(!m.autoplay);
+    }
+    // An effect that plays it is what starts it.
+    let play = Animation { shape: d.video, class: AnimClass::Media, effect: "play".into(), start: AnimStart::WithPrevious, ..Default::default() };
+    let (_, t, _) = saved(&d, |s| {
+        clip(s, &d).autoplay = true;
+        s.animations.insert(0, play.clone());
+    });
+    assert_eq!(delay(&t), Some("indefinite"));
+}

@@ -3,7 +3,7 @@ use deckcraft_engine::{
     DocState,
     cmd::text::body_of,
     model::{
-        ColorRef, Fill, Master, RunProps, SchemeSlot, Shape, ShapeKind, edit, resolve,
+        ColorRef, Fill, Master, Rgba, RunProps, SchemeSlot, Shape, ShapeKind, edit, resolve,
         resolve::Ctx, style::ColorBase,
     },
 };
@@ -38,6 +38,27 @@ pub fn name(color: Color) -> Option<String> {
             part(c.blue())
         )),
     }
+}
+
+/// Lo contrario de `name`: el color como va en el documento.
+pub fn parse(name: &str) -> Option<ColorRef> {
+    if let Some(rgb) = name.strip_prefix('#') {
+        return Rgba::from_hex(rgb).map(ColorRef::rgb);
+    }
+    let slot = match name {
+        "bg1" => SchemeSlot::Bg1,
+        "tx1" => SchemeSlot::Tx1,
+        "bg2" => SchemeSlot::Bg2,
+        "tx2" => SchemeSlot::Tx2,
+        "accent1" => SchemeSlot::Accent1,
+        "accent2" => SchemeSlot::Accent2,
+        "accent3" => SchemeSlot::Accent3,
+        "accent4" => SchemeSlot::Accent4,
+        "accent5" => SchemeSlot::Accent5,
+        "accent6" => SchemeSlot::Accent6,
+        _ => return None,
+    };
+    Some(ColorRef::scheme(slot))
 }
 
 fn master(doc: &DocState) -> Option<&Master> {
@@ -134,7 +155,7 @@ fn run(doc: &DocState, ctx: &Ctx, shape: &Shape) -> Option<RunProps> {
 }
 
 /// `style` es el color del estilo de la forma, al que se refieren los rellenos del tema.
-fn paint(fill: &Fill, style: Option<&ColorRef>) -> Option<Color> {
+pub fn paint(fill: &Fill, style: Option<&ColorRef>) -> Option<Color> {
     match fill {
         Fill::None => Some(Color::None),
         Fill::Solid { color } => solid(color, style),
