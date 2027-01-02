@@ -106,6 +106,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `petal-dibujo` (sin proponer) | Las letras de Windows que no están instaladas (Verdana, Arial Black, Tahoma…) se dibujaban todas con la de Calibri, más estrecha: ahora, con una parecida y ocupando lo mismo | deckcraft |
 | `petal-tintas` (sin proponer: deckcraft 2403, abierta por otra persona, trata esas mismas fotos) | Las fotos preparadas para imprenta (JPEG con las cuatro tintas) salían con colores chillones: ahora siguen el perfil de color que traen, como en PowerPoint | deckcraft |
 | `petal-degradados` (sin proponer todavía) | Los fondos con un degradado circular que nace fuera de la diapositiva, como los de muchos temas de Office, salían oscuros por los bordes y claros en medio | deckcraft |
+| `fix/saturation-past-full` | Los colores de tema a los que se sube la saturación se quedaban en el tope y salían apagados y con otro tono: PowerPoint sigue, y corta cada canal | craft-libs |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
