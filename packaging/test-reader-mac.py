@@ -86,8 +86,12 @@ for key in ("key code 48", 'keystroke "hola"', "key code 123 using shift down",
             'keystroke "f" using command down', "key code 53",
             'keystroke "n" using command down', 'keystroke "w" using command down'):
     press(key)
+    if "hola" in key:
+        time.sleep(1)
     _, texts = read(key)
-    typed |= "hola" in texts
+    if "hola" in key:
+        print("Textos al escribir:", texts)
+        typed = any("hola" in text and not text.startswith("Slide") for text in texts)
     if not running():
         sys.exit(f"Se ha cerrado tras {key}: {crashes() - before}")
 print("Textos al acabar:", texts)
