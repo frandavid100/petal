@@ -1421,13 +1421,23 @@ impl Canvas {
         }
         let uid = self.imp().uid.get();
         let writing = engine::read(uid, |d| d.selection.text.is_some()) == Some(true);
-        if let "PageUp" | "PageDown" = &*name
-            && !writing
-            && layouts::is_open(uid)
-        {
-            layouts::step(uid, name == "PageDown");
-            self.notify_changed();
-            return glib::Propagation::Stop;
+        // Sin nada elegido, el motor pasaría con estas teclas a otra diapositiva, o haría una nueva.
+        let page = name.starts_with("Page");
+        let free = engine::read(uid, |d| d.selection.shapes.is_empty()) == Some(true);
+        if !writing && (page || free && !mods.cmd) && layouts::is_open(uid) {
+            let moved = match &*name {
+                "PageDown" | "Down" | "Right" => Some(layouts::Step::Next),
+                "PageUp" | "Up" | "Left" => Some(layouts::Step::Previous),
+                "Home" => Some(layouts::Step::First),
+                "End" => Some(layouts::Step::Last),
+                "Enter" => return glib::Propagation::Stop,
+                _ => None,
+            };
+            if let Some(to) = moved {
+                layouts::step(uid, to);
+                self.notify_changed();
+                return glib::Propagation::Stop;
+            }
         }
         let result = layouts::keep_places(uid, || {
             engine::with(uid, |s| {

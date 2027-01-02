@@ -106,12 +106,25 @@ fn places(doc: &Presentation) -> Vec<Place> {
     doc.masters.iter().enumerate().flat_map(of).collect()
 }
 
-/// El anterior o el siguiente de la lista.
-pub fn step(uid: u64, forward: bool) {
+#[derive(Clone, Copy)]
+pub enum Step {
+    Previous,
+    Next,
+    First,
+    Last,
+}
+
+/// Va a otro de la lista, si lo hay.
+pub fn step(uid: u64, to: Step) {
     let next = engine::read(uid, |d| {
         let (all, now) = (places(&d.doc), place(d.selection.target)?);
         let at = all.iter().position(|p| *p == now)?;
-        let at = if forward { at + 1 } else { at.checked_sub(1)? };
+        let at = match to {
+            Step::Previous => at.checked_sub(1)?,
+            Step::Next => at + 1,
+            Step::First => 0,
+            Step::Last => all.len() - 1,
+        };
         all.get(at).copied()
     });
     if let Some(next) = next.flatten() {

@@ -60,10 +60,17 @@ fn the_list_has_the_master_first() {
             layout: None
         })
     );
-    step(uid, false);
+    step(uid, Step::Previous);
     assert_eq!(current(uid).unwrap().layout, None);
-    step(uid, true);
+    step(uid, Step::Next);
     assert_eq!(current(uid).unwrap().layout, Some(0));
+    step(uid, Step::First);
+    assert_eq!(current(uid).unwrap().layout, None);
+    let last = places(&doc(uid)).pop();
+    step(uid, Step::Last);
+    assert_eq!(current(uid), last);
+    step(uid, Step::Next);
+    assert_eq!(current(uid), last);
     close(uid);
     assert!(!is_open(uid));
     assert_eq!(engine::read(uid, |d| d.selection.slide), Some(1));

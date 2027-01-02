@@ -817,7 +817,9 @@ impl Tab {
         }
         self.toasts.add_toast(toast.clone());
         // En una ventana estrecha, el aviso largo ocupa dos líneas en vez de cortarse.
-        if let Some(label) = label_with(self.toasts.upcast_ref(), &toast.title().unwrap_or_default()) {
+        if let Some(label) =
+            label_with(self.toasts.upcast_ref(), &toast.title().unwrap_or_default())
+        {
             label.set_ellipsize(gtk::pango::EllipsizeMode::None);
             label.set_wrap(true);
         }
