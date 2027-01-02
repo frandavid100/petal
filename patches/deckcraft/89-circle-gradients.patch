@@ -1,0 +1,227 @@
+diff --git a/crates/render/src/paint.rs b/crates/render/src/paint.rs
+index da469aeaa..48dc33bfd 100644
+--- a/crates/render/src/paint.rs
++++ b/crates/render/src/paint.rs
+@@ -65,6 +65,14 @@ pub fn fill_path(
+                 }
+                 return;
+             }
++            if let GradientShape::Path { focus, .. } = &g.shape {
++                let from = crate::pathgrad::circle_focus(*focus, bounds);
++                let off = from.center().distance(tile.center()) > tile.width().hypot(tile.height()) / 2.0 * 0.999;
++                if from.is_finite() && (off || from.width().max(from.height()) > 1e-6) {
++                    crate::pathgrad::fill_circle(ctx, from, &crate::ramp::expand(&stops), bounds, tile, path, m, alpha);
++                    return;
++                }
++            }
+             // PowerPoint's ramp between stops (linear light, S-shaped), see `ramp`.
+             let stops: Vec<peniko::ColorStop> =
+                 crate::ramp::expand(&stops).into_iter().map(|(o, c)| peniko::ColorStop { offset: o as f32, color: color(c, alpha).into() }).collect();
+@@ -170,12 +178,13 @@ pub fn gradient(shape: &GradientShape, mut stops: Vec<(f64, Rgba)>, bounds: Rect
+ ///
+ /// With a tile rectangle (`tile`, otherwise `bounds` itself) the end circle is the one around
+ /// the tile, while the focus stays placed in `bounds`.
++///
++/// It takes the focus as a point inside the circle; shapes and backgrounds with any other go
++/// through `pathgrad::fill_circle`.
+ pub fn circle_gradient(focus: [f64; 4], bounds: Rect, tile: Rect) -> peniko::Gradient {
+-    let fx = bounds.x0 + bounds.width() * (focus[0] + (1.0 - focus[2])) / 2.0;
+-    let fy = bounds.y0 + bounds.height() * (focus[1] + (1.0 - focus[3])) / 2.0;
+     let c = tile.center();
+     let r = (tile.width().hypot(tile.height()) / 2.0).max(1e-6);
+-    let f = Point::new(fx, fy);
++    let f = crate::pathgrad::circle_focus(focus, bounds).center();
+     if !(f.is_finite() && c.is_finite() && r.is_finite()) {
+         return peniko::Gradient::new_radial(c, r as f32);
+     }
+diff --git a/crates/render/src/pathgrad.rs b/crates/render/src/pathgrad.rs
+index d629c99ec..e7561d472 100644
+--- a/crates/render/src/pathgrad.rs
++++ b/crates/render/src/pathgrad.rs
+@@ -7,7 +7,9 @@
+ //! - `shape`: contours are the outline scaled about the focus (an ellipse gives ellipses, a
+ //!   triangle triangles): the share of the way from the focus to the outline along the same ray.
+ //!
+-//! `circle` stays a radial vello gradient (see `paint::gradient`).
++//! - `circle`: contours go from an ellipse about the focus rectangle to the circle around
++//!   the box, moving and growing evenly. From a point inside that circle a radial vello gradient
++//!   draws them (see `paint::circle_gradient`); the rest are rasterised here ([`fill_circle`]).
+ 
+ use std::sync::Arc;
+ 
+@@ -19,6 +21,14 @@ use vello_cpu::{Pixmap, RenderContext, peniko};
+ /// Longest side of the rasterised gradient, in pixels (bilinear sampling smooths the rest).
+ const MAX_SIDE: f64 = 384.0;
+ 
++/// Longest side of a rasterised `circle` gradient, in pixels: it has no edges to keep sharp.
++const CIRCLE_SIDE: f64 = 256.0;
++
++/// Radii of the ellipse a `circle` gradient starts from, as a share of the focus rectangle's sides:
++/// between the one inside the rectangle and the one around it. Fitted to PowerPoint's pictures of
++/// slides with such backgrounds, to half a level of colour.
++const FOCUS_RADIUS: f64 = 0.6;
++
+ /// Most pixel × outline-edge tests one `shape` gradient may cost; a denser outline is simplified
+ /// to fit (each pixel tests every edge).
+ const MAX_EDGE_WORK: u64 = 64_000_000;
+@@ -383,21 +393,6 @@ pub(crate) fn fill_tiled_flipped(
+             }
+         }
+     }
+-    let lut = ramp(stops);
+-    let a = alpha.clamp(0.0, 1.0);
+-    let mut data = Vec::with_capacity((pw * ph) as usize);
+-    for j in 0..ph {
+-        for i in 0..pw {
+-            let p = Point::new(sample.x0 + (i as f64 + 0.5) / pw as f64 * sample.width(), sample.y0 + (j as f64 + 0.5) / ph as f64 * sample.height());
+-            let t = if untiled { position(kind, bounds, focus, &outline, p) } else { position_in_tile(kind, tile, focus, &outline, p) };
+-            let c = lut.get((t * 255.0).round().clamp(0.0, 255.0) as usize).copied().unwrap_or(Rgba::BLACK);
+-            let ca = (c.a as f64 * a).round().clamp(0.0, 255.0);
+-            let mul = |v: u8| (v as f64 * ca / 255.0).round().clamp(0.0, 255.0) as u8;
+-            data.push(vello_cpu::color::PremulRgba8 { r: mul(c.r), g: mul(c.g), b: mul(c.b), a: ca as u8 });
+-        }
+-    }
+-    let pm = Arc::new(Pixmap::from_parts(data, pw as u16, ph as u16));
+-    ctx.set_transform(m);
+     let extend = |repeats: bool, reflected: bool| match (repeats, reflected) {
+         (false, _) => peniko::Extend::Pad,
+         (true, true) => peniko::Extend::Reflect,
+@@ -413,6 +408,38 @@ pub(crate) fn fill_tiled_flipped(
+             ..Default::default()
+         }
+     };
++    let at = |p: Point| if untiled { position(kind, bounds, focus, &outline, p) } else { position_in_tile(kind, tile, focus, &outline, p) };
++    fill_raster(ctx, at, stops, sample, (pw, ph), sampler, path, m, alpha);
++}
++
++/// Fill `path` with the colours of `stops` at the positions `at` gives, sampled over `sample` in
++/// `pw` × `ph` pixels.
++#[allow(clippy::too_many_arguments)]
++fn fill_raster(
++    ctx: &mut RenderContext,
++    at: impl Fn(Point) -> f64,
++    stops: &[(f64, Rgba)],
++    sample: Rect,
++    (pw, ph): (u32, u32),
++    sampler: peniko::ImageSampler,
++    path: &BezPath,
++    m: Affine,
++    alpha: f64,
++) {
++    let lut = ramp(stops);
++    let a = alpha.clamp(0.0, 1.0);
++    let mut data = Vec::with_capacity((pw * ph) as usize);
++    for j in 0..ph {
++        for i in 0..pw {
++            let p = Point::new(sample.x0 + (i as f64 + 0.5) / pw as f64 * sample.width(), sample.y0 + (j as f64 + 0.5) / ph as f64 * sample.height());
++            let c = lut.get((at(p) * 255.0).round().clamp(0.0, 255.0) as usize).copied().unwrap_or(Rgba::BLACK);
++            let ca = (c.a as f64 * a).round().clamp(0.0, 255.0);
++            let mul = |v: u8| (v as f64 * ca / 255.0).round().clamp(0.0, 255.0) as u8;
++            data.push(vello_cpu::color::PremulRgba8 { r: mul(c.r), g: mul(c.g), b: mul(c.b), a: ca as u8 });
++        }
++    }
++    let pm = Arc::new(Pixmap::from_parts(data, pw as u16, ph as u16));
++    ctx.set_transform(m);
+     ctx.set_paint(vello_cpu::Image { image: vello_cpu::ImageSource::Pixmap(pm), sampler });
+     ctx.set_paint_transform(
+         Affine::translate(sample.origin().to_vec2()) * Affine::scale_non_uniform(sample.width() / pw as f64, sample.height() / ph as f64),
+@@ -421,6 +448,62 @@ pub(crate) fn fill_tiled_flipped(
+     ctx.reset_paint_transform();
+ }
+ 
++/// The focus rectangle of a `circle` gradient in `bounds` (`fillToRect` insets, as fractions; it
++/// may lie outside). PowerPoint starts one whose far edge comes before the near one at the near
++/// edge, and so does this.
++pub(crate) fn circle_focus(focus: [f64; 4], bounds: Rect) -> Rect {
++    let [l, t, r, b] = focus;
++    let (x0, y0) = (bounds.x0 + bounds.width() * l, bounds.y0 + bounds.height() * t);
++    Rect::new(x0, y0, x0.max(bounds.x1 - bounds.width() * r), y0.max(bounds.y1 - bounds.height() * b))
++}
++
++/// Colour position of `p` in a `circle` gradient from the focus rectangle `focus` to the circle of
++/// radius `r` about `c`: the first of the ellipses between them that reaches `p`.
++fn circle_position(focus: Rect, c: Point, r: f64, p: Point) -> f64 {
++    let f = focus.center();
++    let outside = |t: f64| {
++        let centre = f.lerp(c, t);
++        let (rx, ry) = ((1.0 - t) * FOCUS_RADIUS * focus.width() + t * r, (1.0 - t) * FOCUS_RADIUS * focus.height() + t * r);
++        ((p.x - centre.x) / rx.max(1e-9)).powi(2) + ((p.y - centre.y) / ry.max(1e-9)).powi(2) > 1.0
++    };
++    if !outside(0.0) {
++        return 0.0;
++    }
++    // An ellipse may pass over `p` and leave it out again before the end, so look for the first in
++    // coarse steps, and then halve the step: finer than the ramp.
++    const STEPS: u32 = 16;
++    let Some(step) = (1..=STEPS).find(|i| !outside(f64::from(*i) / f64::from(STEPS))) else { return 1.0 };
++    let (mut lo, mut hi) = (f64::from(step - 1) / f64::from(STEPS), f64::from(step) / f64::from(STEPS));
++    for _ in 0..6 {
++        let t = (lo + hi) / 2.0;
++        if outside(t) { lo = t } else { hi = t }
++    }
++    hi
++}
++
++/// Fill `path` with a `circle` path gradient of `stops` (sorted and expanded) from a focus
++/// rectangle with a size, or off the circle it ends on: the one around `tile`.
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn fill_circle(
++    ctx: &mut RenderContext,
++    focus: Rect,
++    stops: &[(f64, Rgba)],
++    bounds: Rect,
++    tile: Rect,
++    path: &BezPath,
++    m: Affine,
++    alpha: f64,
++) {
++    if bounds.width() <= 0.0 || bounds.height() <= 0.0 || !bounds.is_finite() || stops.is_empty() {
++        return;
++    }
++    let (c, r) = (tile.center(), tile.width().hypot(tile.height()) / 2.0);
++    let k = CIRCLE_SIDE / bounds.width().max(bounds.height());
++    let size = [bounds.width(), bounds.height()].map(|v| (v * k).ceil().clamp(1.0, CIRCLE_SIDE) as u32);
++    let sampler = peniko::ImageSampler { quality: peniko::ImageQuality::Medium, ..Default::default() };
++    fill_raster(ctx, |p| circle_position(focus, c, r, p), stops, bounds, (size[0], size[1]), sampler, path, m, alpha);
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -428,6 +511,36 @@ mod tests {
+ 
+     const CENTRE: [f64; 4] = [0.5, 0.5, 0.5, 0.5];
+ 
++    #[test]
++    fn circles_from_a_point_off_the_slide_end_around_it() {
++        // `fillToRect` 50%, -80%, 50%, 180% on a 4:3 slide, as many themes have it.
++        let b = Rect::new(0.0, 0.0, 400.0, 300.0);
++        let focus = circle_focus([0.5, -0.8, 0.5, 1.8], b);
++        let at = |x: f64, y: f64| circle_position(focus, b.center(), 250.0, Point::new(x, y));
++        // Down the middle the colour runs evenly from the point, 240 above, to the circle, 400 below.
++        for y in [0.0, 150.0, 300.0] {
++            assert!((at(200.0, y) - (y + 240.0) / 640.0).abs() < 0.01, "{y}: {}", at(200.0, y));
++        }
++        // The lower corners are on the circle; the upper ones too, but are reached on the way.
++        assert!(at(1.0, 299.0) > 0.98 && at(0.0, 0.0) > at(200.0, 0.0));
++        assert!(at(0.0, 150.0) > at(200.0, 150.0));
++    }
++
++    #[test]
++    fn circles_from_a_strip_below_the_slide_stay_light_along_it() {
++        // 10%, 110%, 10%, 100%: the bottom edge comes before the top one, so it is a strip at 110%.
++        let b = Rect::new(0.0, 0.0, 400.0, 300.0);
++        let focus = circle_focus([0.1, 1.1, 0.1, 1.0], b);
++        assert!((focus.width() - 320.0).abs() < 1e-9 && focus.height() == 0.0 && (focus.y0 - 330.0).abs() < 1e-9);
++        let at = |x: f64, y: f64| circle_position(focus, b.center(), 250.0, Point::new(x, y));
++        // Even in the lower corners, which the last circle touches too.
++        assert!(at(0.0, 299.9) < 0.3 && at(400.0, 299.9) < 0.3, "{}", at(0.0, 299.9));
++        assert!(at(0.0, 0.0) > 0.9 && at(200.0, 0.0) > at(200.0, 150.0) && at(200.0, 150.0) > at(200.0, 290.0));
++        // A point of the focus is the first colour, and one past the end the last.
++        assert_eq!(at(200.0, 330.0), 0.0);
++        assert_eq!(at(200.0, -500.0), 1.0);
++    }
++
+     #[test]
+     fn rect_paths_take_the_larger_axis_share() {
+         // PowerPoint, 280x200 box from the centre: 20 px across is 1/7, 20 px down is 1/5.

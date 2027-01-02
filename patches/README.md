@@ -104,6 +104,16 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/shrunk-text-size` | El texto que se encoge para caber guardaba su tamaño redondeado hacia arriba: al volver a abrir podía saltar de línea en otro sitio | deckcraft |
 | `fix/layout-animations` | Al cambiar de diseño o quitar la fecha, el pie o el número, el hueco que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
 | `petal-dibujo` (sin proponer) | Las letras de Windows que no están instaladas (Verdana, Arial Black, Tahoma…) se dibujaban todas con la de Calibri, más estrecha: ahora, con una parecida y ocupando lo mismo | deckcraft |
+| `petal-tintas` (sin proponer: deckcraft 2403, abierta por otra persona, trata esas mismas fotos) | Las fotos preparadas para imprenta (JPEG con las cuatro tintas) salían con colores chillones: ahora siguen el perfil de color que traen, como en PowerPoint | deckcraft |
+| `fix/circle-gradient-focus` | Los fondos con un degradado circular que nace fuera de la diapositiva, como los de muchos temas de Office, salían oscuros por los bordes y claros en medio | deckcraft |
+| `fix/saturation-past-full` | Los colores de tema a los que se sube la saturación se quedaban en el tope y salían apagados y con otro tono: PowerPoint sigue, y corta cada canal | craft-libs |
+| `fix/wordart-effects` | Los títulos de WordArt con forma (ondulados, en arco, estirados) salían sin sombra, sin resplandor y con un solo color en vez del degradado | deckcraft |
+| `petal-sombras` (sin proponer: la parte de craft-libs ya está en su `main`, 87ba4358; la de deckcraft espera a que suban de revisión) | Un texto que dice que no lleva sombra tomaba la de su diseño, y al guardar se perdía ese «sin sombra» | los dos |
+| ya en `fix/ppt-tables` | Las tablas de un .ppt: un grupo con algo que una tabla no puede llevar sigue siendo un grupo | deckcraft |
+| ya en `fix/compare-pptx`, salvo el número de la imagen | Comparar: cambiar la imagen con la que se muestra un objeto incrustado es un cambio; el número que esa imagen recibe al guardar, no | deckcraft |
+| ya en `fix/text-shown-limit` | El límite del texto que se dibuja cuenta también las tablas, las sombras, los campos y el texto que se encoge | deckcraft |
+| ya en la propuesta de los campos (3447) | Un campo (fecha, número) se corta, se sustituye y se escribe a su lado entero, también con los métodos de entrada | deckcraft |
+| sin proponer todavía (rama `petal-beta10`) | Una diapositiva con una tabla o un SmartArt cuyo texto o dibujo lleva sombra o resplandor ya no sale en blanco al editarla. Y dos tabuladores seguidos cuentan siempre como dos | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
