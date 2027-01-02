@@ -62,6 +62,10 @@
           <li xml:lang="es">Las imágenes antiguas de Mac (PICT) de una presentación se ven, en vez de un recuadro con un aspa.</li>
           <li>The tall brackets of formulas saved as a picture are drawn whole, instead of as dots.</li>
           <li xml:lang="es">Los paréntesis altos de las fórmulas guardadas como imagen salen enteros, en vez de como puntos.</li>
+          <li>Nothing is cut off in narrow windows or with large text, and slides have a border in high contrast.</li>
+          <li xml:lang="es">Nada se corta en ventanas estrechas ni con texto grande, y las diapositivas tienen borde en alto contraste.</li>
+          <li>The menu of a slide opens from the keyboard, and theme names are translated.</li>
+          <li xml:lang="es">El menú de una diapositiva se abre con el teclado, y los nombres de los temas salen en español.</li>
         </ul>
       </description>
     </release>
