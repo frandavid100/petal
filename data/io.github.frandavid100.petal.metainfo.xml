@@ -68,6 +68,8 @@
           <li xml:lang="es">Nada se corta en ventanas estrechas ni con texto grande, y las diapositivas tienen borde en alto contraste.</li>
           <li>The menu of a slide opens from the keyboard, and theme names are translated.</li>
           <li xml:lang="es">El menú de una diapositiva se abre con el teclado, y los nombres de los temas salen en español.</li>
+          <li>Videos and sounds play without leaving a copy on the disk, which matters in protected presentations.</li>
+          <li xml:lang="es">Los vídeos y los sonidos se reproducen sin dejar una copia en el disco, algo importante en las presentaciones protegidas.</li>
         </ul>
       </description>
     </release>
