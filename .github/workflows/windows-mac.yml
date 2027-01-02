@@ -92,10 +92,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: gtk-accesskit
-          key: gtk-accesskit-windows-83a4a1d798ff
+          key: gtk-accesskit-windows-fccd59b694f8
       - name: GTK que ve el lector de pantalla
         run: |
-          curl -fsSL --retry 3 -o /tmp/gtk-accesskit.sh https://raw.githubusercontent.com/frandavid100/posy-ui/83a4a1d798ff6659115f61e029a529980a8093ba/packaging/gtk-accesskit.sh
+          curl -fsSL --retry 3 -o /tmp/gtk-accesskit.sh https://raw.githubusercontent.com/frandavid100/posy-ui/fccd59b694f86f757fe79fdcd0be9bfc081ab84f/packaging/gtk-accesskit.sh
           bash /tmp/gtk-accesskit.sh gtk-accesskit
       - name: FFmpeg
         run: bash packaging/ffmpeg.sh "$PWD/ffmpeg-petal"
@@ -195,10 +195,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: gtk-accesskit
-          key: gtk-accesskit-mac-83a4a1d798ff
+          key: gtk-accesskit-mac-fccd59b694f8
       - name: GTK que ve el lector de pantalla
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gtk-accesskit.sh" https://raw.githubusercontent.com/frandavid100/posy-ui/83a4a1d798ff6659115f61e029a529980a8093ba/packaging/gtk-accesskit.sh
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gtk-accesskit.sh" https://raw.githubusercontent.com/frandavid100/posy-ui/fccd59b694f86f757fe79fdcd0be9bfc081ab84f/packaging/gtk-accesskit.sh
           bash "$RUNNER_TEMP/gtk-accesskit.sh" gtk-accesskit
       - name: FFmpeg
         run: PATH="$(brew --prefix ffmpeg)/bin:$PATH" bash packaging/ffmpeg.sh "$PWD/ffmpeg-petal"
