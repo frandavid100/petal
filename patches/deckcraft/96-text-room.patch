@@ -1,27 +1,3 @@
-From 64c2b645864c542a5968483638f6d04ab84daf5e Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Sat, 2 Jan 2027 08:02:38 +0000
-Subject: [PATCH] Text limit: tables, shadows, fields and shrunk text take the
- room they use
-
-Measuring a table and drawing the shadows of a group have limits of their own, so
-they no longer use up that of the text drawn. A field counts as long as what it
-shows. Text that fits at no size pays for the two times it is set, not for the
-search. Once the room is gone nothing is counted or copied.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01QHpqAxBjqjXSLZ6CqYyTGo
----
- crates/model/src/resolve.rs             | 49 ++++++++++++++--
- crates/render/src/placed.rs             | 14 ++++-
- crates/render/src/renderer.rs           |  8 ++-
- crates/render/src/table.rs              |  5 ++
- crates/render/src/tests_placed_group.rs | 77 +++++++++++++++++++++++++
- crates/text/src/layout.rs               | 70 ++++++++++++++--------
- crates/text/src/lib.rs                  |  2 +-
- crates/text/src/tests.rs                | 36 ++++++++++++
- 8 files changed, 227 insertions(+), 34 deletions(-)
-
 diff --git a/crates/model/src/resolve.rs b/crates/model/src/resolve.rs
 index f29369c4..f2f867d2 100644
 --- a/crates/model/src/resolve.rs
@@ -446,6 +422,3 @@ index 7edb8ac8..9da4a3b2 100644
 +        assert_eq!(layout(&ctx, &sh, body, &opts).lines.last().map_or(0, |l| l.end), body.char_len());
 +    }
 +}
--- 
-2.43.0
-

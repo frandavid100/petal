@@ -1,20 +1,3 @@
-From 2c70a813af7fb57c54c29126e04e8c0807ef2890 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Sat, 2 Jan 2027 08:09:47 +0000
-Subject: [PATCH] ppt: a group with what a table can't have stays a group
-
-Hidden or flipped cells, shadows, lines with text and a border under a part of a
-merged cell are kept by leaving the group as it is. Cells get their outline as
-borders and keep text that doesn't wrap, and the table is where its cells are.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01QHpqAxBjqjXSLZ6CqYyTGo
----
- crates/ppt/src/convert.rs |  6 +++-
- crates/ppt/src/table.rs   | 76 ++++++++++++++++++++++++++++++---------
- crates/ppt/src/tests.rs   | 38 +++++++++++++++++---
- 3 files changed, 97 insertions(+), 23 deletions(-)
-
 diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
 index b3f2e75f..0b5e6403 100644
 --- a/crates/ppt/src/convert.rs
@@ -234,6 +217,3 @@ index 391c2f73..a972f0f8 100644
  }
  
  /// A sheet or an equation goes along with the picture the slide shows of it.
--- 
-2.43.0
-

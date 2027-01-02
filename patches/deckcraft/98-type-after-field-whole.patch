@@ -1,22 +1,3 @@
-From d84fa195da2826e35c0243044bf3409e883315a0 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Sat, 2 Jan 2027 08:07:29 +0000
-Subject: [PATCH] Text fields: composing, cutting, replacing and input methods
- take a field whole
-
-Text composed inside a field stays apart from it as it changes, cutting copies
-what it removes, a request to delete characters next to the caret moves it by
-what went, and text given anew keeps the part of a field that stays.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01QHpqAxBjqjXSLZ6CqYyTGo
----
- crates/engine/src/cmd/edit.rs       | 11 ++++++
- crates/engine/src/cmd/text/caret.rs | 54 ++++++++++++-------------
- crates/engine/src/cmd/text/ime.rs   | 61 +++++++++++++++++++++++++++++
- crates/model/src/edit.rs            | 45 +++++++++++++++++----
- 4 files changed, 136 insertions(+), 35 deletions(-)
-
 diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
 index 774d9847..d69117ca 100644
 --- a/crates/engine/src/cmd/edit.rs
@@ -298,6 +279,3 @@ index e80b75df..29135693 100644
          // Backspace after it, Delete before it.
          for (from, to) in [((0, 1), (0, 2)), ((0, 0), (0, 1))] {
              let mut b = field();
--- 
-2.43.0
-
