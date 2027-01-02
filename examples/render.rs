@@ -1,4 +1,4 @@
-//! Dibuja las diapositivas de un archivo: `cargo run --example render archivo.pptx carpeta`.
+//! Dibuja las diapositivas de un archivo: `cargo run --features herramientas --example render archivo.pptx carpeta`.
 use deckcraft_engine::{Session, cmd::file::render_png};
 use serde_json::json;
 fn main() {

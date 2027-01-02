@@ -1,6 +1,6 @@
 [package]
 name = "petal"
-version = "0.1.0-beta.6"
+version = "0.1.0-beta.8"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -10,16 +10,18 @@ description = "Presentaciones para GNOME, sobre el motor de DeckCraft"
 [dependencies]
 # La revisión 28d8cb94 de storytold/deckcraft, la estudiada con archivos reales, con nuestros
 # arreglos (rama petal de la copia): patches/README.md.
-deckcraft-engine = { git = "https://github.com/frandavid100/deckcraft", rev = "f55887bb6d2b16fc7a14805535cc9df13cce6649" }
-deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "f55887bb6d2b16fc7a14805535cc9df13cce6649" }
-deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "f55887bb6d2b16fc7a14805535cc9df13cce6649" }
-deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "f55887bb6d2b16fc7a14805535cc9df13cce6649" }
+deckcraft-engine = { git = "https://github.com/frandavid100/deckcraft", rev = "8a0cc4bf38240c5021a0aaf61a9853597d7dcfb7" }
+deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "8a0cc4bf38240c5021a0aaf61a9853597d7dcfb7" }
+deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "8a0cc4bf38240c5021a0aaf61a9853597d7dcfb7" }
+deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "8a0cc4bf38240c5021a0aaf61a9853597d7dcfb7" }
 # Las piezas comunes a Leaf, Stem y Petal.
-posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "8d4b6f1527960654a2c73c596c71b4a64ef3c156" }
+posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "0a68002765c03a763d31b5b68c27d88666d0cf24" }
 serde_json = "1"
 # Los archivos con contraseña: el cifrado de Office (AES-256), de los autores del motor.
 craft-offcrypto = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }
 zeroize = "1"
+# Los `.ppt`, para saber qué tienen (src/losses/old.rs).
+craft-cfb = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }
 # Los gráficos se cambian sobre su XML y su hoja de Excel (src/chart).
 roxmltree = "0.21"
 zip = { version = "9", default-features = false, features = ["deflate"] }
@@ -57,6 +59,23 @@ craft-pptx = { path = "vendor/craft-pptx" }
 craft-drawingml = { path = "vendor/craft-drawingml" }
 
 # El motor dibuja en la CPU: sin optimizar sería inutilizable.
+# Las herramientas de `examples/` se piden aparte. Si no, `cargo test --release` las enlaza todas a la
+# vez, cada una con `lto = "fat"`, y agota la memoria de los equipos de GitHub. `media` la usa la CI.
+[features]
+herramientas = []
+
+[[example]]
+name = "commands"
+required-features = ["herramientas"]
+
+[[example]]
+name = "play"
+required-features = ["herramientas"]
+
+[[example]]
+name = "render"
+required-features = ["herramientas"]
+
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"

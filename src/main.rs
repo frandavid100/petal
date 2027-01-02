@@ -13,6 +13,7 @@ mod graphics;
 mod history;
 mod hits;
 mod i18n;
+mod icons;
 mod losses;
 mod memory;
 mod motion;
@@ -32,7 +33,6 @@ mod sessions;
 mod show;
 mod sidebar;
 mod start;
-mod steady;
 mod structure;
 mod tab;
 mod theme;
@@ -40,6 +40,8 @@ mod toolbar;
 mod ui;
 mod updates;
 mod window;
+#[cfg(test)]
+mod workday;
 
 use std::path::PathBuf;
 
@@ -107,6 +109,21 @@ fn main() -> glib::ExitCode {
         // Al arrancar, GTK crea la barra de menús de macOS: ya tiene que saber traducirla.
         platform::translate();
     }
+    let app = application();
+    // Lo usan las pruebas de los paquetes.
+    let args: Vec<_> = std::env::args_os().collect();
+    if let [_, flag, folder, media @ ..] = args.as_slice()
+        && flag == "--check-package"
+    {
+        let media = media.iter().map(PathBuf::from).collect();
+        return check::run(&app, folder.into(), media);
+    }
+    let code = app.run();
+    recovery::finish();
+    code
+}
+
+fn application() -> adw::Application {
     glib::set_application_name("Petal");
     let app = adw::Application::builder()
         .application_id(app_id())
@@ -117,6 +134,7 @@ fn main() -> glib::ExitCode {
             return;
         };
         load_icons(&display);
+        icons::keep(&display);
         platform::translate();
         let css = gtk::CssProvider::new();
         css.load_from_string(concat!(
@@ -139,6 +157,7 @@ fn main() -> glib::ExitCode {
             );
         }
         gtk::Window::set_default_icon_name(app_id());
+        posy_ui::access::show_spin_rows();
         theme::restore();
         recovery::start();
         updates::start(app);
@@ -171,15 +190,5 @@ fn main() -> glib::ExitCode {
         window.open(list.iter().filter_map(|f| f.path()).collect());
         platform::wake();
     });
-    // Lo usan las pruebas de los paquetes.
-    let args: Vec<_> = std::env::args_os().collect();
-    if let [_, flag, folder, media @ ..] = args.as_slice()
-        && flag == "--check-package"
-    {
-        let media = media.iter().map(PathBuf::from).collect();
-        return check::run(&app, folder.into(), media);
-    }
-    let code = app.run();
-    recovery::finish();
-    code
+    app
 }

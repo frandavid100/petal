@@ -2,6 +2,8 @@
 //!
 //! Aquí no hay una lista de lo que el motor sabe hacer: se compara el archivo con lo que se
 //! escribiría en su lugar, así que un aviso desaparece solo en cuanto el motor conserva esa parte.
+mod old;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Cursor, Read},
@@ -36,6 +38,7 @@ enum Part {
     Ink,
     Animations,
     Transitions,
+    Timings,
     Links,
     Comments,
     Sections,
@@ -43,6 +46,8 @@ enum Part {
     Fonts,
     Macros,
     Signatures,
+    Connections,
+    Properties,
     /// El aspecto de algún objeto que sí se conserva.
     Details,
 }
@@ -64,6 +69,7 @@ impl Part {
             Self::Ink => t!("Ink drawings"),
             Self::Animations => t!("Animations"),
             Self::Transitions => t!("Transitions"),
+            Self::Timings => t!("Automatic slide timings"),
             Self::Links => t!("Links"),
             Self::Comments => t!("Comments"),
             Self::Sections => t!("Sections"),
@@ -71,6 +77,8 @@ impl Part {
             Self::Fonts => t!("Embedded fonts"),
             Self::Macros => t!("Macros"),
             Self::Signatures => t!("Digital signature"),
+            Self::Connections => t!("Lines attached to other objects"),
+            Self::Properties => t!("Title and author"),
             Self::Details => t!("Details of some objects"),
         }
     }
@@ -96,6 +104,7 @@ impl Part {
             b"cTn" if has("presetID") => Self::Animations,
             b"transition" => Self::Transitions,
             b"hlinkClick" | b"hlinkHover" | b"hlinkMouseOver" => Self::Links,
+            b"stCxn" | b"endCxn" => Self::Connections,
             b"cm" => Self::Comments,
             b"section" => Self::Sections,
             b"custShow" => Self::Shows,
@@ -142,7 +151,10 @@ fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
         return Some(vec![]);
     };
     let bytes = passwords::open(bytes, password).ok()?;
-    let before = count(&bytes)?;
+    // Un `.ppt` guardado con una versión nueva lleva dentro un tema comprimido: se mira antes.
+    let old = old::count(&bytes);
+    let same_format = old.is_none();
+    let before = old.or_else(|| count(&bytes))?;
     let name = path.to_string_lossy();
     let read = file::loaded_file(&name, &bytes).ok()?.doc;
     let saved = file::save_bytes(&read, "pptx").ok()?;
@@ -150,16 +162,19 @@ fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
     let left = |part: &Part| after.get(part).copied().unwrap_or(0);
     let lost = before.iter().filter(|(part, n)| **n > left(part));
     let mut lost: Vec<Part> = lost.map(|(part, _)| *part).collect();
-    // Lo que se conserva puede volver algo distinto.
-    let mut again = file::loaded_file(&name, &saved).ok()?.doc;
-    compare::align(&read, &mut again);
-    if lost.is_empty() && !compare::diff(&read, &again, true, &Default::default()).is_empty() {
-        lost.push(Part::Details);
+    // Lo que se conserva puede volver algo distinto. De un `.ppt` a un `.pptx` siempre cambia cómo
+    // está escrito (medidas redondeadas, lo que se hereda), sin que se note: no se avisa de eso.
+    if lost.is_empty() && same_format {
+        let mut again = file::loaded_file(&name, &saved).ok()?.doc;
+        compare::align(&read, &mut again);
+        if !compare::diff(&read, &again, true, &Default::default()).is_empty() {
+            lost.push(Part::Details);
+        }
     }
     Some(lost)
 }
 
-/// Nada si no es un paquete de Office: los `.ppt` antiguos se guardan siempre con otro nombre.
+/// Nada si no es un paquete de Office. De los `.ppt` se ocupa `old`.
 fn count(bytes: &[u8]) -> Option<Parts> {
     let mut package = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     let mut parts = Parts::new();
@@ -176,6 +191,13 @@ fn count(bytes: &[u8]) -> Option<Parts> {
         }
         if name.starts_with("_xmlsignatures/") && name.ends_with(".xml") {
             *parts.entry(Part::Signatures).or_default() += 1;
+        }
+        if name == "docprops/core.xml" {
+            let mut xml = String::new();
+            if entry.take(LARGEST_PART).read_to_string(&mut xml).is_ok() {
+                *parts.entry(Part::Properties).or_default() += named(&xml);
+            }
+            continue;
         }
         let looked = [
             "ppt/slides/",
@@ -207,6 +229,27 @@ fn count(bytes: &[u8]) -> Option<Parts> {
         add(&xml, &targets.remove(&name).unwrap_or_default(), &mut parts);
     }
     Some(parts)
+}
+
+/// Si tiene título y si tiene autor.
+fn named(xml: &str) -> usize {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let (mut inside, mut filled) = (false, 0);
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(e) => {
+                inside = matches!(e.local_name().as_ref(), b"title" | b"creator");
+            }
+            Event::Text(_) | Event::GeneralRef(_) if inside => {
+                filled += 1;
+                inside = false;
+            }
+            Event::End(_) => inside = false,
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    filled
 }
 
 /// Las casillas de los datos de un diagrama, que llevan sus medidas. Si el motor tuviera que
@@ -262,6 +305,13 @@ fn add(xml: &str, targets: &Targets, parts: &mut Parts) {
     loop {
         let event = reader.read_event();
         let empty = std::mem::take(&mut opened);
+        if let Ok(Event::Start(e) | Event::Empty(e)) = &event
+            && repeated == 0
+            && e.local_name().as_ref() == b"transition"
+            && !get(e, "advTm").is_empty()
+        {
+            *parts.entry(Part::Timings).or_default() += 1;
+        }
         match event {
             Ok(Event::Start(e)) if repeated == 0 && e.local_name().as_ref() == b"transition" => {
                 opened = true;
@@ -320,6 +370,17 @@ mod tests {
         };
         assert_eq!(count(r#"<p:transition spd="slow"></p:transition>"#), 0);
         assert_eq!(count("<p:transition><p:fade/></p:transition>"), 1);
+    }
+
+    /// `PETAL_OLD=<lista de .ppt>`: qué avisaría de cada uno, para compararlo con otra lectura.
+    #[test]
+    #[ignore = "necesita archivos reales"]
+    fn old_files_from_a_list() {
+        let list = std::fs::read_to_string(std::env::var("PETAL_OLD").unwrap()).unwrap();
+        for path in list.lines() {
+            let found = old::count(&std::fs::read(path).unwrap());
+            println!("{path}\t{found:?}\t{:?}", compare(Path::new(path), None));
+        }
     }
 
     #[test]

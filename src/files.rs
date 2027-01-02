@@ -1,9 +1,12 @@
 //! Abrir, guardar y exportar. Leer y escribir se hace fuera del hilo de la interfaz.
 use std::{
+    cell::RefCell,
+    collections::HashSet,
     fs::File,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use deckcraft_engine::{
@@ -11,12 +14,13 @@ use deckcraft_engine::{
     model::Presentation,
 };
 use gtk::{gio, glib, prelude::*};
+use posy_ui::{Stamp, disk};
 use serde_json::json;
 
 use crate::{
     engine, memory,
     passwords::{self, Error, Password},
-    t,
+    recovery, t,
 };
 
 /// Lo que hay que contar tras abrir un archivo.
@@ -110,76 +114,101 @@ pub fn with_extension(path: PathBuf, extension: &str, known: &[&str]) -> PathBuf
 
 pub const WRITABLE: [&str; 3] = ["pptx", "potx", "ppsx"];
 
-pub async fn save(uid: u64, path: PathBuf, password: Option<Password>) -> Result<(), String> {
+/// Guarda y dice si se ha escrito. `before` es cómo estaba el archivo: si otro programa lo cambia
+/// mientras se prepara lo que se va a escribir, no se toca. `sealed` es la contraseña de las copias de
+/// recuperación: si hay que escribir dentro del propio archivo, antes se deja una.
+pub async fn save(
+    uid: u64,
+    path: PathBuf,
+    password: Option<Password>,
+    sealed: Option<Password>,
+    before: Option<Stamp>,
+) -> Result<bool, String> {
+    let _turn = Turn::wait(uid).await;
     let doc = engine::read(uid, |d| d.doc.clone()).ok_or("la presentación está cerrada")?;
     let format = path
         .extension()
         .map_or("pptx".into(), |e| e.to_string_lossy().to_lowercase());
     let snapshot = doc.clone();
     let password = password.map(|p| (*p).clone());
-    write(path.clone(), move || {
+    let target = path.clone();
+    let make = move || {
         let bytes = file::save_bytes(&doc, &format).map_err(|e| e.to_string())?;
-        passwords::seal(bytes, password.as_ref().map(|p| p.as_str()))
-    })
-    .await?;
+        let bytes = passwords::seal(bytes, password.as_ref().map(|p| p.as_str()))?;
+        Ok(before.is_none_or(|b| !b.changed(&target)).then_some(bytes))
+    };
+    let copy = recovery::Before::new(uid, snapshot.clone(), &path, sealed);
+    let written = {
+        let copy = copy.clone();
+        write(path.clone(), make, move || copy.write()).await
+    };
+    copy.done();
+    if written.as_ref().is_err_and(disk::is_damaged) {
+        // Lo que había en el archivo ya solo está aquí, aunque no haya cambios.
+        engine::forget_saved(uid);
+    }
+    if !written.map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
     engine::session(|s| {
         file::mark_saved_snapshot(s, uid, snapshot, Some(path.to_string_lossy().into_owned()))
             .map_err(|e| e.to_string())
-    })
+    })?;
+    if engine::read(uid, |d| d.is_dirty()) == Some(false) {
+        recovery::discard(uid);
+    }
+    Ok(true)
 }
 
 pub async fn export_pdf(doc: Arc<Presentation>, path: PathBuf) -> Result<(), String> {
     let options = json!({"layout": "slides", "frame": false});
-    write(path, move || {
-        file::pdf_bytes(&doc, &options).map_err(|e| e.to_string())
-    })
-    .await
+    let make = move || {
+        file::pdf_bytes(&doc, &options)
+            .map(Some)
+            .map_err(|e| e.to_string())
+    };
+    let written = write(path, make, || ()).await;
+    written.map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Escribe el resultado de `make` de una vez: el archivo anterior sigue entero si algo falla.
+/// Una presentación no se guarda dos veces a la vez: podría quedar la versión más antigua.
+struct Turn(u64);
+
+thread_local! {
+    static SAVING: RefCell<HashSet<u64>> = RefCell::default();
+}
+
+impl Turn {
+    async fn wait(uid: u64) -> Self {
+        while !SAVING.with_borrow_mut(|saving| saving.insert(uid)) {
+            glib::timeout_future(Duration::from_millis(50)).await;
+        }
+        Self(uid)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        SAVING.with_borrow_mut(|saving| saving.remove(&self.0));
+    }
+}
+
+/// Escribe el resultado de `make`, si da alguno, y dice si lo ha hecho. El archivo anterior sigue
+/// entero si algo falla. `before` se llama si hay que escribir dentro de él.
 async fn write(
     path: PathBuf,
-    make: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
-) -> Result<(), String> {
+    make: impl FnOnce() -> Result<Option<Vec<u8>>, String> + Send + 'static,
+    before: impl FnOnce() + Send + 'static,
+) -> io::Result<bool> {
     gio::spawn_blocking(move || {
-        let bytes = make()?;
-        // Se escribe en el archivo de verdad: a través de un enlace, GIO lo vacía antes de
-        // escribir y un fallo a medias lo estropearía.
-        let path = path.canonicalize().map_or(path, plain);
-        replace(&path, &bytes, gio::FileCreateFlags::NONE).map_err(|e| e.message().to_string())
+        let Some(bytes) = make().map_err(io::Error::other)? else {
+            return Ok(false);
+        };
+        disk::write_or(&path, &bytes, before)?;
+        Ok(true)
     })
     .await
-    .map_err(|_| "se interrumpió la escritura".to_string())?
-}
-
-/// Windows da las rutas completas con un prefijo (`\\?\`) que GIO no entiende.
-fn plain(path: PathBuf) -> PathBuf {
-    let text = path.to_str().and_then(|p| p.strip_prefix(r"\\?\"));
-    match text {
-        Some(text) => match text.strip_prefix(r"UNC\") {
-            Some(shared) => format!(r"\\{shared}").into(),
-            None => text.into(),
-        },
-        None => path,
-    }
-}
-
-/// Escribe en un archivo aparte, que ocupa el sitio del anterior solo si está completo.
-/// `replace_contents` no sirve: si falla a medias, pone el incompleto en lugar del bueno.
-pub fn replace(path: &Path, bytes: &[u8], flags: gio::FileCreateFlags) -> Result<(), glib::Error> {
-    let file = gio::File::for_path(path);
-    let none = gio::Cancellable::NONE;
-    let stream = file.replace(None, false, flags, none)?;
-    match stream.write_all(bytes, none) {
-        Ok((_, None)) => stream.close(none),
-        Ok((_, Some(error))) | Err(error) => {
-            // Cerrar con la operación cancelada descarta lo escrito.
-            let stop = gio::Cancellable::new();
-            stop.cancel();
-            let _ = stream.close(Some(&stop));
-            Err(error)
-        }
-    }
+    .map_err(|_| io::Error::other("se interrumpió la escritura"))?
 }
 
 pub fn presentations() -> gio::ListStore {
@@ -328,11 +357,23 @@ mod tests {
     }
 
     #[test]
-    fn windows_paths_lose_their_prefix() {
-        let plain = |path: &str| plain(path.into()).display().to_string();
-        assert_eq!(plain(r"\\?\C:\a\ñ.pptx"), r"C:\a\ñ.pptx");
-        assert_eq!(plain(r"\\?\UNC\casa\a.pptx"), r"\\casa\a.pptx");
-        assert_eq!(plain("/a/b.pptx"), "/a/b.pptx");
+    fn a_file_changed_while_saving_is_not_touched() {
+        let path = std::env::temp_dir().join(format!("petal-aviso-{}.pptx", std::process::id()));
+        std::fs::write(&path, "antes").unwrap();
+        let before = Stamp::of(&path);
+        std::fs::write(&path, "de otro programa").unwrap();
+        let uid = engine::session(|s| {
+            s.execute("file.new", &json!({})).unwrap();
+            s.active().unwrap().uid
+        });
+        let save = |before| {
+            glib::MainContext::new().block_on(save(uid, path.clone(), None, None, Some(before)))
+        };
+        assert_eq!(save(before), Ok(false));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "de otro programa");
+        assert_eq!(save(Stamp::of(&path)), Ok(true));
+        assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
