@@ -78,6 +78,7 @@ mod tests {
         let path = loose.path();
         assert_eq!(std::fs::read(&path).unwrap(), b"datos");
         drop(loose);
-        assert!(std::fs::read(&path).is_err());
+        // En Linux, otra prueba a la vez puede haber abierto ya algo con el mismo número.
+        assert_ne!(std::fs::read(&path).unwrap_or_default(), b"datos");
     }
 }
