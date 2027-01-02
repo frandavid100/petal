@@ -221,7 +221,17 @@ impl Editor {
             }
         ));
         let view = gtk::ColumnViewColumn::new(None, Some(factory));
-        view.set_fixed_width(if label { 170 } else { 110 });
+        // «Serie nueva» tiene que caber también con el texto grande.
+        let grid = self.grid.borrow();
+        let width = if label {
+            170
+        } else if grid.more && column + 1 == grid.columns.len() {
+            let hint = self.view.create_pango_layout(Some(t!("New Series")));
+            (hint.pixel_size().0 * 6 / 5 + 24).max(110)
+        } else {
+            110
+        };
+        view.set_fixed_width(width);
         view.set_expand(label);
         self.view.append_column(&view);
     }

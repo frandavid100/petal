@@ -73,6 +73,20 @@ pub fn prompt(text: &str) -> String {
     .to_string()
 }
 
+/// Los textos de muestra de los diseños, que casi todos los archivos traen en inglés.
+pub fn sample(text: &str) -> Option<&'static str> {
+    Some(match text {
+        "Click to edit Master title style" => t!("Click to add title"),
+        "Click to edit Master subtitle style" => t!("Click to add subtitle"),
+        "Click to edit Master text styles" => t!("Click to add text"),
+        "Second level" => t!("Second level"),
+        "Third level" => t!("Third level"),
+        "Fourth level" => t!("Fourth level"),
+        "Fifth level" => t!("Fifth level"),
+        _ => return None,
+    })
+}
+
 /// El nombre de los diseños habituales. Los propios de cada archivo se dejan como están.
 pub fn layout_name(name: &str) -> &str {
     match name {
@@ -156,6 +170,23 @@ fn application() -> adw::Application {
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
             );
         }
+        // Con alto contraste, las miniaturas llevan un borde que se ve. Por encima de los otros dos estilos.
+        let contrast = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &contrast,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+        );
+        let style = adw::StyleManager::default();
+        let update = move |style: &adw::StyleManager| {
+            contrast.load_from_string(if style.is_high_contrast() {
+                include_str!("high-contrast.css")
+            } else {
+                ""
+            });
+        };
+        update(&style);
+        style.connect_high_contrast_notify(update);
         gtk::Window::set_default_icon_name(app_id());
         posy_ui::access::show_spin_rows();
         theme::restore();
