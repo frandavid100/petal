@@ -11,6 +11,7 @@
 - `cargo run --features herramientas --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos; `--example play` da órdenes a un archivo y lo guarda. Todas menos `media` necesitan `--features herramientas`.
 - Para que alguien pruebe una compilación sin quitar la publicada, el artefacto `petal-prueba-*`: es el mismo ejecutable con el identificador acabado en `.Devel`, otro nombre y otro icono (`packaging/devel.py`).
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
+- Espacio, bordes, estilos y sombra con archivos reales: `PETAL_LOOKS=<carpeta> cargo test looks_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
 - Tras las betas van `0.1.0-rc.N`, `0.1.0` y sus correcciones, `0.1.N`. La candidata se publica como una beta. Para la final, `packaging/versions.py`, que pasa en la CI, dice lo que falte: su entrada en la ficha con `type="stable"`, las anteriores como `0.1.0~rc.1` (AppStream toma `0.1.0-rc.1` por más nueva que `0.1.0`), y quitar que Petal es una beta. La que se publica va siempre igual que su etiqueta. FlatPark tiene su propia lista: cuando le llegue la 0.1.0, hay que proponer allí el mismo cambio.
 - Los Flatpak salen siempre para x86_64 y ARM (`aarch64`), probados los dos, y sobre una versión de GNOME con soporte: la misma en GitHub (`packaging/build-bundle.sh`) y en FlatPark. Es la política de Leaf, Stem y Petal. En las propuestas la CI solo compila x86_64; `main` compila los dos, y para probar ARM en tu rama se lanza `build.yml` a mano.
@@ -21,7 +22,7 @@
 | Archivo | Qué hace |
 | --- | --- |
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
-| `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara |
+| `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara. Lo que Petal hace sin el motor (recorte, tamaño, pie, enlaces, vídeo, tablas, sombra) está en `own_edit`: añade ahí lo nuevo |
 | `workday.rs` | Prueba aparte: jornadas de trabajo con la app de verdad, que maneja `tools/workday.py`. Repetirla en cada beta y con la candidata, con el GTK del paquete |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
 | `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
@@ -34,15 +35,21 @@
 | `pins.rs` | Marcas de los comentarios sobre la diapositiva |
 | `reader.rs` | Lo que lee un lector de pantalla en el lienzo |
 | `motion.rs` | Movimiento suave del cursor y de la celda, y su parpadeo |
+| `crop.rs` | Recortar una imagen sobre la diapositiva. Con archivos reales: `PETAL_CROPS=<carpeta> cargo test crops_from_real -- --ignored` |
+| `links.rs` | Poner, cambiar y quitar enlaces en un texto o en un objeto |
 | `placeholder.rs` | Lo insertado ocupa un marcador vacío |
 | `chart/` | Gráficos: `data.rs` (la tabla y su XML), `workbook.rs` (el Excel de dentro), `look.rs` (tipo y elementos), `editor.rs` (ventana de datos), `actions.rs` (órdenes del menú) |
+| `slide_size.rs` | Cambiar el tamaño de las diapositivas: el contenido se escala sin deformarse y los diseños se estiran. No usa `design.slideSize` del motor, que deja sin escalar letras, sangrías y grupos. Con archivos reales, también para `footers.rs`: `PETAL_DECKS=<carpeta> cargo test decks_from_disk -- --ignored` |
+| `footers.rs` | Número, fecha y pie en todas las diapositivas. No usa `design.headerFooter` del motor, que cambia los tres a la vez y no ve los números puestos a mano |
+| `spacing.rs`, `tables.rs`, `shadow.rs` | Espacio antes y después de un párrafo; bordes y estilos de tabla; sombra. `engine::run` les pasa `table.borders`, `table.style` y `shape.effects`: las del motor cambian más de lo que se pide |
+| `toolbar/looks.rs` | Sus controles, que se crean la primera vez que se abre el menú |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
+| `clips.rs` | Añadir vídeos y sonidos: formatos, portada, menú y música de fondo |
 | `animations.rs` | Menú de animaciones: lista de la diapositiva, efecto, inicio y añadir |
 | `show.rs`, `hits.rs` | Presentar a pantalla completa, y qué hay debajo del puntero |
 | `show/presenter.rs` | Vista del orador en la segunda pantalla |
 | `show/media.rs`, `show/stream.rs` | Vídeos y sonidos al presentar: cuándo suenan y cómo se ven, y su reproducción con GStreamer |
-| `show/loose.rs` | El archivo temporal de un vídeo |
 | `show/controls.rs` | Controles que salen al mover el puntero sobre un vídeo o un sonido |
 | `files.rs` | Abrir, guardar, PDF |
 | `passwords.rs` | Abrir, proteger y desproteger archivos con contraseña. Solo está en memoria (`Tab::password`); las copias de recuperación de un archivo protegido se escriben ya cifradas |

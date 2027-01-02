@@ -3,7 +3,7 @@
 mod controls;
 pub mod media;
 mod presenter;
-mod stream;
+pub mod stream;
 
 use std::{
     cell::{Cell, OnceCell, RefCell},

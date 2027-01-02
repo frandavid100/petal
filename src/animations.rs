@@ -15,7 +15,7 @@ use posy_ui::{ElementMenu, LazyMenu};
 use serde_json::{Value, json};
 
 use crate::{
-    engine, t,
+    clips, engine, t,
     toolbar::{self, Run},
     ui,
 };
@@ -132,6 +132,8 @@ fn kind_name(shape: &Shape) -> &'static str {
         ShapeKind::Table(_) => t!("Table"),
         ShapeKind::Picture { .. } => t!("Image"),
         ShapeKind::Chart(_) => t!("Chart"),
+        ShapeKind::Media(clip) if clip.video => t!("Video"),
+        ShapeKind::Media(_) => t!("Sound"),
         ShapeKind::Shape => shape
             .geom
             .preset_name()
@@ -191,6 +193,10 @@ fn apply(uid: u64, orders: &[(&str, Value)]) -> Result<(), String> {
         let (Some(state), Some(before)) = (s.active_mut(), before) else {
             return;
         };
+        let slide = state.selection.slide;
+        if let Some(old) = before.slides.get(slide) {
+            clips::follow(&mut state.doc, slide, &old.animations);
+        }
         let undo = &mut state.history.undo;
         if let Some(first) = undo.iter().rposition(|e| Arc::ptr_eq(&e.doc, &before)) {
             undo.truncate(first + 1);

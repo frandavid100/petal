@@ -215,6 +215,8 @@ fn behaviour_auto_reverses(c: &El) -> bool {
 /// (`p:video`/`p:audio` > `p:cMediaNode`), not on the picture: copy them onto the target's `MediaClip`.
 pub fn media_settings(timing: &El, ctx: &IdCtx, shapes: &mut [Shape]) {
     let nodes: Vec<&El> = ["video", "audio"].into_iter().flat_map(|tag| timing.find_all(Local(tag))).collect();
+    let root = timing.path(&[Local("tnLst"), Local("par"), Local("cTn")]).filter(|r| r.child(Local("stCondLst")).is_none());
+    let own: Vec<&El> = root.and_then(|r| r.child(Local("childTnLst"))).into_iter().flat_map(|l| l.elements()).collect();
     for node in nodes.into_iter().take(10_000) {
         let Some(cm) = node.child(Local("cMediaNode")) else { continue };
         let Some(id) =
@@ -243,6 +245,12 @@ pub fn media_settings(timing: &El, ctx: &IdCtx, shapes: &mut [Shape]) {
         }
         if cm.attr_local("numSld").and_then(value::to_u32_lossy).is_some_and(|n| n > 1) {
             clip.play_across_slides = true;
+        }
+        // Inside another container it starts when that one does.
+        let outer = own.iter().any(|n| std::ptr::eq(*n, node));
+        let begins = cm.path(&[Local("cTn"), Local("stCondLst"), Local("cond")]);
+        if outer && begins.is_some_and(|c| c.attr_local("evt").is_none() && c.attr_local("delay").map(str::trim) == Some("0")) {
+            clip.autoplay = true;
         }
     }
 }

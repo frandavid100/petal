@@ -55,7 +55,7 @@ impl OpenFile {
     }
 }
 
-const SHORTCUTS: [(&str, &[&str]); 25] = [
+const SHORTCUTS: [(&str, &[&str]); 26] = [
     ("win.new", &["<Control>n", "<Control>t"]),
     ("win.new-window", &["<Control><Shift>n"]),
     ("app.quit", &["<Control>q"]),
@@ -82,6 +82,7 @@ const SHORTCUTS: [(&str, &[&str]); 25] = [
     ("deck.repeat", &["F4"]),
     ("deck.slide-new", &["<Control>m"]),
     ("deck.group", &["<Control>g"]),
+    ("deck.link", &["<Control>k"]),
     ("deck.ungroup", &["<Control><Shift>g"]),
     ("win.next-tab", &["<Control>Page_Down"]),
 ];
@@ -866,6 +867,7 @@ fn shortcuts(window: &adw::ApplicationWindow) {
         (t!("Replace"), "<Control>h"),
         (t!("Duplicate"), "<Control>d"),
         (t!("Group"), "<Control>g"),
+        (t!("Link"), "<Control>k"),
         (t!("Bold"), "<Control>b"),
         (t!("Italic"), "<Control>i"),
         (t!("Underline"), "<Control>u"),

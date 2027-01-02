@@ -160,6 +160,14 @@ pub async fn save(
     Ok(true)
 }
 
+/// La presentación abierta, como queda al guardarla y volver a abrirla.
+#[cfg(test)]
+pub fn reread(uid: u64) -> Presentation {
+    let doc = engine::read(uid, |d| d.doc.clone()).unwrap();
+    let bytes = file::save_bytes(&doc, "pptx").unwrap();
+    file::loaded_file("prueba.pptx", &bytes).unwrap().doc
+}
+
 pub async fn export_pdf(doc: Arc<Presentation>, path: PathBuf) -> Result<(), String> {
     let options = json!({"layout": "slides", "frame": false});
     let make = move || {
@@ -236,7 +244,7 @@ pub fn images() -> gio::ListStore {
     list(filter)
 }
 
-fn list(filter: gtk::FileFilter) -> gio::ListStore {
+pub fn list(filter: gtk::FileFilter) -> gio::ListStore {
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     filters

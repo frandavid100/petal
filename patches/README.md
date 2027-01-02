@@ -22,6 +22,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/compare-pptx` | Comparar con otro .pptx: empareja por contenido, no por números internos | deckcraft |
 | espera a craft-libs 4280 y 2890 | Las animaciones tal como estaban: sonidos, texto por letras, efectos sin nombre propio y ajustes de vídeo | craft-libs y deckcraft |
 | `fix/pptx-new-effects` | Las animaciones nuevas como las escribe PowerPoint: barrido, pulso, zoom y salidas | craft-libs |
+| espera a craft-libs 4280 y 2890 | Poner o quitar el inicio automático de un vídeo o sonido que el archivo ya traía: se guardaba como antes | craft-libs |
 | craft-libs 10758, de otra persona | El texto centrado de los SmartArt, que subía al guardar | craft-libs |
 | `fix/pptx-notes-page` | La página de notas entera: número, encabezado, pie, imágenes y ajustes del texto | craft-libs y deckcraft |
 | `fix/pptx-media-placeholder` | El vídeo en su marcador | craft-libs |

@@ -20,9 +20,9 @@ use serde_json::{Value, json};
 
 use crate::{
     canvas::Canvas,
-    engine, files,
+    clips, crop, engine, files, footers,
     history::{self, Repeat},
-    losses,
+    links, losses,
     passwords::Password,
     placeholder, recent,
     review::{self, Reviewer},
@@ -69,8 +69,11 @@ pub struct Tab {
     toasts: adw::ToastOverlay,
     toast: RefCell<Option<adw::Toast>>,
     gates: Vec<(gio::SimpleAction, &'static str)>,
+    crop: gio::SimpleAction,
     image: gio::SimpleAction,
     alt: gio::SimpleAction,
+    /// Poner un enlace en lo elegido, y en el objeto aunque se esté escribiendo en él.
+    links: [gio::SimpleAction; 2],
     pub notes: gtk::TextView,
     notes_area: gtk::Box,
     search: Search,
@@ -142,8 +145,13 @@ impl Tab {
                 action
             };
             action("image-add", |t| t.choose_image("insert.picture"));
+            let crop = action("image-crop", |t| t.canvas.start_crop());
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
+            let links = [
+                action("link", |tab| links::open(tab, false)),
+                action("link-object", |tab| links::open(tab, true)),
+            ];
             action("comment", review::comment);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
@@ -161,7 +169,10 @@ impl Tab {
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
+            group.add_action(&toolbar.slide_size);
+            action("footers", footers::dialog);
             toolbar.chart.install(&weak, &group);
+            toolbar.clip.install(weak, &group);
             // La misma acción, en gris cuando lo elegido no es un gráfico.
             group.add_action(&toolbar.chart.alt);
             group.add_action(&toolbar.animations.paragraphs);
@@ -533,8 +544,10 @@ impl Tab {
                 toasts,
                 toast: RefCell::default(),
                 gates,
+                crop,
                 image,
                 alt,
+                links,
                 notes,
                 notes_area,
                 search,
@@ -771,10 +784,20 @@ impl Tab {
                 _ => None,
             };
             let spot = kind.and_then(|kind| placeholder::find(uid, kind));
+            let uncut = match command {
+                "picture.reset" => crop::uncut_frames(uid),
+                _ => vec![],
+            };
             let result = engine::run(uid, command, params.clone());
+            if result.is_ok() && !uncut.is_empty() {
+                crop::set_frames(uid, &uncut);
+            }
             if let (Some(spot), Ok(new)) = (spot, &result) {
                 let id = new["id"].as_u64().unwrap_or(0) as u32;
                 placeholder::fill(uid, spot, ShapeId(id));
+            }
+            if let ("slide.new", Ok(new)) = (command, &result) {
+                footers::follow(uid, new);
             }
             match result {
                 Err(error) => self.refuse(&error),
@@ -829,8 +852,13 @@ impl Tab {
             .show_repeat(last.is_some() && !engine::enabled(uid, "edit.redo"));
         self.image
             .set_enabled(engine::enabled(uid, "picture.change"));
+        self.crop
+            .set_enabled(engine::read(uid, |d| crop::chosen(d).is_some()) == Some(true));
         self.alt
             .set_enabled(engine::read(uid, |d| d.selection.shapes.len() == 1) == Some(true));
+        for (action, object) in self.links.iter().zip([false, true]) {
+            action.set_enabled(links::possible(uid, object));
+        }
         let (name, dirty) = (self.name(), self.is_dirty());
         if !dirty {
             self.unkept.set_revealed(false);
@@ -1180,6 +1208,7 @@ impl Tab {
             let own = gio::Menu::new();
             own.append(Some(t!("Duplicate")), Some("deck.duplicate"));
             own.append(Some(t!("Alternative Text…")), Some("deck.alt-text"));
+            own.append(Some(t!("Link…")), Some("deck.link"));
             own.append(Some(t!("Delete")), Some("deck.delete"));
             menu.append_section(None, &own);
         }
@@ -1241,6 +1270,15 @@ fn connect_drop(tab: &std::rc::Weak<Tab>, canvas: &Canvas) {
         let (decks, images): (Vec<_>, Vec<_>) = paths
             .into_iter()
             .partition(|p| files::is_presentation(p) || files::is_open_document(p));
+        let (clips, images): (Vec<_>, Vec<_>) = images.into_iter().partition(|p| clips::is_clip(p));
+        if !clips.is_empty() {
+            let tab = tab.clone();
+            glib::spawn_future_local(async move {
+                for path in clips {
+                    clips::add(&tab, path).await;
+                }
+            });
+        }
         for path in images {
             tab.command("insert.picture", json!({"path": path.to_string_lossy()}));
         }
@@ -1306,6 +1344,8 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Rc<OnceCell<Zoom>>, gio
     menu.append_section(None, &file);
     let deck = gio::Menu::new();
     deck.append_submenu(Some(t!("Theme")), &toolbar::themes());
+    deck.append_submenu(Some(t!("Slide Size")), &toolbar::sizes());
+    deck.append(Some(t!("Number, Date and Footer…")), Some("deck.footers"));
     deck.append(Some(t!("Speaker Notes")), Some("win.notes"));
     menu.append_section(None, &deck);
     let show = gio::Menu::new();

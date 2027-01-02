@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::{
     drawing::{self, Lane},
-    engine, t,
+    engine, footers, t,
 };
 
 const WIDTH: f64 = 172.0;
@@ -132,7 +132,10 @@ impl Sidebar {
     /// Hace algo con la diapositiva elegida sin que el teclado salga de la lista. Las filas se rehacen
     /// ya, y sin el foco: si se quita la que lo tiene, GTK lo mueve después por su cuenta.
     fn run(self: &Rc<Self>, command: &str, params: serde_json::Value) {
-        let _ = engine::run(self.uid.get(), command, params);
+        let result = engine::run(self.uid.get(), command, params);
+        if let ("slide.new", Ok(new)) = (command, result) {
+            footers::follow(self.uid.get(), &new);
+        }
         // Sin diapositivas, que GTK lleve el foco a lo siguiente.
         let empty = engine::read(self.uid.get(), |d| d.doc.slides.is_empty()).unwrap_or(true);
         if let Some(window) = self.list.root().and_downcast::<gtk::Window>()
