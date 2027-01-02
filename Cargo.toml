@@ -1,6 +1,6 @@
 [package]
 name = "petal"
-version = "0.1.0-beta.9"
+version = "0.1.0-beta.10"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -15,7 +15,7 @@ deckcraft-anim = { git = "https://github.com/frandavid100/deckcraft", rev = "06a
 deckcraft-text = { git = "https://github.com/frandavid100/deckcraft", rev = "06a063e437a30e94d6cdeef3444a6cec81c526b3" }
 deckcraft-pptx = { git = "https://github.com/frandavid100/deckcraft", rev = "06a063e437a30e94d6cdeef3444a6cec81c526b3" }
 # Las piezas comunes a Leaf, Stem y Petal.
-posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "35b57c3f1b3c73fae1369024e7e5208618ab8398" }
+posy-ui = { git = "https://github.com/frandavid100/posy-ui", rev = "a982661275e4883decabb7c945c8f6142679018d" }
 serde_json = "1"
 # Los archivos con contraseña: el cifrado de Office (AES-256), de los autores del motor.
 craft-offcrypto = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348" }

@@ -55,6 +55,18 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.10" date="2027-01-03" type="development">
+      <description>
+        <ul>
+          <li>Photos prepared for printing (CMYK), circular gradient backgrounds and very saturated theme colors look like in PowerPoint.</li>
+          <li xml:lang="es">Las fotos preparadas para imprenta (CMYK), los fondos con degradado circular y los colores de tema muy saturados se ven como en PowerPoint.</li>
+          <li>WordArt titles with a shape show their shadow, glow and gradient.</li>
+          <li xml:lang="es">Los títulos de WordArt con forma muestran su sombra, su resplandor y su degradado.</li>
+          <li>A text set to have no shadow no longer takes the one in its layout, and keeps that setting when saved.</li>
+          <li xml:lang="es">Un texto sin sombra ya no toma la de su diseño, y lo conserva al guardar.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-beta.9" date="2027-01-02" type="development">
       <description>
         <ul>
