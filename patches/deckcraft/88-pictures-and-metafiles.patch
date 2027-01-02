@@ -1,0 +1,494 @@
+diff --git a/crates/render/src/images.rs b/crates/render/src/images.rs
+index df57f18b..fec70279 100644
+--- a/crates/render/src/images.rs
++++ b/crates/render/src/images.rs
+@@ -13,6 +13,12 @@ use vello_cpu::Pixmap;
+ 
+ const BUDGET: usize = 512 << 20;
+ 
++/// Past this, pictures that none of the last [`RECENT`] renders used are dropped: going back to
++/// their slide decodes them again. Those in use stay, up to [`BUDGET`], so that editing a slide
++/// with many photos doesn't decode them after every change.
++const KEPT: usize = 128 << 20;
++const RECENT: usize = 4;
++
+ /// Largest straight-RGBA picture a decode may produce (bytes, 4 per pixel). Checked from the
+ /// header before decoding and again before the conversion to RGBA, which the decoder's own
+ /// allocation limit doesn't cover (a grey image converts to four times its decoded size).
+@@ -36,6 +42,8 @@ struct Cache {
+     map: HashMap<(usize, u32, u64), Entry>,
+     bytes: usize,
+     clock: u64,
++    /// The clock when each of the last renders started, oldest first.
++    renders: [u64; RECENT],
+     /// Failed sources by address; each holds its bytes so the address can't be reused while it
+     /// is listed. `bad_order` is oldest first; `bad_bytes` their encoded size.
+     bad: HashMap<usize, Arc<Vec<u8>>>,
+@@ -87,6 +95,14 @@ fn with<R>(f: impl FnOnce(&mut Cache) -> R) -> R {
+     f(g.get_or_insert_with(Cache::default))
+ }
+ 
++/// Called as each render starts, to know which pictures are in use.
++pub(crate) fn start_render() {
++    with(|c| {
++        c.renders.rotate_left(1);
++        c.renders[RECENT - 1] = c.clock;
++    });
++}
++
+ fn adjust_key(a: &PictureAdjust) -> u64 {
+     use std::hash::Hasher;
+     // A real hash: an FNV-style xor-multiply mix let (b, c) and (-b, -c) collide (the sign bits
+@@ -208,6 +224,18 @@ impl Cache {
+         self.bytes = self.bytes.saturating_sub(freed);
+         self.bad_bytes = self.bad_bytes.saturating_sub(bad);
+     }
++
++    fn drop_oldest(&mut self) {
++        while self.bytes > KEPT && self.map.len() > 1 {
++            let Some((&oldest, entry)) = self.map.iter().min_by_key(|(_, e)| e.stamp) else { break };
++            if self.bytes <= BUDGET && entry.stamp > self.renders[0] {
++                break;
++            }
++            if let Some(e) = self.map.remove(&oldest) {
++                self.bytes = self.bytes.saturating_sub(e.size());
++            }
++        }
++    }
+ }
+ 
+ impl Entry {
+@@ -225,6 +253,11 @@ fn fits(w: u32, h: u32, max: u64) -> bool {
+ /// Decode a raster picture to RGBA, refusing (before decoding, by its header, and again before
+ /// the RGBA conversion) any whose RGBA would exceed `max` bytes.
+ fn decode_raster(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
++    decode_pixels(bytes, max).and_then(into_rgba)
++}
++
++/// [`decode_raster`], in the picture's own pixel format.
++fn decode_pixels(bytes: &[u8], max: u64) -> Option<image::DynamicImage> {
+     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+     if let Ok((w, h)) = reader.into_dimensions()
+         && !fits(w, h, max)
+@@ -232,12 +265,15 @@ fn decode_raster(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
+         return None;
+     }
+     if let Some(img) = inks::decode(bytes, max) {
+-        return Some(img);
+-    }
+-    let Ok(img) = image::load_from_memory(bytes) else { return salvage::decode(bytes, max) };
+-    if !fits(img.width(), img.height(), max) {
+-        return None;
++        return Some(image::DynamicImage::ImageRgba8(img));
+     }
++    let Ok(img) = image::load_from_memory(bytes) else {
++        return salvage::decode(bytes, max).map(image::DynamicImage::ImageRgba8);
++    };
++    fits(img.width(), img.height(), max).then_some(img)
++}
++
++fn into_rgba(img: image::DynamicImage) -> Option<image::RgbaImage> {
+     Some(match img {
+         // The common case, several times faster than through the crate's color conversions.
+         image::DynamicImage::ImageRgb8(rgb) => {
+@@ -252,6 +288,27 @@ fn decode_raster(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
+     })
+ }
+ 
++/// The picture with its longer side near `target` px: a smaller one, or one not much larger, is
++/// left as it is. A photo is made smaller before it becomes RGBA, which would be a second copy of
++/// all of it: one of 90 megapixels takes 260 MB as it is and 340 more as RGBA.
++fn decode_near(bytes: &[u8], target: u32, carrier: Option<&Presentation>) -> Option<image::RgbaImage> {
++    let img = if bytes.len() > 512 << 20 || crate::metafile::is_metafile(bytes) {
++        image::DynamicImage::ImageRgba8(decode_at(bytes, target, carrier)?)
++    } else {
++        decode_pixels(bytes, MAX_RGBA)?
++    };
++    let (w, h) = (img.width(), img.height());
++    if w.max(h) <= target.max(16) || w.max(h) <= 4096.min(target * 2) {
++        return into_rgba(img);
++    }
++    let k = target as f64 / w.max(h) as f64;
++    let (nw, nh) = (((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1));
++    match img {
++        image::DynamicImage::ImageRgb8(rgb) => into_rgba(crate::shrink::triangle(&rgb, nw, nh).into()),
++        other => Some(crate::shrink::triangle(&into_rgba(other)?, nw, nh)),
++    }
++}
++
+ /// A raster picture's own size in 96-dpi pixels (so 0.75 pt each), read from its header: its
+ /// pixel size, scaled by the resolution it records (PNG `pHYs`, JPEG JFIF density) when that
+ /// isn't 96 dpi, as PowerPoint sizes pictures. `None` for metafiles and anything unreadable.
+@@ -425,16 +482,10 @@ fn decode_cached(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust, carrier:
+         return Some(decoded);
+     }
+     let target = 1u32 << bucket;
+-    let Some(mut img) = decode_at(bytes, target, carrier) else {
++    let Some(mut img) = decode_near(bytes, target, carrier) else {
+         with(|c| c.mark_bad(addr, bytes));
+         return None;
+     };
+-    let (w, h) = img.dimensions();
+-    if w.max(h) > target.max(16) && w.max(h) > 4096.min(target * 2) {
+-        let k = target as f64 / w.max(h) as f64;
+-        let (nw, nh) = (((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1));
+-        img = crate::shrink::triangle(&img, nw, nh);
+-    }
+     apply_adjust(&mut img, adj);
+     let visible = img.pixels().any(|p| p[3] != 0);
+     let pm = pixmap(&img)?;
+@@ -447,12 +498,7 @@ fn decode_cached(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust, carrier:
+         if let Some(old) = c.map.insert(key, entry) {
+             c.bytes = c.bytes.saturating_sub(old.size());
+         }
+-        while c.bytes > BUDGET && c.map.len() > 1 {
+-            let Some(oldest) = c.map.iter().min_by_key(|(_, e)| e.stamp).map(|(k, _)| *k) else { break };
+-            if let Some(e) = c.map.remove(&oldest) {
+-                c.bytes = c.bytes.saturating_sub(e.size());
+-            }
+-        }
++        c.drop_oldest();
+     });
+     Some((pm, visible))
+ }
+@@ -877,6 +923,35 @@ mod tests {
+         assert_eq!(a.ends.len(), GIF_MAX_FRAMES);
+     }
+ 
++    #[test]
++    fn only_pictures_in_use_stay_past_the_usual_amount() {
++        // 64 MB each.
++        let pm = Arc::new(Pixmap::new(4096, 4096));
++        let mut c = Cache::default();
++        let draw = |c: &mut Cache, pictures: std::ops::Range<usize>| {
++            c.renders.rotate_left(1);
++            c.renders[RECENT - 1] = c.clock;
++            for i in pictures {
++                c.clock += 1;
++                let entry = Entry { _bytes: Arc::default(), pm: pm.clone(), visible: true, stamp: c.clock };
++                c.bytes += entry.size();
++                c.map.insert((i, 12, 0), entry);
++                c.drop_oldest();
++            }
++        };
++        // A slide with five photos keeps them all.
++        draw(&mut c, 0..5);
++        assert_eq!(c.map.len(), 5);
++        // The next slides, with one each, leave two.
++        for i in 5..12 {
++            draw(&mut c, i..i + 1);
++        }
++        assert!(c.map.len() <= RECENT && c.map.contains_key(&(11, 12, 0)), "{}", c.map.len());
++        // Never more than the whole budget.
++        draw(&mut c, 20..40);
++        assert!(c.bytes <= BUDGET);
++    }
++
+     /// #873: a GIF whose full-size frames don't all fit the budget plays every frame, smaller,
+     /// instead of looping its first few. 80 frames of 512×512 are 80 MiB at full size.
+     #[test]
+diff --git a/crates/render/src/metafile.rs b/crates/render/src/metafile.rs
+index acfced45..dbeba82e 100644
+--- a/crates/render/src/metafile.rs
++++ b/crates/render/src/metafile.rs
+@@ -15,7 +15,7 @@ use deckcraft_model::Presentation;
+ 
+ use craft_metafile::{Cap, HAlign, Item, Join, LineStyle, PlacedClip, PlacedItem, Text, Tile, VAlign};
+ use deckcraft_fonts::{FontDb, FontFace};
+-use kurbo::{Affine, BezPath, Rect, Shape as _};
++use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _};
+ use skrifa::MetadataProvider as _;
+ use vello_cpu::{Pixmap, RenderContext, Resources, peniko};
+ 
+@@ -147,21 +147,26 @@ pub fn rasterize(bytes: &[u8], side: u32, carrier: Option<&Presentation>) -> Opt
+     ctx.push_clip_layer(&r.to_path(0.1));
+     for it in pic.place(r, [0.0; 4]) {
+         match it {
+-            PlacedItem::Path { path, fill, stroke, line, even_odd, region, clips } => clipped(&mut ctx, region.as_deref(), &clips, |ctx| {
+-                if let Some(f) = fill {
+-                    ctx.set_paint(rgba(f));
+-                    ctx.set_fill_rule(if even_odd { peniko::Fill::EvenOdd } else { peniko::Fill::NonZero });
+-                    ctx.fill_path(&path);
+-                }
+-                // The pen's caps, joins and dashes (GDI's default: round, solid); a cosmetic
+-                // (zero-width) pen is one pixel.
+-                if let Some((s, sw)) = stroke {
+-                    ctx.set_paint(rgba(s));
+-                    ctx.set_stroke(pen(sw.max(1.0), &line));
+-                    ctx.stroke_path(&path);
+-                }
+-            }),
+-            PlacedItem::Bitmap { index, rect, transform, region, clips } => clipped(&mut ctx, region.as_deref(), &clips, |ctx| {
++            PlacedItem::Path { path, fill, stroke, line, even_odd, region, clips } => {
++                // A pen reaches half its width, or more at its corners and square ends.
++                let reach = stroke.map_or(0.0, |(_, sw)| sw.max(1.0) * f64::from(line.miter_limit).max(2.0));
++                let area = path.bounding_box().inflate(reach, reach);
++                clipped(&mut ctx, area.is_finite().then_some(area), region.as_deref(), &clips, |ctx| {
++                    if let Some(f) = fill {
++                        ctx.set_paint(rgba(f));
++                        ctx.set_fill_rule(if even_odd { peniko::Fill::EvenOdd } else { peniko::Fill::NonZero });
++                        ctx.fill_path(&path);
++                    }
++                    // The pen's caps, joins and dashes (GDI's default: round, solid); a cosmetic
++                    // (zero-width) pen is one pixel.
++                    if let Some((s, sw)) = stroke {
++                        ctx.set_paint(rgba(s));
++                        ctx.set_stroke(pen(sw.max(1.0), &line));
++                        ctx.stroke_path(&path);
++                    }
++                })
++            }
++            PlacedItem::Bitmap { index, rect, transform, region, clips } => clipped(&mut ctx, None, region.as_deref(), &clips, |ctx| {
+                 let Some(Some(pm)) = pixmaps.get(index) else { return };
+                 let (bw, bh) = (pm.width().max(1) as f64, pm.height().max(1) as f64);
+                 ctx.set_paint(vello_cpu::Image {
+@@ -179,7 +184,7 @@ pub fn rasterize(bytes: &[u8], side: u32, carrier: Option<&Presentation>) -> Opt
+                 }
+                 ctx.reset_paint_transform();
+             }),
+-            PlacedItem::Pattern { index, path, even_odd, tile, region, clips } => clipped(&mut ctx, region.as_deref(), &clips, |ctx| {
++            PlacedItem::Pattern { index, path, even_odd, tile, region, clips } => clipped(&mut ctx, None, region.as_deref(), &clips, |ctx| {
+                 let Some(Item::Pattern { tile: t, .. }) = pic.items.get(index) else { return };
+                 let key = Arc::as_ptr(t);
+                 let (pm, avg) = tiles.entry(key).or_insert_with(|| (premul(t.width, t.height, &t.rgba), average(&t.rgba))).clone();
+@@ -206,7 +211,7 @@ pub fn rasterize(bytes: &[u8], side: u32, carrier: Option<&Presentation>) -> Opt
+                     }
+                 }
+             }),
+-            PlacedItem::Text { index, transform, clip, region, clips } => clipped(&mut ctx, region.as_deref(), &clips, |ctx| {
++            PlacedItem::Text { index, transform, clip, region, clips } => clipped(&mut ctx, None, region.as_deref(), &clips, |ctx| {
+                 let Some(Item::Text(t)) = pic.items.get(index) else { return };
+                 if let Some(c) = clip {
+                     ctx.push_clip_layer(&c.to_path(0.1));
+@@ -237,12 +242,42 @@ pub fn rasterize(bytes: &[u8], side: u32, carrier: Option<&Presentation>) -> Opt
+     image::RgbaImage::from_raw(w as u32, h as u32, px)
+ }
+ 
+-/// Draws `draw` inside the device-context clip and every clip path. No region is the default clip.
+-fn clipped(ctx: &mut RenderContext, region: Option<&BezPath>, clips: &[Arc<PlacedClip>], draw: impl FnOnce(&mut RenderContext)) {
++/// Is `path` an upright rectangle that leaves at least a pixel around `area`?
++fn surrounds(path: &BezPath, area: Rect) -> bool {
++    let mut corners = [Point::ZERO; 5];
++    let mut n = 0;
++    for el in path.elements() {
++        match *el {
++            PathEl::MoveTo(p) if n == 0 => corners[0] = p,
++            PathEl::LineTo(p) if (1..5).contains(&n) => corners[n] = p,
++            PathEl::ClosePath if n >= 4 => continue,
++            _ => return false,
++        }
++        n += 1;
++    }
++    let [a, b, c, d, e] = corners;
++    let upright = (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) || (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y);
++    let r = Rect::from_points(a, c);
++    let area = area.inflate(1.0, 1.0);
++    (n == 4 || (n == 5 && e == a)) && upright && r.x0 <= area.x0 && r.y0 <= area.y0 && r.x1 >= area.x1 && r.y1 >= area.y1
++}
++
++/// Draws `draw`, which paints within `area` if that is known, inside the device-context clip and
++/// every clip path. No region is the default clip. Each clip costs a layer, and some drawings set the
++/// same one for each of their thousands of lines: what falls outside is skipped, and a clip around
++/// all of `area` changes nothing.
++fn clipped(ctx: &mut RenderContext, area: Option<Rect>, region: Option<&BezPath>, clips: &[Arc<PlacedClip>], draw: impl FnOnce(&mut RenderContext)) {
++    let misses = |path: &BezPath| area.is_some_and(|area| area.inflate(1.0, 1.0).intersect(path.bounding_box()).is_zero_area());
++    if region.is_some_and(misses) || clips.iter().any(|c| misses(&c.path)) {
++        return;
++    }
++    let cuts = |path: &BezPath| !area.is_some_and(|area| surrounds(path, area));
++    let region = region.filter(|r| cuts(r));
++    let clips: Vec<_> = clips.iter().filter(|c| cuts(&c.path)).collect();
+     if let Some(region) = region {
+         ctx.push_clip_layer(region);
+     }
+-    for c in clips {
++    for c in &clips {
+         ctx.set_fill_rule(if c.even_odd { peniko::Fill::EvenOdd } else { peniko::Fill::NonZero });
+         ctx.push_clip_layer(&c.path);
+     }
+@@ -523,3 +558,23 @@ fn premul(w: u32, h: u32, px: &[u8]) -> Option<Arc<Pixmap>> {
+         .collect();
+     Some(Arc::new(Pixmap::from_parts(data, w as u16, h as u16)))
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_clip_around_everything_drawn_is_left_out() {
++        let page = Rect::new(0.0, 0.0, 100.0, 50.0);
++        for area in [Rect::new(1.0, 1.0, 99.0, 49.0), Rect::new(20.0, 10.0, 20.0, 40.0)] {
++            assert!(surrounds(&page.to_path(0.1), area), "{area:?}");
++        }
++        // Its edge may show, or it is not an upright rectangle.
++        assert!(!surrounds(&page.to_path(0.1), Rect::new(0.5, 1.0, 99.0, 49.0)));
++        let around = page.inflate(500.0, 500.0);
++        assert!(surrounds(&around.to_path(0.1), page));
++        assert!(!surrounds(&(Affine::rotate(0.1) * around.to_path(0.1)), page));
++        assert!(!surrounds(&kurbo::Circle::new((50.0, 25.0), 500.0).to_path(0.1), page));
++        assert!(!surrounds(&BezPath::new(), page));
++    }
++}
+diff --git a/crates/render/src/renderer.rs b/crates/render/src/renderer.rs
+index e414b837..c7c47287 100644
+--- a/crates/render/src/renderer.rs
++++ b/crates/render/src/renderer.rs
+@@ -115,6 +115,7 @@ struct FxSource<'a> {
+ 
+ impl Renderer {
+     fn canvas(pres: &Presentation, opts: &RenderOpts, filters: bool) -> (RenderContext, u16, u16, Affine) {
++        crate::images::start_render();
+         let (w, h) = output_size(pres, opts);
+         let mut ctx = RenderContext::new_with(
+             w,
+@@ -274,6 +275,7 @@ impl Renderer {
+         self.shadow_work = 0;
+         self.skip = None;
+         self.in_shadow_pass = false;
++        crate::images::start_render();
+         let (w, h) = output_size(pres, opts);
+         let mut ctx = RenderContext::new_with(w, h, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
+         let view = Affine::translate((opts.offset.0, opts.offset.1)) * Affine::scale(opts.scale);
+diff --git a/crates/render/src/shrink.rs b/crates/render/src/shrink.rs
+index 4e367b3c..aed8ff36 100644
+--- a/crates/render/src/shrink.rs
++++ b/crates/render/src/shrink.rs
+@@ -3,7 +3,7 @@
+ //! photos that took longer than decoding and drawing them. Here it is done row by row, and without a
+ //! copy of the picture in floating point.
+ 
+-use image::RgbaImage;
++use image::{ImageBuffer, Pixel};
+ 
+ /// The source pixels that make up one of the result, and how much each counts.
+ struct Taps {
+@@ -32,40 +32,79 @@ fn taps(from: u32, to: u32) -> Vec<Taps> {
+         .collect()
+ }
+ 
++/// How many threads to share a picture of `pixels` among: a small one is done sooner than they start.
++fn threads(pixels: usize) -> usize {
++    if cfg!(target_family = "wasm") || pixels < 1 << 20 {
++        return 1;
++    }
++    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
++}
++
+ /// `img` in `to_w` × `to_h` pixels.
+-pub fn triangle(img: &RgbaImage, to_w: u32, to_h: u32) -> RgbaImage {
++pub fn triangle<P>(img: &ImageBuffer<P, Vec<u8>>, to_w: u32, to_h: u32) -> ImageBuffer<P, Vec<u8>>
++where
++    P: Pixel<Subpixel = u8> + 'static,
++{
+     let (w, h) = img.dimensions();
+     if w == 0 || h == 0 || to_w == 0 || to_h == 0 || (w, h) == (to_w, to_h) {
+         return image::imageops::resize(img, to_w, to_h, image::imageops::FilterType::Triangle);
+     }
+-    let stride = w as usize * 4;
++    let of = usize::from(P::CHANNEL_COUNT);
++    let across = match of {
++        3 => across::<3>,
++        4 => across::<4>,
++        _ => return image::imageops::resize(img, to_w, to_h, image::imageops::FilterType::Triangle),
++    };
++    let stride = w as usize * of;
+     let (columns, rows) = (taps(w, to_w), taps(h, to_h));
+-    let mut out = RgbaImage::new(to_w, to_h);
+-    let mut line = vec![0f32; stride];
+-    for (row, out) in rows.iter().zip(out.chunks_exact_mut(to_w as usize * 4)) {
+-        line.fill(0.0);
+-        for (source, weight) in img.chunks_exact(stride).skip(row.first).zip(&row.weights) {
+-            for (sum, value) in line.iter_mut().zip(source) {
+-                *sum += f32::from(*value) * weight;
++    let mut out = ImageBuffer::new(to_w, to_h);
++    // The rows from `first` on, with `line` as room for one of the source.
++    let source: &[u8] = img;
++    let part = |first: usize, out: &mut [u8], line: &mut [f32]| {
++        for (row, out) in rows[first..].iter().zip(out.chunks_exact_mut(to_w as usize * of)) {
++            line.fill(0.0);
++            for (source, weight) in source.chunks_exact(stride).skip(row.first).zip(&row.weights) {
++                for (sum, value) in line.iter_mut().zip(source) {
++                    *sum += f32::from(*value) * weight;
++                }
+             }
++            across(line, &columns, out);
+         }
+-        let (pixels, _) = line.as_chunks::<4>();
+-        for (column, out) in columns.iter().zip(out.chunks_exact_mut(4)) {
+-            let mut sum = [0f32; 4];
+-            for (pixel, weight) in pixels[column.first..].iter().zip(&column.weights) {
+-                for (sum, value) in sum.iter_mut().zip(pixel) {
+-                    *sum += value * weight;
+-                }
++    };
++    let threads = threads(w as usize * h as usize);
++    let each = (to_h as usize).div_ceil(threads);
++    let mut lines = vec![0f32; stride * threads];
++    let parts = out.chunks_mut(each * to_w as usize * of).zip(lines.chunks_exact_mut(stride)).enumerate();
++    if threads == 1 {
++        parts.for_each(|(i, (out, line))| part(i * each, out, line));
++    } else {
++        std::thread::scope(|scope| {
++            for (i, (out, line)) in parts {
++                let part = &part;
++                scope.spawn(move || part(i * each, out, line));
+             }
+-            for (out, sum) in out.iter_mut().zip(sum) {
+-                // The same as `round`, without a call for each value.
+-                let sum = sum.clamp(0.0, 255.0);
+-                let whole = sum as u8;
+-                *out = whole + u8::from(sum - f32::from(whole) >= 0.5);
++        });
++    }
++    out
++}
++
++/// One row of the result from `line`, whose pixels have `N` values each.
++fn across<const N: usize>(line: &[f32], columns: &[Taps], out: &mut [u8]) {
++    let (pixels, _) = line.as_chunks::<N>();
++    for (column, out) in columns.iter().zip(out.as_chunks_mut::<N>().0) {
++        let mut sum = [0f32; N];
++        for (pixel, weight) in pixels[column.first..].iter().zip(&column.weights) {
++            for (sum, value) in sum.iter_mut().zip(pixel) {
++                *sum += value * weight;
+             }
+         }
++        for (out, sum) in out.iter_mut().zip(sum) {
++            // The same as `round`, without a call for each value.
++            let sum = sum.clamp(0.0, 255.0);
++            let whole = sum as u8;
++            *out = whole + u8::from(sum - f32::from(whole) >= 0.5);
++        }
+     }
+-    out
+ }
+ 
+ #[cfg(test)]
+@@ -79,11 +118,23 @@ mod tests {
+             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+             (seed >> 24) as u8
+         };
+-        for ((w, h), (to_w, to_h)) in [((301, 200), (64, 43)), ((97, 131), (96, 130)), ((40, 9), (16, 1)), ((5, 300), (1, 64)), ((30, 20), (45, 60))]
+-        {
+-            let img = RgbaImage::from_fn(w, h, |_, _| image::Rgba([noise(), noise(), noise(), noise()]));
++        for ((w, h), (to_w, to_h)) in [
++            ((301, 200), (64, 43)),
++            ((97, 131), (96, 130)),
++            ((40, 9), (16, 1)),
++            ((5, 300), (1, 64)),
++            ((30, 20), (45, 60)),
++            ((1201, 1000), (512, 426)),
++            ((1500, 800), (4, 2)),
++        ] {
++            let img = image::RgbaImage::from_fn(w, h, |_, _| image::Rgba([noise(), noise(), noise(), noise()]));
+             let expected = image::imageops::resize(&img, to_w, to_h, image::imageops::FilterType::Triangle);
+             assert!(triangle(&img, to_w, to_h) == expected, "{w}×{h} to {to_w}×{to_h}");
++            // An opaque picture is the same made smaller before or after it gets its alpha.
++            let rgb = image::DynamicImage::ImageRgba8(img).into_rgb8();
++            let opaque = image::DynamicImage::ImageRgb8(rgb.clone()).into_rgba8();
++            let after = image::DynamicImage::ImageRgb8(triangle(&rgb, to_w, to_h)).into_rgba8();
++            assert!(after == triangle(&opaque, to_w, to_h), "opaque {w}×{h} to {to_w}×{to_h}");
+         }
+     }
+ }
