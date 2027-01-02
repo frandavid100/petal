@@ -3,7 +3,7 @@
 - Leaf es la referencia de diseño: antes de decidir algo de la interfaz, mira cómo lo resolvió.
 - Pocas opciones. Cada elemento tiene un solo menú: arriba se cambia el elegido y abajo se añade otro. Lo que no se puede usar se ve en gris. No repitas en un menú lo que ya hace otra herramienta.
 - El documento, el historial y la selección son del motor. La interfaz manda órdenes (`engine::run`) y se redibuja con lo que el motor dice.
-- Antes de escribir sobre un archivo abierto se comprueba qué perdería y, si algo se pierde, se avisa (`losses.rs`, `Window::save`). Un fallo a mitad no puede dañar el original: `files::replace`, no `replace_contents`.
+- Antes de escribir sobre un archivo abierto se comprueba qué perdería y, si algo se pierde, se avisa (`losses.rs`, `Window::save`). Un fallo a mitad no puede dañar el original: `posy_ui::disk`, no GIO.
 - La barra, los menús de elemento, la paleta, deshacer, el zoom, los diálogos de cerrar y guardar, el panel lateral y su búsqueda, los atajos, «Acerca de», la lectura de `es.po` y los iconos compartidos son de [posy-ui](https://github.com/frandavid100/posy-ui), anclado a una revisión en `Cargo.toml`. Lo que no encaje se arregla allí.
 - El motor no se toca salvo en `vendor/`; cada arreglo se anota en `patches/README.md` y se propone a sus autores (la propuesta la abre David).
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
@@ -21,7 +21,6 @@
 | Archivo | Qué hace |
 | --- | --- |
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
-| `steady.rs` | Evita los cierres de libadwaita al arrastrar pestañas |
 | `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara. Lo que Petal hace sin el motor (recorte, tamaño, pie, enlaces, vídeo, tablas, sombra) está en `own_edit`: añade ahí lo nuevo |
 | `workday.rs` | Prueba aparte: jornadas de trabajo con la app de verdad, que maneja `tools/workday.py`. Repetirla en cada beta y con la candidata, con el GTK del paquete |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |

@@ -1,0 +1,79 @@
+diff --git a/crates/engine/src/cmd/design/slide_setup.rs b/crates/engine/src/cmd/design/slide_setup.rs
+index 5621a5c14..a6e96e1a8 100644
+--- a/crates/engine/src/cmd/design/slide_setup.rs
++++ b/crates/engine/src/cmd/design/slide_setup.rs
+@@ -215,7 +215,8 @@ pub(super) fn header_footer(s: &mut Session, p: &Value) -> Result<Value> {
+                 let has = sl.shapes.iter().position(|x| x.ph_type() == Some(k));
+                 match (has, want(k)) {
+                     (Some(pos), false) => {
+-                        sl.shapes.remove(pos);
++                        let gone = sl.shapes.remove(pos).id;
++                        crate::cmd::slide::drop_animations(sl, gone);
+                     }
+                     (None, true) => {
+                         let lp = lay.as_ref().and_then(|l| l.shapes.iter().find(|x| x.ph_type() == Some(k)).cloned());
+diff --git a/crates/engine/src/cmd/slide.rs b/crates/engine/src/cmd/slide.rs
+index e185234d3..a4c9f86aa 100644
+--- a/crates/engine/src/cmd/slide.rs
++++ b/crates/engine/src/cmd/slide.rs
+@@ -521,6 +521,15 @@ fn hide(s: &mut Session, p: &Value) -> Result<Value> {
+     })
+ }
+ 
++/// For a shape taken off `slide`. As on delete, its animations go with it, or the show would wait
++/// for a click that does nothing, and effects it triggered join the main sequence.
++pub(crate) fn drop_animations(slide: &mut deckcraft_model::Slide, shape: deckcraft_model::ShapeId) {
++    slide.animations.retain(|a| a.shape != shape);
++    for a in slide.animations.iter_mut().filter(|a| a.trigger == Some(shape)) {
++        a.trigger = None;
++    }
++}
++
+ /// Re-map a slide's placeholders onto a new layout (content kept, matched by type/index).
+ pub fn apply_layout(doc: &mut Presentation, index: usize, layout: LayoutId) -> Result<()> {
+     let lay_shapes: Vec<deckcraft_model::Shape> =
+@@ -578,6 +587,8 @@ pub fn apply_layout(doc: &mut Presentation, index: usize, layout: LayoutId) -> R
+                 o.xfrm = old_pos.iter().find(|(id, _)| *id == o.id).map(|(_, x)| *x);
+             }
+             out.push(o);
++        } else {
++            drop_animations(slide, o.id);
+         }
+     }
+     slide.shapes = out;
+diff --git a/crates/engine/src/tests.rs b/crates/engine/src/tests.rs
+index fb8997a0d..a0eae6335 100644
+--- a/crates/engine/src/tests.rs
++++ b/crates/engine/src/tests.rs
+@@ -2061,6 +2061,31 @@ fn layout_change_keeps_text() {
+     assert_eq!(v["layout"], "Two Content");
+ }
+ 
++/// What a new layout has no room for, and a footer that is turned off, go with their animations,
++/// and what a click on them started joins the main sequence.
++#[test]
++fn placeholders_taken_off_a_slide_leave_no_animations() {
++    for (command, params) in [("slide.layout", json!({"layout": "titleOnly"})), ("design.headerFooter", json!({"footer": false}))] {
++        let mut s = session();
++        s.execute("slide.new", &json!({"layout": "titleAndContent", "title": "T"})).unwrap();
++        s.execute("design.headerFooter", &json!({"footer": true, "footerText": "F"})).unwrap();
++        let at = s.doc().unwrap().selection.slide;
++        let ids: Vec<u32> = s.doc().unwrap().doc.slides[at].shapes.iter().map(|sh| sh.id.0).collect();
++        // Each shape's effect starts on a click on the next shape.
++        for (i, id) in ids.iter().enumerate() {
++            s.execute("animation.add", &json!({"effect": "fade", "ids": [id]})).unwrap();
++            s.execute("animation.timing", &json!({"index": i, "trigger": ids[(i + 1) % ids.len()]})).unwrap();
++        }
++        s.execute(command, &params).unwrap();
++        let slide = &s.doc().unwrap().doc.slides[at];
++        let there = |id| slide.shape(id).is_some();
++        assert_eq!(slide.shapes.len() + 1, ids.len(), "{command}");
++        assert_eq!(slide.animations.len(), slide.shapes.len(), "{command}");
++        assert!(slide.animations.iter().all(|a| there(a.shape) && a.trigger.is_none_or(there)), "{command}: {:?}", slide.animations);
++        assert!(slide.animations.iter().any(|a| a.trigger.is_none()), "{command}");
++    }
++}
++
+ #[test]
+ fn themes_and_slide_size() {
+     let mut s = session();

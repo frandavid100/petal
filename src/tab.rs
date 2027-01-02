@@ -338,7 +338,7 @@ impl Tab {
             let bar = adw::TabBar::new();
             bar.set_view(Some(&window.tabs));
             bar.set_autohide(true);
-            crate::steady::watch(&bar);
+            posy_ui::tabs::watch(&bar);
             bars.append(&bar);
             let toasts = adw::ToastOverlay::new();
             toasts.set_child(Some(&paned));
@@ -729,11 +729,7 @@ impl Tab {
     /// La pestaña se ha soltado en otra ventana.
     pub fn move_to(&self, window: &Rc<Window>) {
         self.window.replace(Rc::downgrade(window));
-        // Oculta, acaba sus animaciones: si no, la de otra que se cierra sigue con lo que aquí se
-        // libera, y la app se cierra (libadwaita 1.9).
-        self.bar.set_visible(false);
-        self.bar.set_view(Some(&window.tabs));
-        self.bar.set_visible(true);
+        posy_ui::tabs::change_view(&self.bar, &window.tabs);
     }
 
     /// Dice si la última copia de recuperación se ha podido escribir.
