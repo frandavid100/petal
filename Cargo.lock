@@ -2828,7 +2828,7 @@ dependencies = [
 [[package]]
 name = "posy-disk"
 version = "0.1.0"
-source = "git+https://github.com/frandavid100/posy-ui?rev=0a68002765c03a763d31b5b68c27d88666d0cf24#0a68002765c03a763d31b5b68c27d88666d0cf24"
+source = "git+https://github.com/frandavid100/posy-ui?rev=35b57c3f1b3c73fae1369024e7e5208618ab8398#35b57c3f1b3c73fae1369024e7e5208618ab8398"
 dependencies = [
  "libc",
  "windows-sys",
@@ -2837,7 +2837,7 @@ dependencies = [
 [[package]]
 name = "posy-ui"
 version = "0.1.0"
-source = "git+https://github.com/frandavid100/posy-ui?rev=0a68002765c03a763d31b5b68c27d88666d0cf24#0a68002765c03a763d31b5b68c27d88666d0cf24"
+source = "git+https://github.com/frandavid100/posy-ui?rev=35b57c3f1b3c73fae1369024e7e5208618ab8398#35b57c3f1b3c73fae1369024e7e5208618ab8398"
 dependencies = [
  "gtk4",
  "libadwaita",
