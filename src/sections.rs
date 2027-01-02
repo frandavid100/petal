@@ -261,28 +261,11 @@ pub fn can_add(uid: u64) -> bool {
 }
 
 /// El nombre de una sección encima de sus miniaturas. Al pulsarlo se abre su menú.
-pub fn heading(groups: &[Group], i: usize) -> gtk::MenuButton {
-    let label = gtk::Label::builder()
-        .label(&groups[i].name)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .xalign(0.0)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    content.append(&label);
-    content.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
-    let button = gtk::MenuButton::builder()
-        .child(&content)
-        .css_classes(["flat", "section-name"])
-        .halign(gtk::Align::Start)
-        .build();
-    button.update_property(&[gtk::accessible::Property::Label(&format!(
-        "{}: {}",
-        t!("Section"),
-        groups[i].name
-    ))]);
-    // El menú no se hace hasta que se abre.
+pub fn heading(groups: &[Group], i: usize, width: i32) -> posy_ui::SectionName {
+    let name = &groups[i].name;
     let last = i + 1 == groups.len();
-    button.set_create_popup_func(move |button| {
+    let spoken = format!("{}: {name}", t!("Section"));
+    posy_ui::SectionName::new(name, &spoken, width, move |_| {
         let item = |menu: &gio::Menu, label: &str, action: &str, on: bool| {
             let item = gio::MenuItem::new(Some(label), None);
             // Una acción que no existe sale en gris.
@@ -299,13 +282,8 @@ pub fn heading(groups: &[Group], i: usize) -> gtk::MenuButton {
         let end = gio::Menu::new();
         item(&end, t!("Remove Section"), "deck.section-remove", true);
         menu.append_section(None, &end);
-        button.set_menu_model(Some(&menu));
-        if let Some(popover) = button.popover() {
-            popover.set_halign(gtk::Align::Start);
-            popover.set_has_arrow(false);
-        }
-    });
-    button
+        menu
+    })
 }
 
 /// Lo que cambia al enseñarlas, para no rehacer los nombres en cada tecla.

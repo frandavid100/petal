@@ -278,6 +278,8 @@ impl Reviewer {
                 return self.restart();
             }
             Act::Go(ref id) | Act::Do(ref id, _) | Act::Reply(ref id, _) => id.clone(),
+            // Comentar y preguntar desde el panel: Petal no lo pide todavía, así que no llegan.
+            Act::Comment | Act::New(_) | Act::Ask | Act::Question(_) | Act::Open(_) => return,
         };
         // Sin prestar la lista: ir al sitio puede acabar cambiándola.
         let place = self.places.borrow_mut().remove(&id);

@@ -2827,14 +2827,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "posy-disk"
+version = "0.1.0"
+source = "git+https://github.com/frandavid100/posy-ui?rev=9b1f211a984b01d117a39d51534198048ececb5f#9b1f211a984b01d117a39d51534198048ececb5f"
+dependencies = [
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
 name = "posy-ui"
 version = "0.1.0"
-source = "git+https://github.com/frandavid100/posy-ui?rev=32a0adce827bdc5d7a1fe61aa94c3f06697ba36b#32a0adce827bdc5d7a1fe61aa94c3f06697ba36b"
+source = "git+https://github.com/frandavid100/posy-ui?rev=9b1f211a984b01d117a39d51534198048ececb5f#9b1f211a984b01d117a39d51534198048ececb5f"
 dependencies = [
  "gtk4",
  "libadwaita",
  "objc2",
  "objc2-foundation",
+ "posy-disk",
 ]
 
 [[package]]

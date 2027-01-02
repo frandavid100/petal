@@ -290,13 +290,27 @@ impl Sidebar {
             let (Some(this), index) = (this.upgrade(), row.index() as usize) else {
                 return;
             };
+            // Delante va el hueco del número de la diapositiva: así empieza donde la miniatura.
+            let number = this.rows.borrow().get(index).map(|r| r.number.clone());
             let mut header = None::<gtk::Box>;
             for (i, _) in groups.iter().enumerate().filter(|(_, g)| g.start == index) {
-                let heading = sections::heading(&groups, i);
-                this.accept(&heading, i);
+                let heading = sections::heading(&groups, i, WIDTH as i32);
+                this.accept(&heading.button, i);
+                let space = gtk::Label::builder()
+                    .width_chars(2)
+                    .css_classes(["caption", "numeric"])
+                    .build();
+                if let Some(number) = &number {
+                    let same = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+                    same.add_widget(&space);
+                    same.add_widget(number);
+                }
+                let line = gtk::Box::builder().css_classes(["section-line"]).build();
+                line.append(&space);
+                line.append(&heading.root);
                 header
                     .get_or_insert_with(|| gtk::Box::new(gtk::Orientation::Vertical, 0))
-                    .append(&heading);
+                    .append(&line);
             }
             row.set_header(header.as_ref());
         });
