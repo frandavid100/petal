@@ -107,6 +107,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `petal-tintas` (sin proponer: deckcraft 2403, abierta por otra persona, trata esas mismas fotos) | Las fotos preparadas para imprenta (JPEG con las cuatro tintas) salían con colores chillones: ahora siguen el perfil de color que traen, como en PowerPoint | deckcraft |
 | `fix/circle-gradient-focus` | Los fondos con un degradado circular que nace fuera de la diapositiva, como los de muchos temas de Office, salían oscuros por los bordes y claros en medio | deckcraft |
 | `fix/saturation-past-full` | Los colores de tema a los que se sube la saturación se quedaban en el tope y salían apagados y con otro tono: PowerPoint sigue, y corta cada canal | craft-libs |
+| `fix/wordart-effects` | Los títulos de WordArt con forma (ondulados, en arco, estirados) salían sin sombra, sin resplandor y con un solo color en vez del degradado | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
