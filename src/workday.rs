@@ -883,6 +883,8 @@ impl Day {
             }
         }
         let gone: Vec<_> = lines.iter().filter_map(|l| l["closed"].as_str()).collect();
+        // Lo que ya estaba en su archivo cuando se cortó, aunque no diera tiempo a apuntarlo.
+        let mut safe = vec![];
         for (path, (before, after)) in written {
             let file = PathBuf::from(path);
             // Cerrada después, o sin llegar a escribirse.
@@ -892,6 +894,9 @@ impl Day {
             match files::read(&file, None) {
                 Ok(loaded) => {
                     let now = json!(digest(&loaded.doc));
+                    if now == after {
+                        safe.push(now.clone());
+                    }
                     // Un .ppt no se toca: se guarda una copia.
                     if now != before && now != after {
                         self.wrong(
@@ -953,7 +958,7 @@ impl Day {
                 .rposition(|s| s.1.is_empty())
                 .map_or(0, |i| i + 1);
             let since = seen.get(since).map_or(end, |s| s.0);
-            if !last.is_empty() && end - since > RECOVERY {
+            if !last.is_empty() && !safe.contains(&json!(last)) && end - since > RECOVERY {
                 self.wrong(
                     "no hay copia que recuperar",
                     format!("{uid}: {} ms", end - since),
