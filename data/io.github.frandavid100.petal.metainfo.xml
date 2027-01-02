@@ -60,6 +60,8 @@
         <ul>
           <li>Fixes a crash when dragging a tab out of the window after moving it and closing others.</li>
           <li xml:lang="es">Corrige un cierre al sacar una pestaña de la ventana después de moverla y cerrar otras.</li>
+          <li>Recovery copies of protected presentations are always encrypted, and keep which file they belong to.</li>
+          <li xml:lang="es">Las copias de recuperación de las presentaciones protegidas van siempre cifradas y recuerdan de qué archivo son.</li>
           <li>The Mac pictures of an old .ppt are kept when saved as .pptx.</li>
           <li xml:lang="es">Las imágenes de Mac de un .ppt antiguo se conservan al guardarlo como .pptx.</li>
           <li>The fonts embedded in a presentation are only used in that presentation.</li>
