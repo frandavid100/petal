@@ -97,6 +97,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `perf/shrink-pictures` | Las fotos grandes se reducen por filas antes de dibujarlas: más deprisa y con los mismos píxeles | deckcraft |
 | `perf/read-slides-once` | Al abrir, cada diapositiva se lee y se copia una sola vez | deckcraft |
 | no se propone: los autores solo dan una de esas pasadas | Al abrir, las partes sin contenido alternativo no se recorren buscándolo | craft-libs |
+| por proponer | Al abrir, lo leído de cada diapositiva se suelta en cuanto se usa: la mayor ocupaba 507 MiB y ahora 330 | craft-libs |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.

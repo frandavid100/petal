@@ -8,9 +8,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Cursor, Read},
     path::Path,
+    sync::Arc,
 };
 
-use deckcraft_engine::{cmd::file, compare};
+use deckcraft_engine::{cmd::file, compare, model::Presentation};
 use gtk::gio;
 use quick_xml::events::{BytesStart, Event};
 
@@ -129,12 +130,18 @@ fn link(element: &BytesStart, targets: &Targets) -> Option<Vec<u8>> {
 
 type Parts = BTreeMap<Part, usize>;
 
-/// Lo que se perdería al guardar encima de `path`, para enseñarlo. Tarda como abrirlo dos veces.
-pub async fn lost(path: &Path, password: Option<Password>) -> Vec<String> {
+/// Lo que se perdería al guardar encima de `path`, para enseñarlo. Tarda como abrirlo dos veces, o
+/// una si se da en `read` lo que acaba de leerse de él.
+pub async fn lost(
+    path: &Path,
+    password: Option<Password>,
+    read: Option<Arc<Presentation>>,
+) -> Vec<String> {
     let path = path.to_path_buf();
     let password = password.map(|p| (*p).clone());
     let lost =
-        gio::spawn_blocking(move || compare(&path, password.as_ref().map(|p| p.as_str()))).await;
+        gio::spawn_blocking(move || compare(&path, password.as_ref().map(|p| p.as_str()), read))
+            .await;
     // Si no se ha podido saber, se avisa igualmente.
     let lost = lost.ok().flatten().unwrap_or(vec![Part::Details]);
     lost.into_iter().map(|part| part.text().into()).collect()
@@ -145,7 +152,11 @@ pub fn reason() -> &'static str {
     t!("Petal leaves out or changes these parts of the presentation when saving it.")
 }
 
-fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
+fn compare(
+    path: &Path,
+    password: Option<&str>,
+    read: Option<Arc<Presentation>>,
+) -> Option<Vec<Part>> {
     let Ok(bytes) = std::fs::read(path) else {
         // Ya no hay archivo que estropear.
         return Some(vec![]);
@@ -156,7 +167,11 @@ fn compare(path: &Path, password: Option<&str>) -> Option<Vec<Part>> {
     let same_format = old.is_none();
     let before = old.or_else(|| count(&bytes))?;
     let name = path.to_string_lossy();
-    let read = file::loaded_file(&name, &bytes).ok()?.doc;
+    let read = match read {
+        Some(read) => read,
+        None => Arc::new(file::loaded_file(&name, &bytes).ok()?.doc),
+    };
+    drop(bytes);
     let saved = file::save_bytes(&read, "pptx").ok()?;
     let after = count(&saved)?;
     let left = |part: &Part| after.get(part).copied().unwrap_or(0);
@@ -379,7 +394,10 @@ mod tests {
         let list = std::fs::read_to_string(std::env::var("PETAL_OLD").unwrap()).unwrap();
         for path in list.lines() {
             let found = old::count(&std::fs::read(path).unwrap());
-            println!("{path}\t{found:?}\t{:?}", compare(Path::new(path), None));
+            println!(
+                "{path}\t{found:?}\t{:?}",
+                compare(Path::new(path), None, None)
+            );
         }
     }
 

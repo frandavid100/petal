@@ -46,7 +46,7 @@ impl OpenFile {
     fn show(self, tab: &Rc<Tab>) {
         tab.unlock(self.password);
         tab.watch.follow(Some((&self.path, self.stamp)));
-        tab.set_original(Some(self.path));
+        tab.set_original_just_read(self.path);
         if self.opened.lost > 0 {
             tab.toast(t!("Some slides couldn’t be read and are missing."));
         } else if self.opened.damaged {

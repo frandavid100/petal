@@ -556,7 +556,7 @@ fn import_report_with_chart_points(
 
     read_presentation_settings(&mut imp, &mut p, &pres_part, pres_el);
     let layout_by_part = read_masters(&mut imp, &mut p, &master_paths, &docs);
-    let file_slide_ids = read_slides(&mut imp, &mut p, &pres_part, &docs, &slide_ids, &layout_by_part);
+    let file_slide_ids = read_slides(&mut imp, &mut p, &pres_part, docs, &slide_ids, &layout_by_part);
     read_sections(&mut p, &pres_part, pres_el, &file_slide_ids);
     p.tags = tags(&mut imp, &pres_part, pres_el);
     read_custom_shows(&mut p, &imp, &pres_part, pres_el);
@@ -734,7 +734,7 @@ fn read_slides(
     imp: &mut Imp,
     p: &mut Presentation,
     pres_part: &Part,
-    docs: &HashMap<String, Doc>,
+    mut docs: HashMap<String, Doc>,
     slide_ids: &[(u32, String, SlideId)],
     layout_by_part: &HashMap<String, LayoutId>,
 ) -> HashMap<u32, SlideId> {
@@ -745,7 +745,8 @@ fn read_slides(
     // copied) once per slide that names it.
     let mut owned_parts: HashSet<String> = HashSet::new();
     for (file_id, path, id) in slide_ids {
-        let Some(doc) = docs.get(&craft_opc::normalize(path)) else { continue };
+        // Each goes once it is read: together they take more memory than the presentation.
+        let Some(doc) = &docs.remove(&craft_opc::normalize(path)) else { continue };
         let part = Part::new(pkg, path, doc);
         let layout =
             part.rels.first("slideLayout").and_then(|r| layout_by_part.get(&craft_opc::normalize(&r.target)).copied()).unwrap_or(fallback_layout);
