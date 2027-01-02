@@ -1,0 +1,316 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index b4ddffd7b..f453c125f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2641,10 +2641,12 @@ dependencies = [
+  "image",
+  "kurbo",
+  "log",
++ "moxcms",
+  "png 0.18.1",
+  "skrifa 0.47.0",
+  "vello_common",
+  "vello_cpu",
++ "zune-jpeg",
+ ]
+ 
+ [[package]]
+diff --git a/Cargo.toml b/Cargo.toml
+index 41c5e5542..c92bfea78 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -68,6 +68,8 @@ vello_cpu = "0.2"
+ vello_common = { version = "0.2", default-features = false }
+ png = "0.18"
+ image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }
++moxcms = "0.8"
++zune-jpeg = "0.5"
+ # Base64 for command payloads (engine); base64_compat keeps the legacy lenient decoder. Same rev as craft-deckcraft-format.
+ craft-mime = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "=0.1.0" }
+ # craft-media, craft-audio and craft-video share types and stay on one rev.
+diff --git a/crates/render/Cargo.toml b/crates/render/Cargo.toml
+index 05b6c2814..ac062df14 100644
+--- a/crates/render/Cargo.toml
++++ b/crates/render/Cargo.toml
+@@ -20,6 +20,8 @@ vello_cpu = { workspace = true }
+ vello_common = { workspace = true }
+ image = { workspace = true }
+ png = { workspace = true }
++moxcms = { workspace = true }
++zune-jpeg = { workspace = true }
+ log = { workspace = true }
+ kurbo = { workspace = true }
+ skrifa = { workspace = true }
+diff --git a/crates/render/src/images.rs b/crates/render/src/images.rs
+index 6d0c3bdaf..df57f18bd 100644
+--- a/crates/render/src/images.rs
++++ b/crates/render/src/images.rs
+@@ -1,6 +1,7 @@
+ //! Decoded pictures shared by every render on this process, keyed by the media bytes' address and
+ //! the requested size level and adjustments, so each picture is decoded once per size.
+ 
++mod inks;
+ mod salvage;
+ 
+ use std::collections::{HashMap, VecDeque};
+@@ -230,6 +231,9 @@ fn decode_raster(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
+     {
+         return None;
+     }
++    if let Some(img) = inks::decode(bytes, max) {
++        return Some(img);
++    }
+     let Ok(img) = image::load_from_memory(bytes) else { return salvage::decode(bytes, max) };
+     if !fits(img.width(), img.height(), max) {
+         return None;
+diff --git a/crates/render/src/images/inks.rs b/crates/render/src/images/inks.rs
+new file mode 100644
+index 000000000..d765547ae
+--- /dev/null
++++ b/crates/render/src/images/inks.rs
+@@ -0,0 +1,245 @@
++//! JPEG pictures prepared for printing, which hold the amounts of the four inks (cyan, magenta,
++//! yellow and black) instead of red, green and blue.
++//!
++//! Inks are not the complement of the screen's colours: printed cyan is a good deal duller than
++//! the brightest cyan of a screen. So their colours come from the profile of the press that the
++//! file carries, as PowerPoint does, and from a model of usual offset printing when it has none.
++
++use moxcms::{ColorProfile, DataColorSpace, Layout, RenderingIntent, TransformOptions};
++use zune_jpeg::zune_core::bytestream::ZCursor;
++use zune_jpeg::zune_core::colorspace::ColorSpace;
++use zune_jpeg::zune_core::options::DecoderOptions;
++
++/// Decode a JPEG of four inks, unless it takes more than `max` bytes. `None` for any other picture.
++pub(super) fn decode(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
++    if !bytes.starts_with(&[0xFF, 0xD8]) {
++        return None;
++    }
++    // The size is checked below, against `max`.
++    let options = DecoderOptions::default().set_strict_mode(false).set_max_width(usize::MAX).set_max_height(usize::MAX);
++    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
++    decoder.decode_headers().ok()?;
++    let space = decoder.input_colorspace().filter(|s| matches!(s, ColorSpace::CMYK | ColorSpace::YCCK))?;
++    let (w, h) = decoder.dimensions().and_then(|(w, h)| Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?)))?;
++    if !super::fits(w, h, max) {
++        return None;
++    }
++    let profile = decoder.icc_profile();
++    // As stored, without turning them into red, green and blue.
++    decoder.set_options(options.jpeg_set_out_colorspace(space));
++    let mut data = decoder.decode().ok()?;
++    if space == ColorSpace::YCCK {
++        separate(&mut data);
++    }
++    // Stored as the light each ink lets through.
++    data.iter_mut().for_each(|v| *v = 255 - *v);
++    if !profile.is_some_and(|icc| through_profile(&mut data, w as usize, &icc)) {
++        through_offset(&mut data);
++    }
++    image::RgbaImage::from_raw(w, h, data)
++}
++
++/// Cyan, magenta and yellow, stored as the luma and chroma of their complements.
++fn separate(data: &mut [u8]) {
++    for px in data.as_chunks_mut::<4>().0 {
++        let [y, cb, cr] = [0, 1, 2].map(|i| f32::from(px[i]));
++        let (cb, cr) = (cb - 128.0, cr - 128.0);
++        let rgb = [y + 1.402 * cr, y - 0.344_136 * cb - 0.714_136 * cr, y + 1.772 * cb];
++        for (to, v) in px.iter_mut().zip(rgb) {
++            *to = 255 - v.round() as u8;
++        }
++    }
++}
++
++/// Turn inks into straight RGBA with the profile `icc`; `false`, with `data` as it was, when it is
++/// damaged or is not for four inks.
++fn through_profile(data: &mut [u8], width: usize, icc: &[u8]) -> bool {
++    let options = TransformOptions { rendering_intent: RenderingIntent::Perceptual, ..Default::default() };
++    let transform = ColorProfile::new_from_slice(icc)
++        .ok()
++        .filter(|p| p.color_space == DataColorSpace::Cmyk)
++        .and_then(|p| p.create_transform_8bit(Layout::Rgba, &ColorProfile::new_srgb(), Layout::Rgba, options).ok());
++    let Some(transform) = transform else { return false };
++    // It writes to another place, so a strip of rows at a time.
++    let mut inks = vec![0; width * 4 * 16];
++    for strip in data.chunks_mut(inks.len()) {
++        let inks = &mut inks[..strip.len()];
++        inks.copy_from_slice(strip);
++        if transform.transform(inks, strip).is_err() {
++            // Only for strips of the wrong length, so it happens on the first or never.
++            strip.copy_from_slice(inks);
++            return false;
++        }
++    }
++    true
++}
++
++/// How much each ink spreads on the paper: the share of it that it covers is the amount to this.
++const SPREAD: [f32; 4] = [1.11, 0.91, 1.14, 1.16];
++
++/// The colours of the paper and of full inks over it, one over another: the index has bit 8 for
++/// cyan, 4 for magenta, 2 for yellow and 1 for black. Measured from how PowerPoint shows pictures
++/// without a profile, and filled in from offset printing on coated paper.
++const PRINTED: [[f32; 3]; 16] = [
++    [255.0, 255.0, 255.0],
++    [24.0, 22.0, 23.0],
++    [255.0, 240.0, 18.0],
++    [46.0, 49.0, 27.0],
++    [222.0, 44.0, 130.0],
++    [54.0, 25.0, 36.0],
++    [224.0, 51.0, 40.0],
++    [39.0, 19.0, 8.0],
++    [0.0, 158.0, 214.0],
++    [9.0, 34.0, 34.0],
++    [0.0, 154.0, 77.0],
++    [0.0, 32.0, 22.0],
++    [69.0, 43.0, 106.0],
++    [16.0, 13.0, 24.0],
++    [53.0, 56.0, 56.0],
++    [25.0, 25.0, 20.0],
++];
++
++/// Turn inks into straight RGBA as offset printing does: each colour of [`PRINTED`] counts for the
++/// share of the paper where those inks fall together.
++fn through_offset(data: &mut [u8]) {
++    let cover = SPREAD.map(|spread| std::array::from_fn::<f32, 256, _>(|v| (v as f32 / 255.0).powf(spread)));
++    let (mut last, mut colour) = ([0; 4], [255; 4]);
++    for px in data.as_chunks_mut::<4>().0 {
++        // Runs of one colour are common in pictures for print.
++        if *px != last {
++            last = *px;
++            let [c, m, y, k] = [0, 1, 2, 3].map(|i| cover[i][usize::from(px[i])]);
++            let mut rgb = [0.0; 3];
++            for (i, printed) in PRINTED.iter().enumerate() {
++                let share = [(8, c), (4, m), (2, y), (1, k)].iter().map(|(bit, v)| if i & bit != 0 { *v } else { 1.0 - v }).product::<f32>();
++                rgb.iter_mut().zip(printed).for_each(|(to, v)| *to += share * v);
++            }
++            let [r, g, b] = rgb.map(|v| v.round() as u8);
++            colour = [r, g, b, 255];
++        }
++        *px = colour;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::{MAX_RGBA, decode};
++    use moxcms::{ColorProfile, DataColorSpace};
++
++    /// A JPEG of 8 × 8 pixels, all with the amounts `inks`, carrying the profile `icc`; `ycck`
++    /// stores the first three as luma and chroma.
++    fn jpeg(inks: [u8; 4], ycck: bool, icc: Option<&[u8]>) -> Vec<u8> {
++        let mut stored = inks.map(|v| 255 - v);
++        if ycck {
++            let [r, g, b] = [0, 1, 2].map(|i| f32::from(inks[i]));
++            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
++            let ycc = [luma, 128.0 + (b - luma) / 1.772, 128.0 + (r - luma) / 1.402];
++            stored = [ycc[0].round() as u8, ycc[1].round() as u8, ycc[2].round() as u8, stored[3]];
++        }
++        let segment = |marker: u8, data: &[u8]| [&[0xFF, marker], &(data.len() as u16 + 2).to_be_bytes()[..], data].concat();
++        let mut f = vec![0xFF, 0xD8];
++        f.extend(segment(0xEE, &[b"Adobe\0d\0\0\0\0", &[if ycck { 2 } else { 0 }][..]].concat()));
++        if let Some(icc) = icc {
++            f.extend(segment(0xE2, &[b"ICC_PROFILE\0\x01\x01", icc].concat()));
++        }
++        f.extend(segment(0xDB, &[&[0][..], &[8; 64]].concat()));
++        let parts: Vec<u8> = (1..=4).flat_map(|id| [id, 0x11, 0]).collect();
++        f.extend(segment(0xC0, &[&[8, 0, 8, 0, 8, 4][..], &parts].concat()));
++        // Twelve codes of four bits for the first coefficient's length, and one for "no others".
++        f.extend(segment(0xC4, &[&[0, 0, 0, 0, 12][..], &[0; 12], &(0..12).collect::<Vec<u8>>()].concat()));
++        f.extend(segment(0xC4, &[&[0x10, 1][..], &[0; 15], &[0]].concat()));
++        f.extend(segment(0xDA, &[4, 1, 0, 2, 0, 3, 0, 4, 0, 0, 63, 0]));
++        let mut bits = String::new();
++        for v in stored {
++            let v = i32::from(v) - 128;
++            let len = (32 - v.unsigned_abs().leading_zeros()) as usize;
++            bits += &format!("{len:04b}");
++            if len > 0 {
++                bits += &format!("{:0len$b}", if v < 0 { v + (1 << len) - 1 } else { v });
++            }
++            bits.push('0');
++        }
++        while !bits.len().is_multiple_of(8) {
++            bits.push('1');
++        }
++        for byte in bits.as_bytes().chunks(8) {
++            let byte = byte.iter().fold(0, |n, b| n << 1 | (b - b'0'));
++            f.push(byte);
++            if byte == 0xFF {
++                f.push(0);
++            }
++        }
++        f.extend([0xFF, 0xD9]);
++        f
++    }
++
++    /// A profile for a press whose cyan ink comes out red, and the others do not show.
++    fn odd_press() -> Vec<u8> {
++        let mut table = b"mft1\0\0\0\0\x04\x03\x02\0".to_vec();
++        for v in [1i32, 0, 0, 0, 1, 0, 0, 0, 1] {
++            table.extend((v << 16).to_be_bytes());
++        }
++        let ramp: Vec<u8> = (0..=255).collect();
++        table.extend(ramp.repeat(4));
++        // Lab: paper white without cyan, and a strong red with it.
++        table.extend([[255, 128, 128].repeat(8), [136, 208, 195].repeat(8)].concat());
++        table.extend(ramp.repeat(3));
++        let mut f = vec![0; 128];
++        f[..4].copy_from_slice(&(144 + table.len() as u32).to_be_bytes());
++        f[8] = 2;
++        f[12..24].copy_from_slice(b"prtrCMYKLab ");
++        f[36..40].copy_from_slice(b"acsp");
++        for (at, v) in [(68, 0xF6D6u32), (72, 0x10000), (76, 0xD32D)] {
++            f[at..at + 4].copy_from_slice(&v.to_be_bytes());
++        }
++        f.extend(1u32.to_be_bytes());
++        f.extend(b"A2B0");
++        f.extend([144u32, table.len() as u32].map(u32::to_be_bytes).concat());
++        f.extend(table);
++        assert_eq!(ColorProfile::new_from_slice(&f).expect("a profile").color_space, DataColorSpace::Cmyk);
++        f
++    }
++
++    fn shown(jpeg: &[u8]) -> [i32; 3] {
++        let px = decode(jpeg).expect("decodes").get_pixel(4, 4).0;
++        assert_eq!(px[3], 255);
++        [0, 1, 2].map(|i| i32::from(px[i]))
++    }
++
++    #[test]
++    fn inks_look_printed() {
++        for ycck in [false, true] {
++            assert!(shown(&jpeg([0; 4], ycck, None)).iter().all(|v| *v > 250), "paper");
++            let [r, g, b] = shown(&jpeg([255, 0, 0, 0], ycck, None));
++            assert!(r < g && g < b && b < 235, "cyan is duller than the screen's: {r} {g} {b}");
++            let [r, g, b] = shown(&jpeg([0, 255, 0, 0], ycck, None));
++            assert!(g < b && b < r, "magenta: {r} {g} {b}");
++            let [r, g, b] = shown(&jpeg([0, 0, 255, 0], ycck, None));
++            assert!(b < 64 && g > 192 && r > 192, "yellow: {r} {g} {b}");
++            assert!(shown(&jpeg([0, 0, 0, 255], ycck, None)).iter().all(|v| *v < 48), "black");
++        }
++    }
++
++    #[test]
++    fn inks_follow_the_profile_of_the_file() {
++        let icc = odd_press();
++        for ycck in [false, true] {
++            let [r, g, b] = shown(&jpeg([255, 0, 0, 0], ycck, Some(&icc)));
++            assert!(r > 200 && g < 80 && b < 80, "{r} {g} {b}");
++            assert!(shown(&jpeg([0, 255, 0, 0], ycck, Some(&icc))).iter().all(|v| *v > 240));
++        }
++        let plain = shown(&jpeg([255, 0, 0, 0], false, None));
++        for end in [0, 100, 200, icc.len() - 1] {
++            assert_eq!(shown(&jpeg([255, 0, 0, 0], false, Some(&icc[..end]))), plain, "a damaged profile, of {end} bytes");
++        }
++    }
++
++    #[test]
++    fn damaged_or_huge_ones_do_no_harm() {
++        let whole = jpeg([90, 20, 200, 10], true, Some(&odd_press()));
++        for n in 0..whole.len() {
++            decode(&whole[..n]);
++        }
++        assert!(super::decode(&whole, 8 * 8 * 4 - 1).is_none() && super::decode(&whole, MAX_RGBA).is_some());
++    }
++}
