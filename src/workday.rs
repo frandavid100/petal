@@ -965,7 +965,7 @@ impl Day {
 
 /// Lo que el programa tiene pedido, y lo que ocupa después de devolver lo que le sobra, en MiB.
 fn in_use() -> (usize, usize) {
-    #[cfg(target_env = "gnu")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let used = {
         /// La `struct mallinfo2` de glibc.
         #[repr(C)]
@@ -981,7 +981,7 @@ fn in_use() -> (usize, usize) {
         };
         (all[4] + all[7]) >> 20
     };
-    #[cfg(not(target_env = "gnu"))]
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     let used = 0;
     let pages = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
     let pages = pages
