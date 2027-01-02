@@ -191,6 +191,8 @@ fn application() -> adw::Application {
         posy_ui::access::show_spin_rows();
         theme::restore();
         recovery::start();
+        #[cfg(not(target_os = "linux"))]
+        gio::spawn_blocking(show::media::clean);
         updates::start(app);
         start::watch();
         let quit = gio::SimpleAction::new("quit", None);
