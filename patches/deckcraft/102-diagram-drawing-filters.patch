@@ -1,0 +1,68 @@
+diff --git a/crates/render/src/slide.rs b/crates/render/src/slide.rs
+index 82504b1c..2402a50e 100644
+--- a/crates/render/src/slide.rs
++++ b/crates/render/src/slide.rs
+@@ -17,24 +17,19 @@ pub fn panics_caught() -> u64 {
+ /// Does anything on this slide (or its layout/master graphics) use blur-based effects?
+ pub fn needs_filters(pres: &Presentation, slide: &Slide) -> bool {
+     let Some(rctx) = Ctx::for_slide(pres, slide).map(Ctx::to_show) else { return false };
+-    let mut any = false;
+-    let mut check = |shapes: &[Shape]| {
++    let uses = |s: &Shape| resolve::effects(&rctx, s).0.is_some_and(|e| !e.is_empty()) || text_has_effects(&rctx, s);
++    let check = |shapes: &[Shape]| {
++        let mut any = false;
+         deckcraft_model::walk(shapes, &mut |s, _| {
+-            if any {
+-                return;
+-            }
+-            let (e, _) = resolve::effects(&rctx, s);
+-            if e.is_some_and(|e| !e.is_empty()) || text_has_effects(&rctx, s) {
+-                any = true;
++            any = any || uses(s);
++            // What a diagram or a chart draws from is not among its children.
++            if let Some(d) = s.drawing.as_deref().filter(|_| !any) {
++                deckcraft_model::walk(std::slice::from_ref(d), &mut |s, _| any = any || uses(s));
+             }
+         });
++        any
+     };
+-    check(&slide.shapes);
+-    if let Some(l) = rctx.layout {
+-        check(&l.shapes);
+-    }
+-    check(&rctx.master.shapes);
+-    any
++    check(&slide.shapes) || rctx.layout.is_some_and(|l| check(&l.shapes)) || check(&rctx.master.shapes)
+ }
+ 
+ /// Does the shape's text, or that of its table's cells, have a shadow or glow (on a run, in its paragraph's `defRPr`, in its list
+diff --git a/crates/render/src/tests.rs b/crates/render/src/tests.rs
+index e3a0c88c..116f8999 100644
+--- a/crates/render/src/tests.rs
++++ b/crates/render/src/tests.rs
+@@ -1548,6 +1548,25 @@ fn a_table_cell_glow_needs_filters() {
+     assert_green_glow_drawn_with_threads(&deck);
+ }
+ 
++/// So do the shapes a diagram is drawn from.
++#[test]
++fn a_diagram_drawing_glow_needs_filters() {
++    let mut deck =
++        effect_text(|p| p.glow = Some(deckcraft_model::style::Glow { color: ColorRef::rgb(deckcraft_color::Rgba::rgb(0, 255, 0)), radius: 8.0 }));
++    let slide = std::sync::Arc::make_mut(&mut deck.slides[0]);
++    let sh = slide.shapes.iter_mut().find(|s| s.text.is_some()).unwrap();
++    let (drawn, xfrm) = (sh.clone(), sh.xfrm.unwrap());
++    let group = ShapeKind::Group { children: vec![drawn], child: xfrm };
++    *sh = Shape {
++        id: ShapeId(742),
++        xfrm: Some(xfrm),
++        kind: ShapeKind::Opaque { label: "SmartArt".into(), xml: String::new(), preview: None, parts: vec![] },
++        drawing: Some(Box::new(Shape { xfrm: Some(xfrm), kind: group, ..Default::default() })),
++        ..Default::default()
++    };
++    assert_green_glow_drawn_with_threads(&deck);
++}
++
+ /// Asserts that `deck`'s first slide needs filters and that, rendered with worker threads
+ /// requested, its text shows a green glow halo rather than a blank slide.
+ fn assert_green_glow_drawn_with_threads(deck: &Presentation) {
