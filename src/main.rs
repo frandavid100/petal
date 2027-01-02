@@ -6,8 +6,6 @@ mod canvas;
 mod chart;
 mod check;
 mod colors;
-#[cfg(unix)]
-mod disk;
 mod drawing;
 mod engine;
 mod files;
@@ -35,7 +33,6 @@ mod sessions;
 mod show;
 mod sidebar;
 mod start;
-mod steady;
 mod structure;
 mod tab;
 mod theme;
