@@ -94,7 +94,9 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/ppt-embedded` | Los objetos incrustados de un `.ppt` (hojas de cálculo, documentos) conservan sus datos, y no solo su imagen. | deckcraft |
 | `fix/ppt-fonts` | Las letras incrustadas en un `.ppt`, que se perdían al guardarlo como `.pptx` | deckcraft |
 | `fix/embedded-fonts-scope` | Las letras que trae una presentación solo valen para ella y se liberan al cerrarla; antes se quedaban para todas. Las que no permiten ir incrustadas no se usan para dibujar. | deckcraft |
-| no se propone hasta que decidan sobre `crates/ppt` (deckcraft 2399) | Las imágenes PICT de un `.ppt`, del Mac antiguo: no se dibujan, pero se conservan. Y el borde doble o de guiones de un objeto incrustado | deckcraft |
+| no se propone hasta que decidan sobre `crates/ppt` (deckcraft 2399) | Las imágenes PICT de un `.ppt`, del Mac antiguo, se conservan al guardar. Y el borde doble o de guiones de un objeto incrustado | deckcraft |
+| 87 (craft-libs) y 89 (deckcraft, espera a la 88) | Las imágenes PICT se dibujan, en `.ppt` y en `.pptx`, con los signos de sus fórmulas | deckcraft |
+| 88 | Los paréntesis, corchetes y llaves altos de las fórmulas guardadas como imagen WMF, EMF o PICT: salían como puntos | deckcraft |
 | espera a craft-libs 4280 y 2890 | Las animaciones de un `.ppt`, que se perdían enteras | deckcraft |
 | espera a la propuesta 65 y a craft-libs 4280 y 2890 | Los sonidos y los vídeos de un `.ppt`, que se quedaban en su imagen | deckcraft |
 | `perf/shrink-pictures` | Las fotos grandes se reducen por filas antes de dibujarlas: más deprisa y con los mismos píxeles | deckcraft |
@@ -102,6 +104,17 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | no se propone: los autores solo dan una de esas pasadas | Al abrir, las partes sin contenido alternativo no se recorren buscándolo | craft-libs |
 | `fix/shrunk-text-size` | El texto que se encoge para caber guardaba su tamaño redondeado hacia arriba: al volver a abrir podía saltar de línea en otro sitio | deckcraft |
 | `fix/layout-animations` | Al cambiar de diseño o quitar la fecha, el pie o el número, el hueco que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
+| `petal-dibujo` (sin proponer) | Las letras de Windows que no están instaladas (Verdana, Arial Black, Tahoma…) se dibujaban todas con la de Calibri, más estrecha: ahora, con una parecida y ocupando lo mismo | deckcraft |
+| `petal-tintas` (sin proponer: deckcraft 2403, abierta por otra persona, trata esas mismas fotos) | Las fotos preparadas para imprenta (JPEG con las cuatro tintas) salían con colores chillones: ahora siguen el perfil de color que traen, como en PowerPoint | deckcraft |
+| `fix/circle-gradient-focus` | Los fondos con un degradado circular que nace fuera de la diapositiva, como los de muchos temas de Office, salían oscuros por los bordes y claros en medio | deckcraft |
+| `fix/saturation-past-full` | Los colores de tema a los que se sube la saturación se quedaban en el tope y salían apagados y con otro tono: PowerPoint sigue, y corta cada canal | craft-libs |
+| `fix/wordart-effects` | Los títulos de WordArt con forma (ondulados, en arco, estirados) salían sin sombra, sin resplandor y con un solo color en vez del degradado | deckcraft |
+| `petal-sombras` (sin proponer: la parte de craft-libs ya está en su `main`, 87ba4358; la de deckcraft espera a que suban de revisión) | Un texto que dice que no lleva sombra tomaba la de su diseño, y al guardar se perdía ese «sin sombra» | los dos |
+| ya en `fix/ppt-tables` | Las tablas de un .ppt: un grupo con algo que una tabla no puede llevar sigue siendo un grupo | deckcraft |
+| ya en `fix/compare-pptx`, salvo el número de la imagen | Comparar: cambiar la imagen con la que se muestra un objeto incrustado es un cambio; el número que esa imagen recibe al guardar, no | deckcraft |
+| ya en `fix/text-shown-limit` | El límite del texto que se dibuja cuenta también las tablas, las sombras, los campos y el texto que se encoge | deckcraft |
+| ya en la propuesta de los campos (3447) | Un campo (fecha, número) se corta, se sustituye y se escribe a su lado entero, también con los métodos de entrada | deckcraft |
+| sin proponer todavía (rama `petal-beta10`) | Una diapositiva con una tabla o un SmartArt cuyo texto o dibujo lleva sombra o resplandor ya no sale en blanco al editarla. Y dos tabuladores seguidos cuentan siempre como dos | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
@@ -135,7 +148,6 @@ todos aceptados, borra `vendor` y sus `[patch]` y vuelve a apuntar a storytold/d
 - Los sonidos WAV incrustados a la manera antigua pasan a guardarse como los de ahora.
 - Los identificadores de creación de las páginas de notas y de las filas y columnas de las tablas. PowerPoint los vuelve a crear.
 - El nombre del sonido de una transición, y las miniaturas y los datos de impresora del archivo.
-- Las imágenes PICT de Mac de los .ppt, que no se ven.
 
 Con las 5.359 presentaciones .pptx de prueba, `src/losses.rs` solo encuentra pérdidas en 13: macros,
 firmas y archivos hechos a propósito para probar otros programas. Las 2.103 .ppt se abren y se guardan.

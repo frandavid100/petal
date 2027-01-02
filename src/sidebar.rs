@@ -82,6 +82,13 @@ impl Sidebar {
                         _ => glib::Propagation::Proceed,
                     };
                 }
+                let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+                if key == gdk::Key::Menu || (key == gdk::Key::F10 && shift) {
+                    if let Some(row) = this.list.selected_row() {
+                        open_menu(&row, row.width() / 2, row.height() / 2);
+                    }
+                    return glib::Propagation::Stop;
+                }
                 let command = match key {
                     gdk::Key::Delete | gdk::Key::BackSpace => "slide.delete",
                     gdk::Key::Return | gdk::Key::KP_Enter => "slide.new",
@@ -236,7 +243,8 @@ impl Sidebar {
             if !placed.replace(true) {
                 return glib::ControlFlow::Continue;
             }
-            let Some(row) = row.upgrade() else {
+            // Con el panel tapado esto espera, y mientras tanto puede haberse elegido otra.
+            let Some(row) = row.upgrade().filter(|row| row.is_selected()) else {
                 return glib::ControlFlow::Break;
             };
             // La lista está dentro del panel, que es quien la desplaza, debajo de su selector.
@@ -409,16 +417,7 @@ impl Sidebar {
             row,
             move |_, _, x, y| {
                 this.list.select_row(Some(&row));
-                let menu = gtk::PopoverMenu::from_model(Some(&slide_menu()));
-                menu.set_parent(&row);
-                menu.set_has_arrow(false);
-                menu.set_halign(gtk::Align::Start);
-                menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-                menu.connect_closed(|menu| {
-                    let menu = menu.clone();
-                    glib::idle_add_local_once(move || menu.unparent());
-                });
-                menu.popup();
+                open_menu(&row, x as i32, y as i32);
             }
         ));
         row.add_controller(click);
@@ -434,6 +433,19 @@ impl Sidebar {
     }
 }
 
+fn open_menu(row: &gtk::ListBoxRow, x: i32, y: i32) {
+    let menu = gtk::PopoverMenu::from_model(Some(&slide_menu()));
+    menu.set_parent(row);
+    menu.set_has_arrow(false);
+    menu.set_halign(gtk::Align::Start);
+    menu.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+    menu.connect_closed(|menu| {
+        let menu = menu.clone();
+        glib::idle_add_local_once(move || menu.unparent());
+    });
+    menu.popup();
+}
+
 fn slide_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let main = gio::Menu::new();
@@ -447,6 +459,27 @@ fn slide_menu() -> gio::Menu {
     menu
 }
 
+/// Una copia para las miniaturas, con los textos de muestra en el idioma de la app.
+fn translated(doc: &Arc<Presentation>, master: usize) -> Arc<Presentation> {
+    let mut copy = Presentation::clone(doc);
+    let Some(master) = copy.masters.get_mut(master) else {
+        return doc.clone();
+    };
+    let master = Arc::make_mut(master);
+    let layouts = master.layouts.iter_mut().flat_map(|l| &mut l.shapes);
+    for shape in master.shapes.iter_mut().chain(layouts) {
+        let paragraphs = shape.text.iter_mut().flat_map(|t| &mut t.paragraphs);
+        for paragraph in paragraphs {
+            if let [run] = paragraph.runs.as_mut_slice()
+                && let Some(text) = crate::sample(&run.text)
+            {
+                run.text = text.to_string();
+            }
+        }
+    }
+    Arc::new(copy)
+}
+
 /// Rejilla con los diseños de la presentación. `pick` recibe el nombre del elegido.
 pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
     let flow = gtk::FlowBox::new();
@@ -454,6 +487,12 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
     flow.set_min_children_per_line(2);
     flow.set_max_children_per_line(2);
     flow.set_homogeneous(true);
+    // Con las flechas se elige la casilla, no el botón que lleva dentro.
+    flow.connect_child_activated(|_, cell| {
+        if let Some(button) = cell.child().and_downcast::<gtk::Button>() {
+            button.emit_clicked();
+        }
+    });
     let Some((doc, current)) = engine::read(uid, |d| {
         (
             d.doc.clone(),
@@ -467,6 +506,7 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
         .iter()
         .position(|m| current.is_some_and(|id| m.layout(id).is_some()))
         .unwrap_or(0);
+    let doc = translated(&doc, master);
     let ratio = doc.slide_size.height / doc.slide_size.width.max(1.0);
     for (i, layout) in doc
         .masters
@@ -486,6 +526,9 @@ pub fn layouts(uid: u64, pick: Rc<dyn Fn(&str)>) -> gtk::Widget {
         label.add_css_class("caption");
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.set_max_width_chars(16);
+        label.set_wrap(true);
+        label.set_lines(2);
+        label.set_justify(gtk::Justification::Center);
         let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
         content.append(&picture);
         content.append(&label);

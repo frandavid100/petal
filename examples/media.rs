@@ -16,7 +16,9 @@ fn main() -> ExitCode {
         let path = std::path::absolute(&path).expect("no existe el archivo");
         let kind = path.extension().unwrap_or_default().to_string_lossy();
         let sound = ["mp3", "m4a", "wav", "wma", "ogg"].contains(&kind.as_ref());
-        let stream = stream::Stream::open(&path, !sound);
+        // Como los que van dentro de una presentación.
+        let data = std::fs::read(&path).unwrap();
+        let stream = stream::Stream::open(stream::Origin::Memory(data.into()), !sound);
         let mut playing = false;
         for _ in 0..200 {
             let Some(stream) = &stream else { break };

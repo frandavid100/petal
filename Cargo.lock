@@ -835,7 +835,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-anim"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "deckcraft-geom",
  "deckcraft-model",
@@ -845,7 +845,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-color"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft-drawingml",
 ]
@@ -853,7 +853,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-engine"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "chrono",
  "craft-metafile",
@@ -882,7 +882,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-fonts"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft",
  "epaint_default_fonts",
@@ -896,7 +896,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-format"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft-deckcraft-format",
  "craft-rtf",
@@ -906,7 +906,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-geom"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft-drawingml",
  "kurbo",
@@ -916,7 +916,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-media"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft-audio",
  "craft-media",
@@ -930,7 +930,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-model"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft-drawingml",
  "deckcraft-color",
@@ -944,7 +944,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-pdf"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft-pdf",
  "deckcraft-fonts",
@@ -961,7 +961,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-ppt"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "chrono",
  "craft-codepage",
@@ -976,7 +976,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-pptx"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft-audio",
  "craft-cfb",
@@ -993,7 +993,7 @@ dependencies = [
 [[package]]
 name = "deckcraft-render"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "craft-metafile",
  "deckcraft-anim",
@@ -1005,16 +1005,18 @@ dependencies = [
  "image",
  "kurbo",
  "log",
+ "moxcms",
  "png",
  "skrifa 0.47.0",
  "vello_common",
  "vello_cpu",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "deckcraft-text"
 version = "0.20.0"
-source = "git+https://github.com/frandavid100/deckcraft?rev=672cff65b6a1f554025685721b5966c72633ff1d#672cff65b6a1f554025685721b5966c72633ff1d"
+source = "git+https://github.com/frandavid100/deckcraft?rev=eda05cc120b74bb160d7125ee2487ee00d0b66c9#eda05cc120b74bb160d7125ee2487ee00d0b66c9"
 dependencies = [
  "chrono",
  "craft",
@@ -2750,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "petal"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.10"
 dependencies = [
  "async-channel",
  "craft-cfb",
@@ -2828,7 +2830,7 @@ dependencies = [
 [[package]]
 name = "posy-disk"
 version = "0.1.0"
-source = "git+https://github.com/frandavid100/posy-ui?rev=0a68002765c03a763d31b5b68c27d88666d0cf24#0a68002765c03a763d31b5b68c27d88666d0cf24"
+source = "git+https://github.com/frandavid100/posy-ui?rev=a982661275e4883decabb7c945c8f6142679018d#a982661275e4883decabb7c945c8f6142679018d"
 dependencies = [
  "libc",
  "windows-sys",
@@ -2837,7 +2839,7 @@ dependencies = [
 [[package]]
 name = "posy-ui"
 version = "0.1.0"
-source = "git+https://github.com/frandavid100/posy-ui?rev=0a68002765c03a763d31b5b68c27d88666d0cf24#0a68002765c03a763d31b5b68c27d88666d0cf24"
+source = "git+https://github.com/frandavid100/posy-ui?rev=a982661275e4883decabb7c945c8f6142679018d#a982661275e4883decabb7c945c8f6142679018d"
 dependencies = [
  "gtk4",
  "libadwaita",

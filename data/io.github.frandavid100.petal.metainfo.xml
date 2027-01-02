@@ -55,6 +55,40 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.10" date="2027-01-03" type="development">
+      <description>
+        <ul>
+          <li>Photos prepared for printing (CMYK), circular gradient backgrounds and very saturated theme colors look like in PowerPoint.</li>
+          <li xml:lang="es">Las fotos preparadas para imprenta (CMYK), los fondos con degradado circular y los colores de tema muy saturados se ven como en PowerPoint.</li>
+          <li>WordArt titles with a shape show their shadow, glow and gradient.</li>
+          <li xml:lang="es">Los títulos de WordArt con forma muestran su sombra, su resplandor y su degradado.</li>
+          <li>A text set to have no shadow no longer takes the one in its layout, and keeps that setting when saved.</li>
+          <li xml:lang="es">Un texto sin sombra ya no toma la de su diseño, y lo conserva al guardar.</li>
+          <li>Slides whose table text or diagram has a shadow no longer turn blank when you edit them.</li>
+          <li xml:lang="es">Las diapositivas con sombras en un diagrama o en el texto de una tabla ya no se quedan en blanco al editarlas.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.0-beta.9" date="2027-01-02" type="development">
+      <description>
+        <ul>
+          <li>Presentations with Windows fonts that you do not have, such as Verdana or Impact, look much more like in PowerPoint.</li>
+          <li xml:lang="es">Las presentaciones con letras de Windows que no están en tu equipo, como Verdana o Impact, se ven mucho más como en PowerPoint.</li>
+          <li>The old Mac pictures (PICT) of a presentation are drawn, instead of a crossed box.</li>
+          <li xml:lang="es">Las imágenes antiguas de Mac (PICT) de una presentación se ven, en vez de un recuadro con un aspa.</li>
+          <li>The tall brackets of formulas saved as a picture are drawn whole, instead of as dots.</li>
+          <li xml:lang="es">Los paréntesis altos de las fórmulas guardadas como imagen salen enteros, en vez de como puntos.</li>
+          <li>Nothing is cut off in narrow windows or with large text, and slides have a border in high contrast.</li>
+          <li xml:lang="es">Nada se corta en ventanas estrechas ni con texto grande, y las diapositivas tienen borde en alto contraste.</li>
+          <li>The menu of a slide opens from the keyboard, and theme names are translated.</li>
+          <li xml:lang="es">El menú de una diapositiva se abre con el teclado, y los nombres de los temas salen en español.</li>
+          <li>Videos and sounds play without leaving a copy on the disk, which matters in protected presentations.</li>
+          <li xml:lang="es">Los vídeos y los sonidos se reproducen sin dejar una copia en el disco, algo importante en las presentaciones protegidas.</li>
+          <li>On Windows and Mac, screen readers can read what is inside the window.</li>
+          <li xml:lang="es">En Windows y Mac, los lectores de pantalla leen ya lo que hay dentro de la ventana.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-beta.8" date="2027-01-02" type="development">
       <description>
         <ul>

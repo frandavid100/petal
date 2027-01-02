@@ -753,6 +753,11 @@ impl Tab {
             old.dismiss();
         }
         self.toasts.add_toast(toast);
+        // En una ventana estrecha, el aviso largo ocupa dos líneas en vez de cortarse.
+        if let Some(label) = label_with(self.toasts.upcast_ref(), text) {
+            label.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            label.set_wrap(true);
+        }
     }
 
     /// El motor contesta en inglés y con detalles suyos: van a la salida de errores.
@@ -1366,4 +1371,30 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Rc<OnceCell<Zoom>>, gio
         .popover(&popover)
         .build();
     (button, zoom, show)
+}
+
+/// El texto de un aviso recién puesto: la biblioteca no deja ajustarlo de otra forma.
+fn label_with(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    let mut child = root.last_child();
+    while let Some(widget) = child {
+        if widget.type_().name() == "AdwToastWidget" {
+            return find_label(&widget, text);
+        }
+        child = widget.prev_sibling();
+    }
+    None
+}
+
+fn find_label(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    if let Some(label) = root.downcast_ref::<gtk::Label>() {
+        return (label.text() == text).then(|| label.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(label) = find_label(&widget, text) {
+            return Some(label);
+        }
+        child = widget.next_sibling();
+    }
+    None
 }
