@@ -93,7 +93,9 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/ppt-embedded` | Los objetos incrustados de un `.ppt` (hojas de cálculo, documentos) conservan sus datos, y no solo su imagen. | deckcraft |
 | `fix/ppt-fonts` | Las letras incrustadas en un `.ppt`, que se perdían al guardarlo como `.pptx` | deckcraft |
 | `fix/embedded-fonts-scope` | Las letras que trae una presentación solo valen para ella y se liberan al cerrarla; antes se quedaban para todas. Las que no permiten ir incrustadas no se usan para dibujar. | deckcraft |
-| no se propone hasta que decidan sobre `crates/ppt` (deckcraft 2399) | Las imágenes PICT de un `.ppt`, del Mac antiguo: no se dibujan, pero se conservan. Y el borde doble o de guiones de un objeto incrustado | deckcraft |
+| no se propone hasta que decidan sobre `crates/ppt` (deckcraft 2399) | Las imágenes PICT de un `.ppt`, del Mac antiguo, se conservan al guardar. Y el borde doble o de guiones de un objeto incrustado | deckcraft |
+| 87 (craft-libs) y 89 (deckcraft, espera a la 88) | Las imágenes PICT se dibujan, en `.ppt` y en `.pptx`, con los signos de sus fórmulas | deckcraft |
+| 88 | Los paréntesis, corchetes y llaves altos de las fórmulas guardadas como imagen WMF, EMF o PICT: salían como puntos | deckcraft |
 | espera a craft-libs 4280 y 2890 | Las animaciones de un `.ppt`, que se perdían enteras | deckcraft |
 | espera a la propuesta 65 y a craft-libs 4280 y 2890 | Los sonidos y los vídeos de un `.ppt`, que se quedaban en su imagen | deckcraft |
 | `perf/shrink-pictures` | Las fotos grandes se reducen por filas antes de dibujarlas: más deprisa y con los mismos píxeles | deckcraft |
@@ -134,7 +136,6 @@ todos aceptados, borra `vendor` y sus `[patch]` y vuelve a apuntar a storytold/d
 - Los sonidos WAV incrustados a la manera antigua pasan a guardarse como los de ahora.
 - Los identificadores de creación de las páginas de notas y de las filas y columnas de las tablas. PowerPoint los vuelve a crear.
 - El nombre del sonido de una transición, y las miniaturas y los datos de impresora del archivo.
-- Las imágenes PICT de Mac de los .ppt, que no se ven.
 
 Con las 5.359 presentaciones .pptx de prueba, `src/losses.rs` solo encuentra pérdidas en 13: macros,
 firmas y archivos hechos a propósito para probar otros programas. Las 2.103 .ppt se abren y se guardan.
