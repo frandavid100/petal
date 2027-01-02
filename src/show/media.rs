@@ -22,7 +22,7 @@ use super::stream::{Origin, Stream};
 /// Lo que se espera a un vídeo o sonido que no avanza antes de seguir sin él, en segundos.
 const STALLED: f64 = 5.0;
 
-/// Borra lo que dejó un cierre a la fuerza de la beta 7 o anteriores, que en Windows y Mac ponían cada
+/// Borra lo que dejó un cierre a la fuerza de la beta 8 o anteriores, que en Windows y Mac ponían cada
 /// vídeo en un archivo. Lee el disco.
 #[cfg(not(target_os = "linux"))]
 pub fn clean() {

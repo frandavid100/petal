@@ -25,7 +25,7 @@ pub enum Origin {
     Memory(Arc<Vec<u8>>),
 }
 
-/// Lo más que se entrega de una vez.
+/// Lo que se entrega de una vez si no pide una cantidad.
 const CHUNK: usize = 1 << 20;
 
 /// Da `data` a GStreamer según lo pide, desde el punto que pida.
@@ -47,7 +47,13 @@ fn serve(source: &AppSrc, data: Arc<Vec<u8>>) {
         AppSrcCallbacks::builder()
             .need_data(move |source, wanted| {
                 let start = at.load(Relaxed);
-                let end = size.min(start + (wanted as usize).clamp(4096, CHUNK));
+                // Ni más ni menos de lo que pide: si falta algo, lo da por cortado. `u32::MAX` es
+                // que le da igual.
+                let wanted = match wanted {
+                    0 | u32::MAX => CHUNK,
+                    wanted => wanted as usize,
+                };
+                let end = size.min(start.saturating_add(wanted));
                 if start >= end {
                     let _ = source.end_of_stream();
                     return;
