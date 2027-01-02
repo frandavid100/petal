@@ -1,0 +1,48 @@
+diff --git a/crates/text/src/breaking.rs b/crates/text/src/breaking.rs
+index 3d5d885f..636d16f2 100644
+--- a/crates/text/src/breaking.rs
++++ b/crates/text/src/breaking.rs
+@@ -379,7 +379,7 @@ pub(crate) fn tab_advance(x: f64, stops: &[Tab], default_tab: f64, seg: (f64, f6
+         && x < h - 0.5
+     {
+         let d = if default_tab > 1.0 { default_tab } else { 72.0 };
+-        let default_next = ((x / d).floor() + 1.0) * d;
++        let default_next = next_default(x, d);
+         let explicit_wins = match explicit {
+             Some(s) => effective_pos(s) <= h + 0.5,
+             None => h >= default_next - 0.5,
+@@ -398,14 +398,32 @@ pub(crate) fn tab_advance(x: f64, stops: &[Tab], default_tab: f64, seg: (f64, f6
+         };
+     }
+     let d = if default_tab > 1.0 { default_tab } else { 72.0 };
+-    let next = ((x / d).floor() + 1.0) * d;
+-    (next - x).max(1.0)
++    (next_default(x, d) - x).max(1.0)
++}
++
++/// The default stop after `x`. Text a tab has just taken to a stop is at it, even when adding up
++/// the widths leaves it a hair short: the next tab goes on to the following one.
++fn next_default(x: f64, d: f64) -> f64 {
++    (((x + 0.01) / d).floor() + 1.0) * d
+ }
+ 
+ #[cfg(test)]
+ mod tab_tests {
+     use super::*;
+ 
++    #[test]
++    fn a_tab_right_after_a_tab_reaches_the_following_default_stop() {
++        // 1008062.5 EMU, and what a file keeps of it.
++        for d in [79.375, 1_008_063.0 / 12700.0, 72.0, 36.1] {
++            for start in 1..2000 {
++                let x = f64::from(start) * 0.37;
++                let first = x + tab_advance(x, &[], d, (0.0, 0.0, 0.0), None, f64::INFINITY);
++                let second = tab_advance(first, &[], d, (0.0, 0.0, 0.0), None, f64::INFINITY);
++                assert!((second - d).abs() < 0.02 || first - x == 1.0, "{d} {x}: {second}");
++            }
++        }
++    }
++
+     #[test]
+     fn a_nan_position_takes_the_finite_default_stop() {
+         let stops = [Tab { pos: 100.0, align: TabAlign::Left }];

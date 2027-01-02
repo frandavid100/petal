@@ -113,6 +113,7 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | ya en `fix/compare-pptx`, salvo el número de la imagen | Comparar: cambiar la imagen con la que se muestra un objeto incrustado es un cambio; el número que esa imagen recibe al guardar, no | deckcraft |
 | ya en `fix/text-shown-limit` | El límite del texto que se dibuja cuenta también las tablas, las sombras, los campos y el texto que se encoge | deckcraft |
 | ya en la propuesta de los campos (3447) | Un campo (fecha, número) se corta, se sustituye y se escribe a su lado entero, también con los métodos de entrada | deckcraft |
+| sin proponer todavía (rama `petal-beta10`) | Una diapositiva con una tabla o un SmartArt cuyo texto o dibujo lleva sombra o resplandor ya no sale en blanco al editarla. Y dos tabuladores seguidos cuentan siempre como dos | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
