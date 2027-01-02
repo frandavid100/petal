@@ -64,6 +64,8 @@
           <li xml:lang="es">Los títulos de WordArt con forma muestran su sombra, su resplandor y su degradado.</li>
           <li>A text set to have no shadow no longer takes the one in its layout, and keeps that setting when saved.</li>
           <li xml:lang="es">Un texto sin sombra ya no toma la de su diseño, y lo conserva al guardar.</li>
+          <li>Slides whose table text or diagram has a shadow no longer turn blank when you edit them.</li>
+          <li xml:lang="es">Las diapositivas con sombras en un diagrama o en el texto de una tabla ya no se quedan en blanco al editarlas.</li>
         </ul>
       </description>
     </release>
