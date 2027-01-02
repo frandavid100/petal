@@ -97,8 +97,8 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     let params = json!({"path": video.to_string_lossy()});
     engine::run(uid, "insert.video", params)?;
     // La segunda vez se escribe encima.
-    files::save(uid, path.clone(), None).await?;
-    files::save(uid, path.clone(), None).await?;
+    files::save(uid, path.clone(), None, None, None).await?;
+    files::save(uid, path.clone(), None, None, None).await?;
     window.open(vec![path.clone()]);
     glib::timeout_future(Duration::from_secs(5)).await;
     let tab = window.current().ok_or("no hay pestaña")?;
@@ -109,7 +109,7 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     tab.command("text.insert", json!({"text": MORE}));
     glib::timeout_future(Duration::from_secs(1)).await;
     let saving = tab.watch.saving();
-    files::save(uid, path.clone(), None).await?;
+    files::save(uid, path.clone(), None, None, None).await?;
     tab.watch.follow(Some((&path, Stamp::of(&path))));
     drop(saving);
     let again = files::open_copy(path.clone(), None)
@@ -118,7 +118,25 @@ async fn all(window: &Rc<Window>, folder: &Path, media: &[PathBuf]) -> Result<()
     let written = engine::run(again, "text.get", json!({"id": shape["id"]}))?;
     let written = written.to_string();
     ensure("editar", written.contains(MORE) && written.contains(TEXT));
+    // Guardar con otro nombre y, si el archivo es de solo lectura, no tocarlo.
+    let other = folder.join("Otra ñ.pptx");
+    files::save(again, other.clone(), None, None, None).await?;
     engine::close(again);
+    let read = || std::fs::read(&other).map_err(|e| e.to_string());
+    let before = read()?;
+    let kept = files::open_copy(other.clone(), None).await;
+    let kept = kept.map_err(|e| format!("{e:?}"))?;
+    let text = engine::run(kept, "text.get", json!({"id": shape["id"]}))?;
+    ensure("guardar como", text.to_string().contains(MORE));
+    let mut lock = other.metadata().map_err(|e| e.to_string())?.permissions();
+    let open = lock.clone();
+    lock.set_readonly(true);
+    std::fs::set_permissions(&other, lock).map_err(|e| e.to_string())?;
+    let refused = files::save(kept, other.clone(), None, None, None).await;
+    println!("solo lectura: {refused:?}");
+    ensure("solo lectura", refused.is_err() && read()? == before);
+    std::fs::set_permissions(&other, open).map_err(|e| e.to_string())?;
+    engine::close(kept);
     let doc = engine::read(uid, |d| d.doc.clone()).ok_or("cerrada")?;
     let pdf = folder.join("Exportación ñ.pdf");
     files::export_pdf(doc.clone(), pdf.clone()).await?;

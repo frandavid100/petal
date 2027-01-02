@@ -55,6 +55,62 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.8" date="2027-01-02" type="development">
+      <description>
+        <ul>
+          <li>Fixes a crash when dragging a tab out of the window after moving it and closing others.</li>
+          <li xml:lang="es">Corrige un cierre al sacar una pestaña de la ventana después de moverla y cerrar otras.</li>
+          <li>Recovery copies of protected presentations are always encrypted, and keep which file they belong to.</li>
+          <li xml:lang="es">Las copias de recuperación de las presentaciones protegidas van siempre cifradas y recuerdan de qué archivo son.</li>
+          <li>The Mac pictures of an old .ppt are kept when saved as .pptx.</li>
+          <li xml:lang="es">Las imágenes de Mac de un .ppt antiguo se conservan al guardarlo como .pptx.</li>
+          <li>The fonts embedded in a presentation are only used in that presentation.</li>
+          <li xml:lang="es">Las letras incrustadas en una presentación solo se usan en ella.</li>
+          <li>Text that shrinks to fit keeps its line breaks when reopened.</li>
+          <li xml:lang="es">El texto que se encoge para caber conserva sus saltos de línea al reabrirlo.</li>
+          <li>Exporting to PDF with every slide hidden says why it cannot be done.</li>
+          <li xml:lang="es">Al exportar a PDF con todas las diapositivas ocultas, dice por qué no se puede.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.0-beta.7" date="2027-01-01" type="development">
+      <description>
+        <ul>
+          <li>Saving no longer damages the original when the disk is full.</li>
+          <li xml:lang="es">Guardar ya no estropea el original cuando el disco está lleno.</li>
+          <li>Tells you when it cannot keep a recovery copy.</li>
+          <li xml:lang="es">Avisa cuando no puede guardar la copia de recuperación.</li>
+          <li>Old .ppt files keep much more when saved as .pptx: comments, transitions, animations, tables, connected lines, embedded objects, sounds, videos and fonts. Petal tells you what may still be lost.</li>
+          <li xml:lang="es">Los .ppt antiguos conservan mucho más al guardarse como .pptx: comentarios, transiciones, animaciones, tablas, líneas unidas, objetos incrustados, sonidos, vídeos y letras. Petal avisa de lo que aún puede perderse.</li>
+          <li>Alt+↑ and Alt+↓ move the selected slide in the panel.</li>
+          <li xml:lang="es">Alt+↑ y Alt+↓ mueven la diapositiva elegida en el panel.</li>
+          <li>Redo works every time right after Undo.</li>
+          <li xml:lang="es">Rehacer funciona siempre justo después de Deshacer.</li>
+          <li>Fixes a rare crash when loading an icon.</li>
+          <li xml:lang="es">Corrige un cierre poco frecuente al cargar un icono.</li>
+          <li>Uses less memory, and opens the slowest files sooner.</li>
+          <li xml:lang="es">Gasta menos memoria y abre antes los archivos más lentos.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.0-beta.6" date="2027-01-01" type="development">
+      <description>
+        <ul>
+          <li>Fixes several crashes when dragging tabs while another one opens or closes.</li>
+          <li xml:lang="es">Corrige varios cierres inesperados al arrastrar pestañas mientras se abre o se cierra otra.</li>
+          <li>Bold, italic, size, color and font chosen with nothing selected apply to what you type next.</li>
+          <li xml:lang="es">La negrita, la cursiva, el tamaño, el color y la letra elegidos sin seleccionar nada se aplican a lo que se escriba después.</li>
+          <li>An image, table or chart placed in an animated placeholder keeps its animation.</li>
+          <li xml:lang="es">Una imagen, una tabla o un gráfico que ocupa un hueco animado conserva su animación.</li>
+          <li>Turned shapes in a stretched diagram or group are no longer deformed.</li>
+          <li xml:lang="es">Las formas giradas dentro de un diagrama o un grupo estirado ya no se deforman.</li>
+          <li>Typing inside a slide number or a date no longer splits it, and deleting part of it removes it whole.</li>
+          <li xml:lang="es">Escribir dentro de un número de diapositiva o de una fecha ya no los parte, y al borrar una parte se quitan enteros.</li>
+          <li>Uses less memory.</li>
+          <li xml:lang="es">Gasta menos memoria.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0-beta.5" date="2027-01-01" type="development">
       <description>
         <ul>

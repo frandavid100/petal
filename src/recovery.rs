@@ -1,12 +1,16 @@
-//! Copias de recuperación. El motor les da forma y las borra al guardar o cerrar; aquí se decide
-//! cuándo se escriben, fuera del hilo de la interfaz.
+//! Copias de recuperación, con la forma que les da el motor pero escritas y borradas aquí. El motor
+//! no conoce la carpeta: tras un fallo suyo dejaría en ella, sin cifrar, también las protegidas.
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     fs::{File, TryLockError},
+    io::Write,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -14,6 +18,7 @@ use deckcraft_engine::{DocState, Session, cmd::file, model::Presentation, recove
 use gtk::{gio, glib};
 use posy_ui::Stamp;
 use serde_json::json;
+use zeroize::Zeroizing;
 
 use crate::{
     engine, files,
@@ -60,19 +65,38 @@ fn folder() -> PathBuf {
 }
 
 pub fn start() {
-    engine::session(|s| s.recovery_dir = Some(folder()));
-    clean_locks(&folder());
+    clean(&folder());
     glib::timeout_add_seconds_local(EVERY, || {
         save();
         glib::ControlFlow::Continue
     });
 }
 
-/// Borra los bloqueos de los Petal que ya no están en marcha.
-fn clean_locks(folder: &Path) {
-    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+/// Borra lo que dejaron los Petal que ya no están en marcha: sus bloqueos y las copias a medio
+/// escribir. Las copias enteras se quedan hasta que se recuperen o se descarten.
+fn clean(folder: &Path) {
+    let files = || std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let is = |path: &Path, end: &str| path.extension().is_some_and(|e| e == end);
+    let mut running = false;
+    for path in files().map(|f| f.path()).filter(|p| is(p, "lock")) {
+        if is_locked(&path) {
+            running = true;
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    if running {
+        return;
+    }
+    for file in files() {
         let path = file.path();
-        if path.extension().is_some_and(|e| e == "lock") && !is_locked(&path) {
+        let unfinished = is(&path, "tmp")
+            || file
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b".goutputstream-")
+            || is(&path, "json") && !path.with_extension("deckcraft").exists();
+        if unfinished {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -133,7 +157,11 @@ fn save() {
                 write(&folder(), uid, doc, path, password)
             })
             .await;
-            if !matches!(result, Ok(Ok(()))) {
+            let kept = matches!(result, Ok(Ok(())));
+            if let Some(tab) = tab.upgrade() {
+                tab.set_kept(kept);
+            }
+            if !kept {
                 eprintln!("petal: copia de recuperación: {result:?}");
                 WRITTEN.with_borrow_mut(|written| written.remove(&uid));
             }
@@ -154,6 +182,45 @@ fn save() {
     });
 }
 
+/// La copia que se deja antes de escribir dentro del propio archivo, aunque no haya cambios: si Petal
+/// se cierra a mitad, queda incompleto y la presentación solo está en la copia.
+#[derive(Clone)]
+pub struct Before {
+    uid: u64,
+    doc: Arc<Presentation>,
+    path: PathBuf,
+    password: Option<Zeroizing<String>>,
+    written: Arc<AtomicBool>,
+}
+
+impl Before {
+    pub fn new(uid: u64, doc: Arc<Presentation>, path: &Path, password: Option<Password>) -> Self {
+        Self {
+            uid,
+            doc,
+            path: path.into(),
+            password: password.map(|p| (*p).clone()),
+            written: Arc::default(),
+        }
+    }
+
+    /// Escribe la copia. En el hilo que guarda.
+    pub fn write(self) {
+        let password = self.password.as_ref().map(|p| p.as_str());
+        match write(&folder(), self.uid, self.doc, Some(self.path), password) {
+            Ok(()) => self.written.store(true, Ordering::Relaxed),
+            Err(error) => eprintln!("petal: copia de recuperación: {error}"),
+        }
+    }
+
+    /// Ya se ha guardado, o no se ha podido. En el hilo de la interfaz.
+    pub fn done(self) {
+        if self.written.load(Ordering::Relaxed) {
+            WRITTEN.with_borrow_mut(|written| written.insert(self.uid, self.doc));
+        }
+    }
+}
+
 fn write(
     folder: &Path,
     uid: u64,
@@ -165,43 +232,38 @@ fn write(
     if *closed {
         return Ok(());
     }
-    if password.is_some() {
-        return write_sealed(folder, uid, &doc, path, password);
-    }
-    // El motor escribe las copias de una sesión entera: se le da una solo con esta presentación.
-    let path = path.map(|p| p.to_string_lossy().into_owned());
-    let mut state = DocState::new(Presentation::default(), path, String::new());
-    state.uid = uid;
-    state.doc = doc;
-    let mut session = Session::new();
-    session.add_document(state);
-    recovery::save(&session, folder)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-/// Como las del motor, pero cifrada: nunca pasa por el disco sin cifrar.
-fn write_sealed(
-    folder: &Path,
-    uid: u64,
-    doc: &Presentation,
-    path: Option<PathBuf>,
-    password: Option<&str>,
-) -> Result<(), String> {
     // Sin presentaciones, solo prepara la carpeta y la marca como de este Petal.
     recovery::save(&Session::new(), folder).map_err(|e| e.to_string())?;
-    let bytes = file::save_bytes(doc, "deckcraft").map_err(|e| e.to_string())?;
+    let bytes = file::save_bytes(&doc, "deckcraft").map_err(|e| e.to_string())?;
     let bytes = passwords::seal(bytes, password)?;
     let saved = glib::DateTime::now_utc().map_or(0, |now| now.to_unix());
     let about = json!({"path": path, "saved": saved, "owner": recovery::instance_id()});
+    // Primero los datos: sin ellos, la copia no diría de qué archivo es.
     for (kind, bytes) in [
-        ("deckcraft", bytes),
         ("json", about.to_string().into_bytes()),
+        ("deckcraft", bytes),
     ] {
         let file = folder.join(format!("{uid}.{kind}"));
-        files::replace(&file, &bytes, gio::FileCreateFlags::PRIVATE).map_err(|e| e.to_string())?;
+        put(&file, &bytes).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Escribe un archivo que solo puede leer su dueño, de una vez, como los del motor.
+fn put(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".tmp");
+    let mut options = File::options();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&new)?;
+    let done = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    done.and_then(|()| std::fs::rename(&new, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&new);
+        })
 }
 
 /// Las copias que nadie tiene abiertas, de la más reciente a la más antigua. Lee el disco.
@@ -266,6 +328,8 @@ pub fn discard(uid: u64) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use super::*;
 
     #[test]
@@ -287,6 +351,37 @@ mod tests {
         std::fs::write(folder.join("7.json"), r#"{"saved": 5, "owner": 1}"#).unwrap();
         assert_eq!(list_in(&folder, &[]).len(), 1);
         assert!(list_in(&folder, &[7]).is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn only_whole_copies_stay() {
+        let folder = std::env::temp_dir().join(format!("petal-restos-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let whole = ["1.deckcraft", "1.json", "2.deckcraft"];
+        let rest = [
+            "1.deckcraft.tmp",
+            "3.json",
+            "4.json.tmp",
+            ".goutputstream-AB12",
+            "owner-5.lock",
+        ];
+        for name in whole.iter().chain(&rest) {
+            std::fs::write(folder.join(name), "{}").unwrap();
+        }
+        let names = || {
+            let files = std::fs::read_dir(&folder).unwrap();
+            let names = files.map(|f| f.unwrap().file_name().into_string().unwrap());
+            names.collect::<std::collections::BTreeSet<_>>()
+        };
+        // Con otro Petal en marcha, pueden ser suyos.
+        let other = File::create(folder.join("owner-6.lock")).unwrap();
+        other.try_lock().unwrap();
+        clean(&folder);
+        assert_eq!(names().len(), whole.len() + rest.len());
+        drop(other);
+        clean(&folder);
+        assert_eq!(names(), whole.map(String::from).into());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -338,5 +433,87 @@ mod tests {
         let back = read_in(&folder, 8, Some("clave")).unwrap();
         assert_eq!(back.slides.len(), doc.slides.len());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Lo que tiene un `.pptx`, parte por parte.
+    fn parts(bytes: Vec<u8>) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        (0..zip.len())
+            .map(|i| {
+                let mut part = zip.by_index(i).unwrap();
+                let mut bytes = vec![];
+                std::io::Read::read_to_end(&mut part, &mut bytes).unwrap();
+                (part.name().unwrap().to_string(), bytes)
+            })
+            .collect()
+    }
+
+    /// Lo recuperado se guarda igual que lo que había, con todas las presentaciones de la carpeta
+    /// `PETAL_COPIES`: `cargo test --release -- --ignored every_copy`.
+    #[test]
+    #[ignore = "necesita una carpeta con presentaciones"]
+    fn every_copy_is_what_was_open() {
+        let mut list = vec![PathBuf::from(std::env::var_os("PETAL_COPIES").unwrap())];
+        let mut files = vec![];
+        while let Some(path) = list.pop() {
+            if path.is_dir() {
+                list.extend(std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
+            } else if files::is_presentation(&path) {
+                files.push(path);
+            }
+        }
+        files.sort();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let (good, bad) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for worker in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+                let (files, next, good, bad) = (&files, &next, &good, &bad);
+                scope.spawn(move || {
+                    let name = format!("petal-todas-{}-{worker}", std::process::id());
+                    let folder = std::env::temp_dir().join(name);
+                    while let Some(path) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let loaded = match files::read(path, None) {
+                            Ok(loaded) => loaded,
+                            Err(error) => {
+                                println!("no se abre: {} {error:?}", path.display());
+                                continue;
+                            }
+                        };
+                        let mut session = Session::new();
+                        session.add_document(DocState::new(loaded.doc, None, String::new()));
+                        let shape = json!({"preset": "rect"});
+                        let _ = session.execute("shape.insert", &shape);
+                        let doc = session.active().unwrap().doc.clone();
+                        write(&folder, 7, doc.clone(), Some(path.clone()), None).unwrap();
+                        let back = read_in(&folder, 7, None).unwrap();
+                        let save =
+                            |doc: &Presentation| parts(file::save_bytes(doc, "pptx").unwrap());
+                        let (before, after) = (save(&doc), save(&back));
+                        let names = before
+                            .keys()
+                            .chain(after.keys().filter(|k| !before.contains_key(*k)));
+                        let other: Vec<_> =
+                            names.filter(|k| before.get(*k) != after.get(*k)).collect();
+                        if other.is_empty() {
+                            good.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            bad.fetch_add(1, Ordering::Relaxed);
+                            println!("{}: {other:?}", path.display());
+                            if let Some(out) = std::env::var_os("PETAL_COPIES_OUT") {
+                                let out = Path::new(&out).join(path.file_name().unwrap());
+                                std::fs::create_dir_all(&out).unwrap();
+                                for (kind, doc) in [("antes", &*doc), ("despues", &back)] {
+                                    let bytes = file::save_bytes(doc, "pptx").unwrap();
+                                    std::fs::write(out.join(kind), bytes).unwrap();
+                                }
+                            }
+                        }
+                    }
+                    let _ = std::fs::remove_dir_all(folder);
+                });
+            }
+        });
+        println!("iguales: {good:?}; distintas: {bad:?}; de {}", files.len());
+        assert_eq!(bad.into_inner(), 0);
     }
 }

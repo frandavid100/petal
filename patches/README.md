@@ -4,7 +4,7 @@ DeckCraft lee y escribe los PPTX con `craft-pptx`, una pieza de
 [craft-libs](https://github.com/storytold/craft-libs), que se apoya en `craft-drawingml`.
 `vendor/craft-pptx` y `vendor/craft-drawingml` son sus copias en la revisión `c7f3ca30` con los
 arreglos de esta tabla que van a craft-libs. Los que van a deckcraft
-están en la rama `petal` de [nuestra copia](https://github.com/frandavid100/deckcraft/tree/petal),
+están en la rama `petal-estable` de [nuestra copia](https://github.com/frandavid100/deckcraft/tree/petal-estable),
 que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` apunta a ella.
 
 | Rama de la propuesta | Qué arregla | Se propone a |
@@ -80,6 +80,27 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/pptx-diagram-data` | Los datos de un SmartArt con dibujo, que se escribían solo con el texto: formato, medidas puestas a mano y enlaces | craft-libs, y después deckcraft |
 | `fix/closed-pictures` | Las imágenes de una presentación cerrada se quedaban en memoria hasta cerrar la app | deckcraft |
 | `fix/ppt-notes` | Las notas de un .ppt cuya página lleva el número de diapositiva copiado: se leía el número en su lugar, y al guardar como .pptx se perdían | deckcraft |
+| `fix/typing-format` | La negrita, el tamaño, el color o la letra elegidos sin seleccionar nada, junto a una palabra: no hacían nada, y ahora son para lo que se escriba a continuación | deckcraft |
+| `fix/pptx-stretched-diagram` | Lo que un SmartArt lleva girado se deformaba al guardar si se había estirado | craft-libs |
+| `fix/ungroup-stretched` | Lo mismo al desagrupar un grupo estirado | deckcraft |
+| `fix/typing-in-field` | Un número de diapositiva o una fecha son una sola pieza: escribir dentro los partía, y borrar una parte dejaba el resto | deckcraft |
+| `fix/ppt-properties` | El título, el autor y las fechas de un .ppt, que no se leían: al guardar como .pptx se perdían | deckcraft |
+| `fix/ppt-comments` | Los comentarios de un .ppt: no se leían, y al guardar como .pptx se perdían | deckcraft |
+| `fix/ppt-transitions` | Las transiciones de un .ppt y el paso automático de sus diapositivas, que no se leían | deckcraft |
+| `fix/ppt-connectors` | Las líneas de un .ppt siguen unidas a sus formas; se guardaban sueltas | deckcraft |
+| `fix/ppt-shows` | Cómo se presenta un .ppt (en bucle, en un quiosco, sin tiempos, solo unas diapositivas) y sus selecciones | deckcraft |
+| `fix/ppt-tables` | Las tablas de un .ppt, que llegaban como un grupo de rectángulos y líneas | deckcraft |
+| `fix/ppt-embedded` | Los objetos incrustados de un `.ppt` (hojas de cálculo, documentos) conservan sus datos, y no solo su imagen. | deckcraft |
+| `fix/ppt-fonts` | Las letras incrustadas en un `.ppt`, que se perdían al guardarlo como `.pptx` | deckcraft |
+| `fix/embedded-fonts-scope` | Las letras que trae una presentación solo valen para ella y se liberan al cerrarla; antes se quedaban para todas. Las que no permiten ir incrustadas no se usan para dibujar. | deckcraft |
+| no se propone hasta que decidan sobre `crates/ppt` (deckcraft 2399) | Las imágenes PICT de un `.ppt`, del Mac antiguo: no se dibujan, pero se conservan. Y el borde doble o de guiones de un objeto incrustado | deckcraft |
+| espera a craft-libs 4280 y 2890 | Las animaciones de un `.ppt`, que se perdían enteras | deckcraft |
+| espera a la propuesta 65 y a craft-libs 4280 y 2890 | Los sonidos y los vídeos de un `.ppt`, que se quedaban en su imagen | deckcraft |
+| `perf/shrink-pictures` | Las fotos grandes se reducen por filas antes de dibujarlas: más deprisa y con los mismos píxeles | deckcraft |
+| `perf/read-slides-once` | Al abrir, cada diapositiva se lee y se copia una sola vez | deckcraft |
+| no se propone: los autores solo dan una de esas pasadas | Al abrir, las partes sin contenido alternativo no se recorren buscándolo | craft-libs |
+| `fix/shrunk-text-size` | El texto que se encoge para caber guardaba su tamaño redondeado hacia arriba: al volver a abrir podía saltar de línea en otro sitio | deckcraft |
+| `fix/layout-animations` | Al cambiar de diseño o quitar la fecha, el pie o el número, el hueco que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.

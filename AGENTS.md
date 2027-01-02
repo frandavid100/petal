@@ -3,12 +3,12 @@
 - Leaf es la referencia de diseño: antes de decidir algo de la interfaz, mira cómo lo resolvió.
 - Pocas opciones. Cada elemento tiene un solo menú: arriba se cambia el elegido y abajo se añade otro. Lo que no se puede usar se ve en gris. No repitas en un menú lo que ya hace otra herramienta.
 - El documento, el historial y la selección son del motor. La interfaz manda órdenes (`engine::run`) y se redibuja con lo que el motor dice.
-- Antes de escribir sobre un archivo abierto se comprueba qué perdería y, si algo se pierde, se avisa (`losses.rs`, `Window::save`). Un fallo a mitad no puede dañar el original: `files::replace`, no `replace_contents`.
+- Antes de escribir sobre un archivo abierto se comprueba qué perdería y, si algo se pierde, se avisa (`losses.rs`, `Window::save`). Un fallo a mitad no puede dañar el original: `posy_ui::disk`, no GIO.
 - La barra, los menús de elemento, la paleta, deshacer, el zoom, los diálogos de cerrar y guardar, el panel lateral y su búsqueda, los atajos, «Acerca de», la lectura de `es.po` y los iconos compartidos son de [posy-ui](https://github.com/frandavid100/posy-ui), anclado a una revisión en `Cargo.toml`. Lo que no encaje se arregla allí.
 - El motor no se toca salvo en `vendor/`; cada arreglo se anota en `patches/README.md` y se propone a sus autores (la propuesta la abre David).
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
 - Una sola sesión del motor para todas las pestañas (`engine.rs`). Dibujo fuera del hilo de la interfaz (`drawing.rs`).
-- `cargo run --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos; `--example play` da órdenes a un archivo y lo guarda.
+- `cargo run --features herramientas --example commands [filtro]` lista las órdenes del motor; `--example render` dibuja un archivo en PNG; `--example media` prueba si aquí se reproducen unos vídeos o sonidos; `--example play` da órdenes a un archivo y lo guarda. Todas menos `media` necesitan `--features herramientas`.
 - Para que alguien pruebe una compilación sin quitar la publicada, el artefacto `petal-prueba-*`: es el mismo ejecutable con el identificador acabado en `.Devel`, otro nombre y otro icono (`packaging/devel.py`).
 - Los gráficos se cambian sobre su XML y su Excel originales, tocando solo lo necesario (`src/chart/`). Las órdenes `chart.*` del motor los reescriben y pierden el formato: no las uses. Con archivos reales: `PETAL_CHARTS=<carpeta> cargo test charts_from_real -- --ignored`.
 - La versión está en `Cargo.toml` y en `data/*.metainfo.xml`; una prueba comprueba que coincidan. Se publica con `publish.yml`, a mano, sobre una compilación de `main` que haya pasado.
@@ -22,8 +22,10 @@
 | --- | --- |
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
 | `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara |
+| `workday.rs` | Prueba aparte: jornadas de trabajo con la app de verdad, que maneja `tools/workday.py`. Repetirla en cada beta y con la candidata, con el GTK del paquete |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
 | `losses.rs` | Qué perdería un archivo al guardar encima: lo compara con lo que se escribiría |
+| `losses/old.rs` | Lo que tiene un `.ppt`, leído sin el motor, para avisar también de lo que el motor no lee |
 | `recent.rs`, `theme.rs`, `preferences.rs` | Presentaciones recientes, tema claro u oscuro y lo que se recuerda |
 | `start.rs`, `recovery.rs` | Inicio: plantillas y copias de recuperación, que se guardan cada 30 segundos |
 | `structure.rs` | Estructura: secciones, títulos, tablas, imágenes y gráficos |
@@ -47,6 +49,7 @@
 | `platform.rs` | Lo que en Windows y en Mac va con el programa: idioma, tipos de letra, diccionarios y GStreamer |
 | `memory.rs` | Cuándo devuelve glibc la memoria: al abrir y en reposo, no mientras se trabaja |
 | `graphics.rs` | Sin tarjeta gráfica, dibujar sin cargar OpenGL, y el estilo que eso pide |
+| `icons.rs` | Conserva los iconos de la app: GTK se cierra a veces al volver a pedir uno que ya ha soltado. Uno nuevo se añade a `NAMES` |
 | `updates.rs` | Actualizar desde dentro en Mac, con Sparkle (pieza de posy-ui): órdenes y sección del menú. La lista de versiones la escribe `packaging/appcast.py` |
 | `check.rs` | `petal --check-package`: prueba un paquete abriendo, editando, guardando y reproduciendo |
 | `print.rs` | Imprimir con el diálogo del sistema |

@@ -1,0 +1,375 @@
+From ce84b134ffd0c04f9d6f7725130f930906c7501c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 17:06:45 +0000
+Subject: [PATCH] ppt: keep embedded objects
+
+An embedded worksheet, chart or document came in as its picture, so its data was
+gone once the presentation was saved as a .pptx. The object's storage is now kept
+beside its preview. Objects whose picture is cropped, recoloured, turned or
+linked stay pictures, as do linked objects and form controls.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ crates/ppt/src/convert.rs |  44 ++++++++++++++
+ crates/ppt/src/doc.rs     |  13 ++++-
+ crates/ppt/src/draw.rs    |   4 ++
+ crates/ppt/src/lib.rs     |   1 +
+ crates/ppt/src/ole.rs     | 120 ++++++++++++++++++++++++++++++++++++++
+ crates/ppt/src/tests.rs   |  47 +++++++++++++++
+ 6 files changed, 228 insertions(+), 1 deletion(-)
+ create mode 100644 crates/ppt/src/ole.rs
+
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index a93e5b4e..f05454a4 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -21,6 +21,7 @@ use deckcraft_model::{
+ use crate::doc::{self, Doc, Listed, rt};
+ use crate::draw::{self, Props, RawShape, prop};
+ use crate::geom;
++use crate::ole::{self, Object};
+ use crate::record::{MAX_DEPTH, Rec};
+ use crate::text::{self, Cf, FieldKind, Pf, StyleSheet, TextBlock, TextColor, ty};
+ 
+@@ -90,6 +91,11 @@ struct Ctx<'a> {
+     master_props: HashMap<(u32, u32), Props<'a>>,
+     /// The shapes of the drawing being converted, by the id they have in the file.
+     drawn: HashMap<u32, ShapeId>,
++    /// The objects of other programs by their id, and their storages already added.
++    objects: HashMap<u32, Object<'a>>,
++    stored: HashMap<u32, Option<MediaId>>,
++    /// Bytes the storages can still take.
++    room: usize,
+ }
+ 
+ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+@@ -113,6 +119,9 @@ pub fn convert<'a>(d: &Doc<'a>, pictures: &'a [u8]) -> Presentation {
+         slide_ids: HashMap::new(),
+         master_props: HashMap::new(),
+         drawn: HashMap::new(),
++        objects: d.objects.iter().map(|o| (o.id, o.clone())).collect(),
++        stored: HashMap::new(),
++        room: ole::MAX_OBJECTS,
+     };
+     let environment = d.document.child(rt::ENVIRONMENT);
+     if let Some(hf) = doc::headers_footers(&d.document) {
+@@ -625,6 +634,9 @@ impl<'a> Ctx<'a> {
+             // An empty placeholder draws nothing (its prompt shows only while editing).
+             s.text = Some(TextBody::default());
+         }
++        if let Some(id) = raw.object {
++            self.embed(&mut s, id);
++        }
+         // fGtext: the property is the shape's text, and not one it had once.
+         if let Some(text) = props
+             .string(prop::WORD_ART_TEXT)
+@@ -635,6 +647,38 @@ impl<'a> Ctx<'a> {
+         Some(s)
+     }
+ 
++    /// Puts the object `id` behind the picture that `s` is of it.
++    fn embed(&mut self, s: &mut Shape, id: u32) {
++        let (Some(at), Some(object)) = (&s.xfrm, self.objects.get(&id)) else { return };
++        let picture = match &s.kind {
++            ShapeKind::Picture { fill } => Some(fill),
++            ShapeKind::Shape if s.text.as_ref().is_none_or(TextBody::is_empty) => None,
++            _ => return,
++        };
++        // An object can't carry a link here, and one is easier to miss.
++        if s.click.is_some() || s.hover.is_some() {
++            return;
++        }
++        let Some(xml) = ole::frame(object, at, picture, s.fill.as_ref(), s.line.as_ref()) else { return };
++        let (preview, label) = (picture.map(|p| p.media), if object.program.is_empty() { "Object".into() } else { object.program.clone() });
++        let stored = match self.stored.get(&id) {
++            Some(stored) => *stored,
++            None => {
++                let bytes = object.storage.and_then(|r| ole::storage(&r, self.room));
++                self.room -= bytes.as_ref().map_or(0, Vec::len);
++                let stored = bytes.and_then(|b| self.p.add_media(&format!("oleObject{id}.bin"), ole::CONTENT_TYPE, b));
++                self.stored.insert(id, stored);
++                stored
++            }
++        };
++        let Some(stored) = stored else { return };
++        let mut parts = vec![(ole::OBJECT.into(), ole::relationship("oleObject"), stored)];
++        parts.extend(preview.map(|p| (ole::PICTURE.into(), ole::relationship("image"), p)));
++        s.kind = ShapeKind::Opaque { xml, preview, label, parts };
++        s.ph = None;
++        s.effects = None;
++    }
++
+     /// A picture's brightness, contrast, recolouring and transparent colour.
+     fn picture_adjust(&self, props: &Props, scope: &Scope) -> PictureAdjust {
+         // The contrast is a gain (1 leaves it alone); the brightness runs from -0.5 to 0.5.
+diff --git a/crates/ppt/src/doc.rs b/crates/ppt/src/doc.rs
+index 719de450..830de648 100644
+--- a/crates/ppt/src/doc.rs
++++ b/crates/ppt/src/doc.rs
+@@ -9,6 +9,7 @@ use chrono::NaiveDate;
+ use deckcraft_model::Comment;
+ 
+ use crate::PptError;
++use crate::ole::Object;
+ use crate::record::{Rec, Records};
+ 
+ pub mod rt {
+@@ -54,6 +55,10 @@ pub mod rt {
+     pub const HEADERS_FOOTERS_ATOM: u16 = 0x0FDA;
+     pub const SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
+     pub const EX_OBJ_LIST: u16 = 0x0409;
++    pub const EX_OBJ_REF_ATOM: u16 = 0x0BC1;
++    pub const EX_OLE_OBJ_ATOM: u16 = 0x0FC3;
++    pub const EX_OLE_EMBED: u16 = 0x0FCC;
++    pub const EX_OLE_OBJ_STG: u16 = 0x1011;
+     pub const EX_HYPERLINK_ATOM: u16 = 0x0FD3;
+     pub const EX_HYPERLINK: u16 = 0x0FD7;
+     pub const TEXT_INTERACTIVE_INFO: u16 = 0x0FDF;
+@@ -161,6 +166,8 @@ pub struct Doc<'a> {
+     pub masters: Vec<Listed<'a>>,
+     pub slides: Vec<Listed<'a>>,
+     pub notes: Vec<Listed<'a>>,
++    /// The objects of other programs.
++    pub objects: Vec<Object<'a>>,
+     /// Slides the slide list names but whose objects couldn't be found: what a damaged file lost.
+     pub lost: Vec<String>,
+ }
+@@ -248,7 +255,11 @@ pub fn read<'a>(current_user: &[u8], stream: &'a [u8]) -> Result<Doc<'a>, PptErr
+     if lookup_kind(&persist, stream, rt::CRYPT_SESSION) {
+         return Err(PptError::Encrypted);
+     }
+-    let mut doc = Doc { document, masters: vec![], slides: vec![], notes: vec![], lost: vec![] };
++    let mut objects = crate::ole::objects(&document);
++    for o in &mut objects {
++        o.storage = lookup(o.persist).filter(|r| r.kind == rt::EX_OLE_OBJ_STG);
++    }
++    let mut doc = Doc { document, masters: vec![], slides: vec![], notes: vec![], objects, lost: vec![] };
+     // Each object is listed once. PowerPoint never lists one twice, and a hostile file that lists a
+     // big drawing many times would otherwise have it converted again for every listing (shapes ×
+     // listings, from linear input).
+diff --git a/crates/ppt/src/draw.rs b/crates/ppt/src/draw.rs
+index e8163514..1c393de2 100644
+--- a/crates/ppt/src/draw.rs
++++ b/crates/ppt/src/draw.rs
+@@ -232,6 +232,8 @@ pub struct RawShape<'a> {
+     pub placeholder: Option<Placeholder>,
+     /// The records of the shape's text box (`OfficeArtClientTextbox`).
+     pub text: Option<Rec<'a>>,
++    /// The object of another program it shows, as the document lists them.
++    pub object: Option<u32>,
+     /// What clicking the shape, or pointing at it, does.
+     pub interactions: Vec<crate::doc::Interaction>,
+     /// The PowerPoint 2000 formatting of the text in its own text box.
+@@ -322,6 +324,7 @@ fn shape<'a>(sp: &Rec<'a>) -> RawShape<'a> {
+         is_group: false,
+         placeholder: None,
+         text: None,
++        object: None,
+         interactions: vec![],
+         numbering: vec![],
+     };
+@@ -373,6 +376,7 @@ fn shape<'a>(sp: &Rec<'a>) -> RawShape<'a> {
+                 if let Some(p) = r.child(rt::PLACEHOLDER_ATOM) {
+                     s.placeholder = Some(Placeholder { position: p.u32(0).unwrap_or(0), kind: p.u8(4).unwrap_or(0) });
+                 }
++                s.object = r.child(rt::EX_OBJ_REF_ATOM).and_then(|o| o.u32(0));
+                 s.interactions.extend(r.children_of(rt::INTERACTIVE_INFO).filter_map(|i| crate::doc::interaction(&i)));
+             }
+             rt::CLIENT_TEXTBOX => s.text = Some(r),
+diff --git a/crates/ppt/src/lib.rs b/crates/ppt/src/lib.rs
+index c62112a1..c6d07f7c 100644
+--- a/crates/ppt/src/lib.rs
++++ b/crates/ppt/src/lib.rs
+@@ -16,6 +16,7 @@ mod doc;
+ mod draw;
+ mod geom;
+ mod meta;
++mod ole;
+ mod record;
+ mod show;
+ mod table;
+diff --git a/crates/ppt/src/ole.rs b/crates/ppt/src/ole.rs
+new file mode 100644
+index 00000000..5cfbb2ba
+--- /dev/null
++++ b/crates/ppt/src/ole.rs
+@@ -0,0 +1,120 @@
++//! Objects of other programs (a sheet, an equation, a chart) kept in the presentation: the object
++//! itself goes along with the picture the slide shows of it.
++
++use deckcraft_model::style::{ColorBase, PictureFill};
++use deckcraft_model::{Fill, Line, Xfrm};
++
++use crate::cfb::u32_at;
++use crate::doc::{cstring, rt};
++use crate::record::Rec;
++
++/// Most bytes of all the objects of a file together, once expanded.
++pub const MAX_OBJECTS: usize = 256 << 20;
++
++const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
++pub const CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.oleObject";
++
++/// An embedded object (`ExOleEmbedContainer`).
++#[derive(Clone, Debug)]
++pub struct Object<'a> {
++    pub id: u32,
++    /// The object that holds its storage, as the edits' directories name it.
++    pub persist: u32,
++    /// The program it is of, as `Excel.Sheet.8`.
++    pub program: String,
++    pub icon: bool,
++    /// Its storage (`ExOleObjStg`), once found.
++    pub storage: Option<Rec<'a>>,
++}
++
++/// The embedded objects the document lists. Linked ones, and the controls of a form, are not
++/// among them.
++pub fn objects<'a>(document: &Rec<'a>) -> Vec<Object<'a>> {
++    let Some(list) = document.child(rt::EX_OBJ_LIST) else { return vec![] };
++    let object = |r: Rec<'a>| {
++        let atom = r.child(rt::EX_OLE_OBJ_ATOM)?;
++        let program = r.children_of(rt::CSTRING).find(|c| c.instance == 2).map(|c| cstring(c.data)).unwrap_or_default();
++        let plain = program.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
++        // DVASPECT_ICON.
++        let icon = atom.u32(0) == Some(4);
++        Some(Object { id: atom.u32(8)?, persist: atom.u32(16)?, program: if plain { program } else { String::new() }, icon, storage: None })
++    };
++    list.children_of(rt::EX_OLE_EMBED).filter_map(object).collect()
++}
++
++/// The bytes of a storage, if they are a compound file of at most `room` bytes.
++pub fn storage(r: &Rec, room: usize) -> Option<Vec<u8>> {
++    let bytes = if r.instance == 1 {
++        // Its size once expanded, then a zlib stream, in some files without its closing checksum.
++        let size = u32_at(r.data, 0)? as usize;
++        if size > room {
++            return None;
++        }
++        let out = miniz_oxide::inflate::decompress_to_vec_with_limit(r.data.get(6..)?, size).unwrap_or_else(|e| e.output);
++        (out.len() == size).then_some(out)?
++    } else {
++        (r.data.len() <= room).then(|| r.data.to_vec())?
++    };
++    crate::cfb::sniff(&bytes).then_some(bytes)
++}
++
++/// The relationships of [`frame`]: the object and its picture.
++pub const OBJECT: &str = "rId1";
++pub const PICTURE: &str = "rId2";
++
++pub fn relationship(kind: &str) -> String {
++    format!("{RELATIONSHIPS}/{kind}")
++}
++
++/// The `p:graphicFrame` of an object in a `.pptx`, or `None` if its picture (there may be none) has something that an
++/// object's can't have here: then it stays a picture, which looks as it should.
++pub fn frame(object: &Object, at: &Xfrm, picture: Option<&PictureFill>, fill: Option<&Fill>, line: Option<&Line>) -> Option<String> {
++    let plain = |p: &PictureFill| *p == PictureFill { media: p.media, ..Default::default() };
++    if !picture.is_none_or(plain) || at.rot != 0.0 || at.flip_h || at.flip_v {
++        return None;
++    }
++    let (behind, around) = (solid(fill)?, outline(line)?);
++    if picture.is_none() && (behind != NO_FILL || !around.contains(NO_FILL)) {
++        return None;
++    }
++    let emu = |v: f64| (v * 12700.0).round().clamp(-2.0e9, 2.0e9) as i64;
++    let (x, y, w, h) = (emu(at.x), emu(at.y), emu(at.w.max(0.0)), emu(at.h.max(0.0)));
++    let program = if object.program.is_empty() { String::new() } else { format!(r#" progId="{}""#, object.program) };
++    let icon = if object.icon { r#" showAsIcon="1""# } else { "" };
++    let name = &object.program;
++    let place = format!(r#"<a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/>"#);
++    let picture = picture.map(|_| {
++        format!(
++        r#"<p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{PICTURE}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm>{place}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{behind}{around}</p:spPr></p:pic>"#
++        )
++    });
++    // `spid` has the object saved with the stand-in that PowerPoint needs for a missing picture.
++    let (missing, picture) = if let Some(p) = picture { ("", p) } else { (r#" spid="""#, String::new()) };
++    let ole = format!(r#"<p:oleObj name="{name}"{missing}{icon} r:id="{OBJECT}" imgW="{w}" imgH="{h}"{program}><p:embed/>{picture}</p:oleObj>"#);
++    let main = "http://schemas.openxmlformats.org/presentationml/2006";
++    Some(format!(
++        r#"<p:graphicFrame xmlns:p="{main}/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="{RELATIONSHIPS}"><p:nvGraphicFramePr><p:cNvPr id="0" name=""/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm>{place}</p:xfrm><a:graphic><a:graphicData uri="{main}/ole">{ole}</a:graphicData></a:graphic></p:graphicFrame>"#
++    ))
++}
++
++const NO_FILL: &str = "<a:noFill/>";
++
++/// A fill of one colour, or none; `None` for any other.
++fn solid(fill: Option<&Fill>) -> Option<String> {
++    match fill {
++        None | Some(Fill::None) => Some(NO_FILL.into()),
++        Some(Fill::Solid { color }) => match color.base {
++            ColorBase::Rgb { rgb } if color.mods.is_empty() && rgb.a == 255 => {
++                Some(format!(r#"<a:solidFill><a:srgbClr val="{:02X}{:02X}{:02X}"/></a:solidFill>"#, rgb.r, rgb.g, rgb.b))
++            }
++            _ => None,
++        },
++        Some(_) => None,
++    }
++}
++
++fn outline(line: Option<&Line>) -> Option<String> {
++    let fill = solid(line.and_then(|l| l.fill.as_ref()))?;
++    let width = line.and_then(|l| l.width).unwrap_or(0.75);
++    Some(format!(r#"<a:ln w="{}">{fill}</a:ln>"#, (width * 12700.0).round().clamp(0.0, 20_116_800.0) as i64))
++}
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index 0726982f..e05e5f34 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1533,3 +1533,50 @@ fn tables_are_read() {
+         assert!(matches!(group(marked, parts).kind, ShapeKind::Group { .. }));
+     }
+ }
++
++/// A sheet or an equation goes along with the picture the slide shows of it.
++#[test]
++fn embedded_objects_are_kept() {
++    let object = crate::cfb::build(&[("Workbook", b"cells")]);
++    let packed = |bytes: &[u8]| {
++        // As PowerPoint writes it: the size, and a zlib stream that may lack its checksum.
++        let zipped = miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6);
++        [(bytes.len() as u32).to_le_bytes().to_vec(), zipped[..zipped.len() - 4].to_vec()].concat()
++    };
++    let with = |storage: Vec<u8>, more: &[(u16, u32)]| {
++        let mut shown = fopt(&[&[(prop::PIB, 1)], more].concat());
++        shown = container(
++            rt::SP_CONTAINER,
++            0,
++            &[fsp(75, 2050, 0xA00), shown, anchor(400, 500, 2000, 1200), container(rt::CLIENT_DATA, 0, &[atom(rt::EX_OBJ_REF_ATOM, 0, &le32(&[7]))])],
++        );
++        let listed = atom(rt::EX_OLE_OBJ_ATOM, 1, &le32(&[1, 0, 7, 0, 5, 0]));
++        let names = atom(rt::CSTRING, 2, &utf16("Excel.Sheet.8"));
++        let list = container(rt::EX_OBJ_LIST, 0, &[container(rt::EX_OLE_EMBED, 0, &[listed, names])]);
++        let slide = container(rt::SLIDE, 0, &[slide_atom(1, MASTER_ID, 0x7), drawing(None, &[shown])]);
++        // The fifth object of the test document is its storage here, and not a title master.
++        open_streams(streams_with_document(0xE391_C05F, 1, master(), slide, Some(storage), &[], &[list]))
++    };
++    let of = |p: &Presentation| match &p.slides[0].shapes[0].kind {
++        ShapeKind::Opaque { xml, preview, label, parts } => {
++            assert!(preview.is_some() && xml.contains("oleObj"));
++            let kept = p.media.iter().find(|m| m.id == parts[0].2).unwrap();
++            Some((label.clone(), kept.data.to_vec()))
++        }
++        ShapeKind::Picture { .. } => None,
++        other => panic!("{other:?}"),
++    };
++    let kept = Some(("Excel.Sheet.8".to_string(), object.clone()));
++    assert_eq!(of(&with(atom(rt::EX_OLE_OBJ_STG, 1, &packed(&object)), &[])), kept);
++    assert_eq!(of(&with(atom(rt::EX_OLE_OBJ_STG, 0, &object), &[])), kept);
++    // One that says it is bigger, or isn't an object, and one whose picture is cropped, stay a picture.
++    let mut wrong = packed(&object);
++    wrong[0] ^= 1;
++    for (storage, more) in [
++        (atom(rt::EX_OLE_OBJ_STG, 1, &wrong), &[][..]),
++        (atom(rt::EX_OLE_OBJ_STG, 0, b"other"), &[]),
++        (atom(rt::EX_OLE_OBJ_STG, 0, &object), &[(prop::CROP_LEFT, 0x4000)]),
++    ] {
++        assert_eq!(of(&with(storage, more)), None);
++    }
++}
+-- 
+2.43.0
+

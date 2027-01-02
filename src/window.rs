@@ -170,8 +170,9 @@ impl Window {
                         Some(tab) => this.confirm(tab).await,
                         None => true,
                     };
-                    tabs.close_page_finish(&page, ok);
-                    if ok && let Some(tab) = tab {
+                    if posy_ui::tabs::close(&tabs, &page, ok)
+                        && let Some(tab) = tab
+                    {
                         this.open.borrow_mut().retain(|t| !Rc::ptr_eq(t, &tab));
                         engine::close(tab.uid.get());
                     }
@@ -377,7 +378,10 @@ impl Window {
             }
         });
         add("close", |w, _| {
-            if let Some(page) = w.tabs.selected_page() {
+            // Mientras se arrastra fuera, libadwaita no admite que se cierre.
+            if let Some(page) = w.tabs.selected_page()
+                && !w.tabs.is_transferring_page()
+            {
                 w.tabs.close_page(&page);
             }
         });
@@ -643,6 +647,18 @@ impl Window {
             .flatten()
             .map(PathBuf::from)
             .filter(|path| files::is_writable(path));
+        // Un formato que Petal no escribe va a otro archivo: se dice qué no llegará a él.
+        let elsewhere = original.as_ref().filter(|path| !files::is_writable(path));
+        if elsewhere.is_some() && !choose {
+            let lost = tab.lost().await;
+            if !lost.is_empty() {
+                let reason = losses::reason();
+                match dialogs::ask_losses(&self.window, reason, &lost, false).await {
+                    Losses::Cancel => return Some(false),
+                    Losses::Copy | Losses::Overwrite => {}
+                }
+            }
+        }
         let mut choose = choose || current.is_none();
         if original.is_some() && !choose {
             let lost = tab.lost().await;
@@ -662,6 +678,8 @@ impl Window {
                 Losses::Overwrite => {}
             }
         }
+        // Preparar lo que se va a escribir puede tardar: si entretanto cambia, se pregunta otra vez.
+        let before = current.as_deref().filter(|_| !choose).map(Stamp::of);
         let path = match current.clone() {
             Some(path) if !choose => path,
             _ => {
@@ -699,13 +717,22 @@ impl Window {
         }
         let password = tab.password.borrow().clone();
         let saving = tab.watch.saving();
-        let saved = files::save(tab.uid.get(), path.clone(), password.clone()).await;
-        if saved.is_ok() {
+        let sealed = tab.recovery_password();
+        let saved = files::save(
+            tab.uid.get(),
+            path.clone(),
+            password.clone(),
+            sealed,
+            before,
+        )
+        .await;
+        if saved == Ok(true) {
             tab.watch.follow(Some((&path, Stamp::of(&path))));
         }
         drop(saving);
         match saved {
-            Ok(()) => {
+            Ok(false) => Box::pin(self.try_save(tab, choose)).await,
+            Ok(true) => {
                 // Mientras se guardaba se ha podido cambiar: eso queda por guardar.
                 tab.file_password.replace(password);
                 tab.set_original(None);
@@ -737,6 +764,11 @@ impl Window {
         let (this, Some(tab)) = (self.clone(), tab) else {
             return;
         };
+        // Como al imprimir: decirlo antes de pedir un nombre.
+        if engine::read(tab.uid.get(), |d| print::visible(&d.doc).is_empty()) == Some(true) {
+            tab.toast(t!("All the slides are hidden"));
+            return;
+        }
         glib::spawn_future_local(async move {
             let dialog = gtk::FileDialog::builder()
                 .title(t!("Export to PDF"))
@@ -818,6 +850,10 @@ fn shortcuts(window: &adw::ApplicationWindow) {
     ];
     let show = [
         (t!("New Slide"), "<Control>m"),
+        (
+            t!("Move the Slide Selected in the Sidebar"),
+            "<Alt>Up <Alt>Down",
+        ),
         (t!("Present"), "F5"),
         (t!("Present from This Slide"), "<Shift>F5"),
         (t!("Black Screen While Presenting"), "b"),
