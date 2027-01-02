@@ -70,6 +70,8 @@
           <li xml:lang="es">El menú de una diapositiva se abre con el teclado, y los nombres de los temas salen en español.</li>
           <li>Videos and sounds play without leaving a copy on the disk, which matters in protected presentations.</li>
           <li xml:lang="es">Los vídeos y los sonidos se reproducen sin dejar una copia en el disco, algo importante en las presentaciones protegidas.</li>
+          <li>On Windows and Mac, screen readers can read what is inside the window.</li>
+          <li xml:lang="es">En Windows y Mac, los lectores de pantalla leen ya lo que hay dentro de la ventana.</li>
         </ul>
       </description>
     </release>
