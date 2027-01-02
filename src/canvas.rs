@@ -692,7 +692,12 @@ impl Canvas {
         if let Some(crop) = imp.crop.borrow().as_ref() {
             crop.draw_image(snapshot, (ox, oy), k);
         }
-        let accent = adw::StyleManager::default().accent();
+        let style = adw::StyleManager::default();
+        if style.is_high_contrast() {
+            let edge = self.color();
+            snapshot.append_border(&round, &[1.0; 4], &[edge; 4]);
+        }
+        let accent = style.accent();
         let (width, height) = (self.width(), self.height());
         let seen = (width, height, imp.origin.get(), k, accent);
         let kept = imp.above.borrow().as_ref().is_some_and(|a| a.0 == seen);
@@ -721,12 +726,11 @@ impl Canvas {
             if let Some((_, node)) = imp.above.borrow().as_ref() {
                 snapshot.append_node(node);
             }
-            self.draw_caret(snapshot, animate);
             if let Some(crop) = imp.crop.borrow().as_ref() {
                 let bounds = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
-                let cr = snapshot.append_cairo(&bounds);
-                crop.draw_frame(&cr, self.to_widget(), &accent);
+                crop.draw_frame(&snapshot.append_cairo(&bounds), self.to_widget(), &accent);
             }
+            self.draw_caret(snapshot, animate);
         });
         self.keep_moving();
     }

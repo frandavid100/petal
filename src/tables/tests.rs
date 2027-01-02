@@ -279,7 +279,7 @@ fn looks_of(path: &std::path::Path) -> ([usize; 3], Vec<String>) {
                         if matches!(now.kind, ShapeKind::Connector { .. }) {
                             continue;
                         }
-                        if now != *before {
+                        if now != *before && named(&after, &now) != named(&plain, before) {
                             wrong.push(format!(
                                 "{slide} {command}: cambia {s}/{k}: {}",
                                 difference(before, &now)
@@ -314,6 +314,8 @@ fn looks_of(path: &std::path::Path) -> ([usize; 3], Vec<String>) {
                             if let (Some(text), Some(fit)) = (&mut now.text, fit) {
                                 text.body.autofit = fit;
                             }
+                            // La imagen de una ecuación vale mientras no se edite.
+                            now.drawing = before.drawing.clone();
                             let mut all = true;
                             let old = before.text.as_ref().unwrap();
                             let text = now.text.as_mut().unwrap();
@@ -353,6 +355,25 @@ fn looks_of(path: &std::path::Path) -> ([usize; 3], Vec<String>) {
     }
     engine::close(uid);
     (done, wrong)
+}
+
+/// Un objeto con el contenido de sus imágenes en vez de su número, que cambia en todo el archivo
+/// cuando una deja de hacer falta (la que otros programas enseñan en lugar de una ecuación).
+fn named(doc: &Presentation, shape: &Shape) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let text = format!("{shape:?}");
+    let mut parts = text.split("MediaId(");
+    let mut named = parts.next().unwrap().to_owned();
+    for part in parts {
+        let (id, rest) = part.split_once(')').unwrap();
+        let mut hash = DefaultHasher::new();
+        match doc.media.iter().find(|m| m.id.0.to_string() == id) {
+            Some(m) => (&m.content_type, &m.data, &m.link).hash(&mut hash),
+            None => id.hash(&mut hash),
+        }
+        named += &format!("imagen {:x}{rest}", hash.finish());
+    }
+    named
 }
 
 /// El primer sitio en que dos objetos no son iguales.

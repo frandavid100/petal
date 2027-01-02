@@ -44,18 +44,22 @@ const SHAPES: [&str; 16] = [
     "cloud",
     "can",
 ];
-const THEMES: [&str; 8] = [
-    "DeckCraft",
-    "Harbor",
-    "Ember",
-    "Meadow",
-    "Nocturne",
-    "Paper",
-    "Coral Reef",
-    "Slate",
-];
 const WIDTHS: [f64; 5] = [0.5, 1.0, 2.25, 4.5, 6.0];
 const SPACINGS: [f64; 4] = [1.0, 1.15, 1.5, 2.0];
+
+/// Los temas del motor y el nombre que se les da en el menú.
+fn theme_names() -> [(&'static str, &'static str); 8] {
+    [
+        ("DeckCraft", t!("Basic")),
+        ("Harbor", t!("Harbor")),
+        ("Ember", t!("Ember")),
+        ("Meadow", t!("Meadow")),
+        ("Nocturne", t!("Nocturne")),
+        ("Paper", t!("Paper")),
+        ("Coral Reef", t!("Coral Reef")),
+        ("Slate", t!("Slate")),
+    ]
+}
 
 fn transitions() -> [(&'static str, &'static str); 11] {
     [
@@ -154,7 +158,7 @@ pub struct Toolbar {
     pub shared: gio::SimpleAction,
     /// Cada paleta con la orden que da: así se sabe qué color marcar.
     palettes: RefCell<Vec<(Palette, &'static str)>>,
-    /// Los submenús que se llenan la primera vez que se abre su menú.
+    /// Lo que solo se pone al día con su menú abierto.
     late: RefCell<Vec<Rc<looks::Late>>>,
 }
 
@@ -1356,12 +1360,7 @@ fn milliseconds(seconds: f64) -> u32 {
 /// Los temas, para el menú del documento: cambian la presentación entera.
 pub fn themes() -> gio::Menu {
     let menu = gio::Menu::new();
-    for name in THEMES {
-        let label = if name == "DeckCraft" {
-            t!("Basic")
-        } else {
-            name
-        };
+    for (name, label) in theme_names() {
         let item = gio::MenuItem::new(Some(label), None);
         item.set_action_and_target_value(Some("deck.theme"), Some(&name.to_variant()));
         menu.append_item(&item);

@@ -20,3 +20,6 @@ video "$1/video.wmv" -c:v wmv2 -c:a wmav2
 video "$1/video.avi" -c:v mpeg4 -c:a mp3
 video "$1/video.mpg" -c:v mpeg1video -r 25 -c:a mp2
 video "$1/video.webm" -c:v libvpx-vp9 -c:a libopus
+# Con fotogramas de varios MB, que se leen de una vez.
+ffmpeg -v error -f lavfi -i testsrc=size=1920x1080:rate=5:duration=3,noise=alls=100:allf=t \
+  -pix_fmt yuv420p -c:v libx264 -preset ultrafast -qp 2 "$1/grande.mp4"

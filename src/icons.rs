@@ -84,6 +84,7 @@ const NAMES: &[&str] = &[
     "system-lock-screen-symbolic",
     "tools-check-spelling-symbolic",
     "user-trash-symbolic",
+    "video-x-generic-symbolic",
     "view-list-bullet-symbolic",
     "view-list-ordered-symbolic",
     "view-more-symbolic",

@@ -3,7 +3,7 @@
 - Leaf es la referencia de diseño: antes de decidir algo de la interfaz, mira cómo lo resolvió.
 - Pocas opciones. Cada elemento tiene un solo menú: arriba se cambia el elegido y abajo se añade otro. Lo que no se puede usar se ve en gris. No repitas en un menú lo que ya hace otra herramienta.
 - El documento, el historial y la selección son del motor. La interfaz manda órdenes (`engine::run`) y se redibuja con lo que el motor dice.
-- Antes de escribir sobre un archivo abierto se comprueba qué perdería y, si algo se pierde, se avisa (`losses.rs`, `Window::save`). Un fallo a mitad no puede dañar el original: `files::replace`, no `replace_contents`.
+- Antes de escribir sobre un archivo abierto se comprueba qué perdería y, si algo se pierde, se avisa (`losses.rs`, `Window::save`). Un fallo a mitad no puede dañar el original: `posy_ui::disk`, no GIO.
 - La barra, los menús de elemento, la paleta, deshacer, el zoom, los diálogos de cerrar y guardar, el panel lateral y su búsqueda, los atajos, «Acerca de», la lectura de `es.po` y los iconos compartidos son de [posy-ui](https://github.com/frandavid100/posy-ui), anclado a una revisión en `Cargo.toml`. Lo que no encaje se arregla allí.
 - El motor no se toca salvo en `vendor/`; cada arreglo se anota en `patches/README.md` y se propone a sus autores (la propuesta la abre David).
 - Textos en inglés con `t!` y su traducción en `po/es.po`; una prueba comprueba que no falte ninguna.
@@ -17,12 +17,12 @@
 - Tras las betas van `0.1.0-rc.N`, `0.1.0` y sus correcciones, `0.1.N`. La candidata se publica como una beta. Para la final, `packaging/versions.py`, que pasa en la CI, dice lo que falte: su entrada en la ficha con `type="stable"`, las anteriores como `0.1.0~rc.1` (AppStream toma `0.1.0-rc.1` por más nueva que `0.1.0`), y quitar que Petal es una beta. La que se publica va siempre igual que su etiqueta. FlatPark tiene su propia lista: cuando le llegue la 0.1.0, hay que proponer allí el mismo cambio.
 - Los Flatpak salen siempre para x86_64 y ARM (`aarch64`), probados los dos, y sobre una versión de GNOME con soporte: la misma en GitHub (`packaging/build-bundle.sh`) y en FlatPark. Es la política de Leaf, Stem y Petal. En las propuestas la CI solo compila x86_64; `main` compila los dos, y para probar ARM en tu rama se lanza `build.yml` a mano.
 - Windows y Mac: versiones ocasionales y experimentales, como en Leaf. `windows-mac.yml` compila, empaqueta y prueba (a mano; también en tu rama si tocas los paquetes, `check.rs`, `platform.rs` o `updates.rs`, una vez y al acabar); `publish-windows-mac.yml` publica una ejecución a mano de `main` que haya pasado. Si se repite para la misma versión, sube `SEQUENCE` en `packaging/package.py`.
+- Lectores de pantalla en Windows y Mac: el GTK de MSYS2 y el de Homebrew vienen sin AccessKit, así que se vuelve a compilar antes de empaquetar (`gtk-accesskit.sh` de posy-ui, fijado en `windows-mac.yml`). Lo comprueban `packaging/windows/test-reader.py` y `packaging/test-reader-mac.py`.
 - Microsoft Store: `packaging/microsoft-store` envuelve el paquete de Windows y `microsoft-store.yml` lo prueba; la ficha y los pasos, en `docs/MICROSOFT_STORE.md`. Si Petal empieza a guardar o enviar algo más, actualiza `docs/PRIVACY.md`.
 
 | Archivo | Qué hace |
 | --- | --- |
 | `window.rs`, `tab.rs` | Ventanas, pestañas, cabecera, notas, portapapeles |
-| `steady.rs` | Evita los cierres de libadwaita al arrastrar pestañas |
 | `sessions.rs` | Prueba aparte: sesiones largas al azar con archivos reales. Edita, deshace, guarda, reabre y compara. Lo que Petal hace sin el motor (recorte, tamaño, pie, enlaces, vídeo, tablas, sombra) está en `own_edit`: añade ahí lo nuevo |
 | `workday.rs` | Prueba aparte: jornadas de trabajo con la app de verdad, que maneja `tools/workday.py`. Repetirla en cada beta y con la candidata, con el GTK del paquete |
 | `search.rs`, `history.rs` | Buscar y reemplazar con el motor; nombres de los pasos y órdenes que se pueden repetir con F4 |
@@ -49,7 +49,6 @@
 | `shows.rs` | Qué se presenta (todas o una selección con nombre) y si se repite |
 | `layouts.rs` | Editar los diseños y lo que se repite en todas las diapositivas. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal layouts_from_disk -- --ignored` |
 | `looks.rs` | Otros colores u otras letras para toda la presentación. Prueba con archivos reales: `PETAL_DECKS=<carpeta> cargo test --bin petal looks_from_disk -- --ignored` |
-| `diagram/` | Diagramas: `mod.rs` (cambiar los elementos y volver a dibujar), `text.rs` (conservar la letra y lo escrito en las formas), `editor.rs` (ventana de elementos) |
 | `diagram/` | Diagramas: `mod.rs` (cambiar los elementos y volver a dibujar), `text.rs` (conservar la letra y lo escrito en las formas), `editor.rs` (ventana de elementos), `new.rs` (insertar; sus diseños, escritos aquí y no copiados de Microsoft, en `data/diagrams/`) |
 | `sidebar.rs` | Diapositivas y diseños |
 | `toolbar.rs`, `colors.rs`, `ui.rs` | Herramientas de la barra y sus menús, colores de la paleta y piezas propias |
@@ -58,7 +57,6 @@
 | `show.rs`, `hits.rs` | Presentar a pantalla completa, y qué hay debajo del puntero |
 | `show/presenter.rs` | Vista del orador en la segunda pantalla |
 | `show/media.rs`, `show/stream.rs` | Vídeos y sonidos al presentar: cuándo suenan y cómo se ven, y su reproducción con GStreamer |
-| `show/loose.rs` | El archivo temporal de un vídeo |
 | `show/controls.rs` | Controles que salen al mover el puntero sobre un vídeo o un sonido |
 | `files.rs` | Abrir, guardar, PDF |
 | `passwords.rs` | Abrir, proteger y desproteger archivos con contraseña. Solo está en memoria (`Tab::password`); las copias de recuperación de un archivo protegido se escriben ya cifradas |

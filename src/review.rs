@@ -278,7 +278,7 @@ impl Reviewer {
                 return self.restart();
             }
             Act::Go(ref id) | Act::Do(ref id, _) | Act::Reply(ref id, _) => id.clone(),
-            // Comentar y preguntar desde el panel: Petal no lo pide todavía, así que no llegan.
+            // Petal no enseña «Comentar» ni «Preguntar», que son quienes las piden.
             Act::Comment | Act::New(_) | Act::Ask | Act::Question(_) | Act::Open(_) => return,
         };
         // Sin prestar la lista: ir al sitio puede acabar cambiándola.
@@ -715,7 +715,7 @@ pub fn comment(tab: &Rc<Tab>) {
         .child(&text)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .min_content_height(96)
-        .css_classes(["card"])
+        .css_classes(["comment-text"])
         .build();
     dialog.set_extra_child(Some(&scroll));
     dialog.add_responses(&[("cancel", t!("Cancel")), ("add", t!("Add"))]);

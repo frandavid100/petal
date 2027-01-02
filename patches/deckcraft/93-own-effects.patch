@@ -1,0 +1,109 @@
+diff --git a/crates/model/src/text.rs b/crates/model/src/text.rs
+index 1ed721fff..82cd8f0d1 100644
+--- a/crates/model/src/text.rs
++++ b/crates/model/src/text.rs
+@@ -532,6 +532,12 @@ pub struct RunProps {
+     pub reflection: Option<crate::style::Reflection>,
+     /// Soft-edge radius in points (`a:softEdge`).
+     pub soft_edge: Option<f64>,
++    /// `Some(true)`: the run has its own `a:effectLst`, possibly empty, which replaces the one its
++    /// paragraph and list styles give it. Its shadow, inner shadow, glow, reflection and soft edge
++    /// are then exactly the fields above, and none of them is inherited, so an empty list turns
++    /// inherited effects off. Other formatting still inherits.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub own_effects: Option<bool>,
+     /// Spelling/grammar errors are not flagged.
+     pub no_proof: Option<bool>,
+     pub normalize_height: Option<bool>,
+@@ -545,6 +551,8 @@ where
+ }
+ 
+ impl RunProps {
++    /// Fills what this run leaves unset from `p`, its paragraph or list style. The effects come as
++    /// one list: none of them when the run has its own ([`RunProps::own_effects`]).
+     pub fn inherit(&mut self, p: &RunProps) {
+         macro_rules! take {
+             ($($f:ident),*) => { $( if self.$f.is_none() { self.$f.clone_from(&p.$f); } )* };
+@@ -571,14 +579,27 @@ impl RunProps {
+             hover,
+             lang,
+             alt_lang,
+-            shadow,
+-            inner_shadow,
+-            glow,
+-            reflection,
+-            soft_edge,
+             no_proof,
+             normalize_height
+         );
++        self.inherit_effects(p);
++    }
++
++    /// Takes `p`'s effects (shadow, inner shadow, glow, reflection, soft edge) unless this run has
++    /// its own list, which replaces `p`'s as a whole. A list `p` has of its own passes down too.
++    fn inherit_effects(&mut self, p: &RunProps) {
++        if self.own_effects == Some(true) {
++            return;
++        }
++        macro_rules! take {
++            ($($f:ident),*) => { $( if self.$f.is_none() { self.$f.clone_from(&p.$f); } )* };
++        }
++        take!(shadow, inner_shadow, glow, reflection, soft_edge);
++        // `p`'s own list passes down even over a run's explicit `Some(false)`, so a more distant
++        // style inherited next can't add its effects back.
++        if self.own_effects.is_none() || p.own_effects == Some(true) {
++            self.own_effects = p.own_effects;
++        }
+     }
+ }
+ 
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index 318a71b2e..8f11f0271 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -763,6 +763,7 @@ fn run_props_to(r: &dm_text::RunProps) -> cd_text::RunProps {
+         glow: r.glow.as_ref().map(glow_to),
+         reflection: r.reflection.as_ref().map(reflection_to),
+         soft_edge: r.soft_edge,
++        own_effects: r.own_effects,
+         no_proof: r.no_proof,
+         normalize_height: r.normalize_height,
+     }
+@@ -804,6 +805,7 @@ fn run_props_from(r: cd_text::RunProps) -> dm_text::RunProps {
+         glow: r.glow.map(glow_from),
+         reflection: r.reflection.map(reflection_from),
+         soft_edge: r.soft_edge,
++        own_effects: r.own_effects,
+         no_proof: r.no_proof,
+         normalize_height: r.normalize_height,
+     }
+diff --git a/crates/pptx/tests/it/corpus_style.rs b/crates/pptx/tests/it/corpus_style.rs
+index ab8606f4c..505f60f57 100644
+--- a/crates/pptx/tests/it/corpus_style.rs
++++ b/crates/pptx/tests/it/corpus_style.rs
+@@ -412,3 +412,25 @@ fn paragraph_build_without_bld_lst_still_folds_into_by_paragraph() {
+     assert_eq!(back_mismatch.slides[0].animations.len(), 2);
+     assert!(back_mismatch.slides[0].animations.iter().all(|a| a.text_build == TextBuild::default()));
+ }
++
++/// A run saved with an empty effect list keeps its style's shadow off once reopened; the run next
++/// to it still takes it.
++#[test]
++fn a_run_without_the_shadow_of_its_style_stays_without_it() {
++    let mut p = defaults::new_presentation(None);
++    let mut s = shape(&mut p, "Runs", 40.0, 40.0, 400.0, 60.0);
++    let off = RunProps { own_effects: Some(true), ..Default::default() };
++    let mut text =
++        TextBody { paragraphs: vec![Paragraph { runs: vec![Run::with("off", off), Run::new("on")], ..Default::default() }], ..Default::default() };
++    let run = RunProps { shadow: Some(shadow(false, 45.0)), ..Default::default() };
++    text.list_style.set(0, deckcraft_model::text::LevelStyle { run, ..Default::default() });
++    s.text = Some(text);
++    Arc::make_mut(&mut p.slides[0]).shapes.push(s);
++    let back = deckcraft_pptx::import(&deckcraft_pptx::export(&p).unwrap()).unwrap();
++    let shape = by_name(&back, "Runs");
++    let text = shape.text.as_ref().unwrap();
++    let ctx = deckcraft_model::resolve::Ctx::for_slide(&back, &back.slides[0]).unwrap();
++    let shadowed: Vec<bool> =
++        text.paragraphs[0].runs.iter().map(|r| deckcraft_model::resolve::run(&ctx, shape, &text.paragraphs[0], &r.props).shadow.is_some()).collect();
++    assert_eq!(shadowed, [false, true]);
++}

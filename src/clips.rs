@@ -22,7 +22,12 @@ use deckcraft_engine::{
 };
 use gtk::{cairo, gdk, gdk_pixbuf, gio, glib, prelude::*};
 
-use crate::{engine, files, placeholder, show::stream::Stream, t, tab::Tab};
+use crate::{
+    engine, files, placeholder,
+    show::stream::{Origin, Stream},
+    t,
+    tab::Tab,
+};
 
 /// Lo que cabe en un archivo. El motor no vuelve a leer una pieza de más de 512 MiB ni una
 /// presentación de más de 2 GiB: lo que pase de ahí se perdería al abrirla.
@@ -128,7 +133,7 @@ async fn wait(stream: &Stream) -> bool {
 }
 
 async fn look(path: &Path, video: bool) -> Look {
-    let Some(stream) = Stream::open(path, video) else {
+    let Some(stream) = Stream::open(Origin::File(path.to_owned()), video) else {
         return Look::default();
     };
     if !wait(&stream).await {

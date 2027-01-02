@@ -221,7 +221,17 @@ impl Day {
             return None;
         }
         let id = all[self.below(all.len())].0;
-        Some((id, self.point(tab, tab.canvas.center(id)?)?))
+        let (x, y) = tab.canvas.center(id)?;
+        // Con la vista ampliada puede quedar debajo de la barra o de las notas.
+        let window = &self.window().window;
+        let over = tab
+            .canvas
+            .compute_point(window, &gtk::graphene::Point::new(x as f32, y as f32))?;
+        let under = window.pick(over.x().into(), over.y().into(), gtk::PickFlags::DEFAULT)?;
+        if under != *tab.canvas.upcast_ref::<gtk::Widget>() && !under.is_ancestor(&tab.canvas) {
+            return None;
+        }
+        Some((id, self.point(tab, (x, y))?))
     }
 
     /// El diálogo que haya delante se contesta pulsando un botón.
@@ -384,13 +394,18 @@ impl Day {
             let (a, b) = (a.clone(), b.clone());
             let kept = (a.clone(), b.clone());
             let points = gio::spawn_blocking(move || {
-                sessions::different(
-                    &drawing::thumbnail(&a, i, 240.0),
-                    &drawing::thumbnail(&b, i, 240.0),
-                )
+                let at = |width| {
+                    sessions::different(
+                        &drawing::thumbnail(&a, i, width),
+                        &drawing::thumbnail(&b, i, width),
+                    )
+                };
+                // En pequeño cambia mucho una imagen que cae en otra fracción de punto: decide la
+                // grande, y solo se dibuja si hace falta.
+                if at(240.0) > 12 { at(960.0) } else { 0 }
             });
             if let Ok(points) = points.await
-                && points > 12
+                && points > 60
             {
                 let name = format!("dibujo-{}", ms());
                 self.wrong(
@@ -693,7 +708,7 @@ impl Day {
                     .join(format!("{}-copia.pdf", std::process::id()));
                 let saved = files::export_pdf(doc(uid), to.clone()).await;
                 let good = std::fs::read(&to).is_ok_and(|b| b.starts_with(b"%PDF-"));
-                if (saved.is_err() || !good) && !doc(uid).slides.is_empty() {
+                if (saved.is_err() || !good) && doc(uid).slides.iter().any(|s| !s.hidden) {
                     self.wrong("PDF", format!("{saved:?}"));
                 }
                 let _ = std::fs::remove_file(to);
@@ -868,6 +883,8 @@ impl Day {
             }
         }
         let gone: Vec<_> = lines.iter().filter_map(|l| l["closed"].as_str()).collect();
+        // Lo que ya estaba en su archivo cuando se cortó, aunque no diera tiempo a apuntarlo.
+        let mut safe = vec![];
         for (path, (before, after)) in written {
             let file = PathBuf::from(path);
             // Cerrada después, o sin llegar a escribirse.
@@ -877,6 +894,9 @@ impl Day {
             match files::read(&file, None) {
                 Ok(loaded) => {
                     let now = json!(digest(&loaded.doc));
+                    if now == after {
+                        safe.push(now.clone());
+                    }
                     // Un .ppt no se toca: se guarda una copia.
                     if now != before && now != after {
                         self.wrong(
@@ -938,7 +958,7 @@ impl Day {
                 .rposition(|s| s.1.is_empty())
                 .map_or(0, |i| i + 1);
             let since = seen.get(since).map_or(end, |s| s.0);
-            if !last.is_empty() && end - since > RECOVERY {
+            if !last.is_empty() && !safe.contains(&json!(last)) && end - since > RECOVERY {
                 self.wrong(
                     "no hay copia que recuperar",
                     format!("{uid}: {} ms", end - since),
@@ -950,7 +970,7 @@ impl Day {
 
 /// Lo que el programa tiene pedido, y lo que ocupa después de devolver lo que le sobra, en MiB.
 fn in_use() -> (usize, usize) {
-    #[cfg(target_env = "gnu")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let used = {
         /// La `struct mallinfo2` de glibc.
         #[repr(C)]
@@ -966,7 +986,7 @@ fn in_use() -> (usize, usize) {
         };
         (all[4] + all[7]) >> 20
     };
-    #[cfg(not(target_env = "gnu"))]
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     let used = 0;
     let pages = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
     let pages = pages

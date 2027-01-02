@@ -1697,3 +1697,36 @@ msgstr "{name}: no"
 
 msgid "Move the Slide Selected in the Sidebar"
 msgstr "Mover la diapositiva elegida en el panel lateral"
+
+msgid "Second level"
+msgstr "Segundo nivel"
+
+msgid "Third level"
+msgstr "Tercer nivel"
+
+msgid "Fourth level"
+msgstr "Cuarto nivel"
+
+msgid "Fifth level"
+msgstr "Quinto nivel"
+
+msgid "Harbor"
+msgstr "Puerto"
+
+msgid "Ember"
+msgstr "Brasa"
+
+msgid "Meadow"
+msgstr "Pradera"
+
+msgid "Nocturne"
+msgstr "Nocturno"
+
+msgid "Paper"
+msgstr "Papel"
+
+msgid "Coral Reef"
+msgstr "Arrecife de coral"
+
+msgid "Slate"
+msgstr "Pizarra"
