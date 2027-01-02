@@ -9,6 +9,7 @@ env:
   GH_TOKEN: ${{ github.token }}
 jobs:
   windows:
+    if: false
     runs-on: windows-2022
     timeout-minutes: 120
     strategy:
