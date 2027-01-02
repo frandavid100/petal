@@ -4,13 +4,21 @@ La tienda firma gratis los paquetes MSIX, así que Windows no avisa al instalarl
 
 ## El paquete
 
-- `packaging/microsoft-store/package.ps1` envuelve, sin recompilar, el ZIP de una ejecución de `windows-mac.yml` que ha pasado. `test.ps1` lo instala con un certificado de prueba, pasa `--check-package` dentro, abre una presentación desde Windows, la cambia, guarda una copia, hace las capturas de la ficha y lo desinstala. `microsoft-store.yml` hace las dos cosas y pasa las pruebas de Microsoft. No envía nada.
+- `packaging/microsoft-store/package.ps1` envuelve, sin recompilar, el ZIP de una ejecución de `windows-mac.yml` que ha pasado. `test.ps1` lo instala con un certificado de prueba, pasa `--check-package` dentro, abre una presentación desde Windows, la cambia, guarda una copia, hace las capturas de la ficha y lo desinstala. `microsoft-store.yml` hace las dos cosas y pasa las pruebas de Microsoft.
 - Las capturas usan «Un jardín para las abejas» (`examples/`), la presentación de la [web de Posy](https://frandavid100.github.io/posy/petal-es.html), en el naranja de Petal.
-- `identity.json` tiene los valores de **Product identity** de Partner Center, que son públicos y tienen que coincidir. En la tienda se llama «Petal Presentations», nombre que David reservó el 31/12/2026; la reserva caduca a los tres meses si no se envía nada. Su página será https://apps.microsoft.com/detail/9NGGPZPW4TZ8.
+- `identity.json` tiene los valores de **Product identity** de Partner Center, que son públicos y tienen que coincidir. En la tienda se llama «Petal Presentations», y su página es https://apps.microsoft.com/detail/9NGGPZPW4TZ8.
 - Las versiones de la tienda son cuatro números que siempre suben: beta.1-windows.1 es 1.0.10011.0; rc.1, 1.0.20011.0; 0.1.0, 1.0.30001.0, y 0.1.1, 1.0.30011.0. Los da `packaging/versions.py`. Falta la regla de la 0.2.
 - Preferencias y copias de recuperación van a la carpeta del paquete (`%LOCALAPPDATA%\Packages\…\LocalCache`), y Windows las borra al desinstalar. Las presentaciones no se tocan.
 
-## El envío, paso a paso
+## Las actualizaciones
+
+Después de publicar la versión para Windows, se lanza `microsoft-store.yml` en `main` con su ejecución en `run` y con `send`. Si pasa todas las pruebas, `send.py` envía el paquete y la tienda lo publica cuando Microsoft lo aprueba. Sin `run`, solo comprueba el acceso.
+
+- Antes hay que escribir en `packaging/microsoft-store/news.json` las novedades desde la versión que tiene la tienda. El resto de la ficha se queda como está: las capturas y los textos se cambian en Partner Center.
+- Se para si ya hay una actualización en marcha. Una enviada así no se edita en Partner Center: se borra allí y se envía otra vez.
+- Los secretos `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIENT_ID` y `AZURE_AD_APPLICATION_SECRET` son los de la aplicación de Partner Center que ya usa Leaf, «GitHub Leaf Store», con el papel de Manager (Windows): vale para todas las apps de la cuenta. La clave caduca y solo se ve al crearla.
+
+## El primer envío, paso a paso
 
 Lo hace David en [Partner Center](https://aka.ms/submitwindowsapp): «Petal Presentations» y empezar un envío. Las pantallas van en este orden; lo que no sale aquí se deja como está.
 
