@@ -1,0 +1,548 @@
+diff --git a/crates/fonts/src/fontdb.rs b/crates/fonts/src/fontdb.rs
+index b3e19f3dd..9736dc28b 100644
+--- a/crates/fonts/src/fontdb.rs
++++ b/crates/fonts/src/fontdb.rs
+@@ -1128,7 +1128,9 @@ impl FontDb {
+     /// The face a document's text in `family` is drawn with, as PowerPoint draws it: the family
+     /// when it is installed or bundled, or a metric-compatible stand-in (Carlito for Calibri,
+     /// Liberation Sans for Arial…), or the family PowerPoint maps it to (Liberation Sans as Arial,
+-    /// see `office_twin`); any other missing family is drawn in Calibri (or Carlito).
++    /// see `office_twin`), or one that looks like it for a font PowerPoint always has (Verdana,
++    /// Georgia…, drawn as wide as it with [`FontDb::stretch`]); any other missing family is drawn
++    /// in Calibri (or Carlito).
+     /// Monospaced families keep a monospaced substitute instead of falling back to Calibri.
+     /// DeckCraft's own default family keeps [`FontDb::face`]'s fallbacks.
+     pub fn document_face(&self, family: &str, style: &str) -> Arc<FontFace> {
+@@ -1141,10 +1143,13 @@ impl FontDb {
+         if is_monospace_family(family) {
+             return self.face(family, style);
+         }
++        if let Some(face) = self.look_alike(family, style) {
++            return face;
++        }
+         self.face(MISSING_FONT_FAMILY, style)
+     }
+ 
+-    fn try_family(&self, family: &str, style: &str) -> Option<Arc<FontFace>> {
++    pub(crate) fn try_family(&self, family: &str, style: &str) -> Option<Arc<FontFace>> {
+         // Every installed file of the family first, so the best style is among the candidates. The
+         // lock is held while the files load, so another thread looking up the family waits for
+         // them rather than finding none and falling back to another family.
+diff --git a/crates/fonts/src/lib.rs b/crates/fonts/src/lib.rs
+index 036e5167c..92637b241 100644
+--- a/crates/fonts/src/lib.rs
++++ b/crates/fonts/src/lib.rs
+@@ -12,6 +12,7 @@ mod fallback;
+ mod fontdb;
+ pub mod script;
+ mod shape;
++mod stand_in;
+ 
+ pub use fallback::{bundled_families, covers_cluster, is_emoji_cluster, ligature_carets};
+ pub use fontdb::{
+diff --git a/crates/fonts/src/stand_in.rs b/crates/fonts/src/stand_in.rs
+new file mode 100644
+index 000000000..35cb77d79
+--- /dev/null
++++ b/crates/fonts/src/stand_in.rs
+@@ -0,0 +1,178 @@
++//! What stands in for the fonts that come with Windows and Office where they aren't installed.
++//!
++//! PowerPoint draws a font it doesn't have in Calibri, but it always has these: text in them has to
++//! look like them, not like Calibri. A stand-in is the closest open font there is, drawn wider or
++//! narrower so that text takes the room it takes in PowerPoint and wraps at the same words.
++//!
++//! The widths are measurements, not font data: the median width of each letter in the `/Widths`
++//! that public PDF files (the NapierOne collection) record for the font, weighted by how often the
++//! letter comes in English text.
++use std::collections::HashMap;
++use std::sync::{Arc, Mutex, OnceLock, PoisonError};
++
++use crate::{FontDb, FontFace};
++
++/// A font PowerPoint always has: its average advances in thousandths of an em (regular, bold,
++/// italic, bold italic; 0 when not measured), and what stands in for it, closest first. A heavy
++/// font is drawn in a heavy style of its stand-in.
++struct Known {
++    family: &'static str,
++    advance: [u16; 4],
++    like: &'static [(&'static str, Option<&'static str>)],
++}
++
++const fn known(family: &'static str, advance: [u16; 4], like: &'static [(&'static str, Option<&'static str>)]) -> Known {
++    Known { family, advance, like }
++}
++
++const WIDE: &[(&str, Option<&str>)] =
++    &[("DejaVu Sans", None), ("Bitstream Vera Sans", None), ("Noto Sans", None), ("Inter", None), ("Liberation Sans", None)];
++const ARIAL: &[(&str, Option<&str>)] = &[("Liberation Sans", None), ("Arial", None), ("Arimo", None), ("Inter", None)];
++const NARROW: &[(&str, Option<&str>)] = &[("Liberation Sans Narrow", None), ("Liberation Sans", None), ("Arial", None), ("Inter", None)];
++const HEAVY: &[(&str, Option<&str>)] = &[("Inter", Some("Black")), ("Liberation Sans", Some("Bold")), ("Arial", Some("Bold"))];
++const ROUNDED: &[(&str, Option<&str>)] = &[("Liberation Sans", Some("Bold")), ("Arial", Some("Bold")), ("Inter", Some("Bold"))];
++const HUMANIST: &[(&str, Option<&str>)] = &[("Carlito", None), ("Calibri", None), ("Open Sans", None), ("Inter", None)];
++const GEOMETRIC: &[(&str, Option<&str>)] =
++    &[("URW Gothic", None), ("TeX Gyre Adventor", None), ("Questrial", None), ("Montserrat", None), ("Inter", None), ("Liberation Sans", None)];
++const HAND: &[(&str, Option<&str>)] = &[("Comic Neue", None), ("Comic Relief", None), ("Carlito", None), ("Calibri", None)];
++const GEORGIA: &[(&str, Option<&str>)] = &[("Gelasio", None), ("Liberation Serif", None), ("Times New Roman", None), ("Merriweather", None)];
++const GARAMOND: &[(&str, Option<&str>)] = &[("EB Garamond", None), ("Liberation Serif", None), ("Times New Roman", None), ("Merriweather", None)];
++const PALATINO: &[(&str, Option<&str>)] =
++    &[("P052", None), ("TeX Gyre Pagella", None), ("Liberation Serif", None), ("Times New Roman", None), ("Merriweather", None)];
++const BOOKMAN: &[(&str, Option<&str>)] =
++    &[("URW Bookman", None), ("TeX Gyre Bonum", None), ("Liberation Serif", None), ("Times New Roman", None), ("Merriweather", None)];
++
++const KNOWN: &[Known] = &[
++    known("arial black", [550, 550, 550, 550], HEAVY),
++    known("arial narrow", [361, 390, 361, 390], NARROW),
++    known("arial rounded mt bold", [481, 481, 481, 481], ROUNDED),
++    known("arial unicode ms", [440, 476, 440, 476], ARIAL),
++    known("book antiqua", [442, 456, 398, 434], PALATINO),
++    known("bookman old style", [490, 525, 478, 533], BOOKMAN),
++    known("century gothic", [485, 484, 485, 482], GEOMETRIC),
++    known("comic sans ms", [467, 496, 0, 0], HAND),
++    known("constantia", [433, 472, 420, 0], GEORGIA),
++    known("corbel", [408, 0, 394, 0], HUMANIST),
++    known("franklin gothic book", [420, 0, 422, 0], ARIAL),
++    known("franklin gothic medium", [420, 0, 0, 0], ARIAL),
++    known("garamond", [386, 420, 314, 0], GARAMOND),
++    known("georgia", [437, 509, 446, 506], GEORGIA),
++    known("gill sans", [407, 466, 376, 417], HUMANIST),
++    known("gill sans mt", [407, 466, 376, 417], HUMANIST),
++    known("impact", [364, 364, 364, 364], HEAVY),
++    known("lucida sans unicode", [488, 488, 488, 488], WIDE),
++    known("palatino linotype", [442, 456, 0, 0], PALATINO),
++    known("segoe ui", [441, 471, 431, 462], ARIAL),
++    known("tahoma", [444, 504, 444, 504], ARIAL),
++    known("trebuchet ms", [452, 472, 457, 479], ARIAL),
++    known("verdana", [508, 566, 508, 566], WIDE),
++];
++
++fn of(family: &str) -> Option<&'static Known> {
++    KNOWN.iter().find(|k| k.family.eq_ignore_ascii_case(family.trim()))
++}
++
++/// How often each character comes in running English text, spaces included.
++const TEXT: [(char, u16); 27] = [
++    (' ', 230),
++    ('e', 127),
++    ('t', 91),
++    ('a', 82),
++    ('o', 75),
++    ('i', 70),
++    ('n', 67),
++    ('s', 63),
++    ('h', 61),
++    ('r', 60),
++    ('d', 43),
++    ('l', 40),
++    ('c', 28),
++    ('u', 28),
++    ('m', 24),
++    ('w', 24),
++    ('f', 22),
++    ('g', 20),
++    ('y', 20),
++    ('p', 19),
++    ('b', 15),
++    ('v', 10),
++    ('k', 8),
++    ('j', 2),
++    ('x', 2),
++    ('q', 1),
++    ('z', 1),
++];
++
++/// The average advance of running text in `face`, in thousandths of an em. `None` when it lacks
++/// some letter.
++fn average_advance(face: &FontFace) -> Option<f64> {
++    static CACHE: OnceLock<Mutex<HashMap<u32, Option<f64>>>> = OnceLock::new();
++    let cache = CACHE.get_or_init(Default::default);
++    if let Some(v) = cache.lock().unwrap_or_else(PoisonError::into_inner).get(&face.id()) {
++        return *v;
++    }
++    let (mut sum, mut weights) = (0.0, 0.0);
++    for (c, weight) in TEXT {
++        sum += f64::from(weight) * face.advance(face.glyph_for(c));
++        weights += f64::from(weight);
++    }
++    let complete = TEXT.iter().all(|(c, _)| face.covers(*c));
++    let average = (complete && sum > 0.0 && face.upem > 0.0).then_some(1000.0 * sum / weights / face.upem);
++    cache.lock().unwrap_or_else(PoisonError::into_inner).insert(face.id(), average);
++    average
++}
++
++impl FontDb {
++    /// The closest face to `family`, when it is a font PowerPoint always has and one like it is
++    /// here.
++    pub(crate) fn look_alike(&self, family: &str, style: &str) -> Option<Arc<FontFace>> {
++        of(family)?.like.iter().find_map(|(name, heavy)| match heavy {
++            Some(heavy) if style.contains("Italic") => self.try_family(name, &format!("{heavy} Italic")),
++            Some(heavy) => self.try_family(name, heavy),
++            None => self.try_family(name, style),
++        })
++    }
++
++    /// How much wider to draw `face`, which [`FontDb::document_face`] gave for `family`, so that
++    /// text takes the room it takes in `family`. 1 for a font that is here, for one that isn't
++    /// known and for a stand-in made to measure.
++    pub fn stretch(&self, family: &str, face: &FontFace, bold: bool, italic: bool) -> f64 {
++        let Some(known) = of(family).filter(|_| !self.has_family(family)) else { return 1.0 };
++        let style = usize::from(bold) + 2 * usize::from(italic);
++        // A style that wasn't measured is as wide as the closest one that was.
++        let wanted = [style, style & 1, style & 2, 0, 1].iter().find_map(|i| known.advance.get(*i).copied().filter(|a| *a > 0));
++        let (Some(wanted), Some(own)) = (wanted, average_advance(face)) else { return 1.0 };
++        // Not so far that the letters look like those of another font, nor for a rounding.
++        let stretch = (f64::from(wanted) / own).clamp(0.7, 1.25);
++        if (stretch - 1.0).abs() < 0.01 { 1.0 } else { stretch }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn text_in_a_missing_windows_font_takes_its_room() {
++        let db = FontDb::global();
++        for known in KNOWN.iter().filter(|k| !db.has_family(k.family)) {
++            for (i, (bold, style)) in [(false, "Regular"), (true, "Bold")].into_iter().enumerate() {
++                let face = db.document_face(known.family, style);
++                let Some(own) = average_advance(&face) else { continue };
++                let wanted = f64::from(known.advance[i]);
++                let stretch = db.stretch(known.family, &face, bold, false);
++                if wanted > 0.0 {
++                    assert!((own * stretch - wanted).abs() <= (own - wanted).abs(), "{}: {own} × {stretch}, not {wanted}", known.family);
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn other_fonts_keep_their_width() {
++        let db = FontDb::global();
++        for family in ["Calibri", "Arial", "No Such Brand Font", ""] {
++            assert_eq!(db.stretch(family, &db.document_face(family, "Regular"), false, false), 1.0, "{family}");
++        }
++    }
++}
+diff --git a/crates/pdf/src/lib.rs b/crates/pdf/src/lib.rs
+index 518742d21..b6db83446 100644
+--- a/crates/pdf/src/lib.rs
++++ b/crates/pdf/src/lib.rs
+@@ -742,7 +742,7 @@ fn text_layer_glyphs(run: &deckcraft_text::GlyphRun, text: &str, baseline: f64)
+         .iter()
+         .enumerate()
+         .map(|(gi, g)| {
+-            let next = run.glyphs.get(gi + 1).map_or(g.1 + run.face.advance(g.0) * run.size / run.face.upem.max(1.0), |nx| nx.1);
++            let next = run.glyphs.get(gi + 1).map_or(g.1 + run.face.advance(g.0) * run.stretch * run.size / run.face.upem.max(1.0), |nx| nx.1);
+             let range = ranges.get(gi).cloned().unwrap_or(text.len()..text.len());
+             // Layout y increases downward, while Krilla subtracts the offset from the baseline.
+             let y_offset = ((baseline - g.2) / run.size) as f32;
+diff --git a/crates/render/src/placed.rs b/crates/render/src/placed.rs
+index 0332c3961..dfddb39a4 100644
+--- a/crates/render/src/placed.rs
++++ b/crates/render/src/placed.rs
+@@ -238,8 +238,7 @@ pub fn text_outline(rctx: &Ctx, s: &Shape, m: Affine) -> (kurbo::BezPath, Option
+     let m = crate::text_transform(m, tr, layout.rotation);
+     let mut first = None;
+     for run in &layout.runs {
+-        let k = run.size / run.face.upem.max(1.0);
+-        let skew = if run.fake_italic { Affine::new([1.0, 0.0, -0.2, 1.0, 0.0, 0.0]) } else { Affine::IDENTITY };
++        let scale = run.glyph_scale();
+         for (gid, gx, gy) in &run.glyphs {
+             let path = crate::glyph(&run.face, *gid);
+             if path.elements().is_empty() {
+@@ -248,7 +247,7 @@ pub fn text_outline(rctx: &Ctx, s: &Shape, m: Affine) -> (kurbo::BezPath, Option
+             if first.is_none() && run.color.a > 0 {
+                 first = Some(run.color);
+             }
+-            let at = m * crate::glyph_place(run, *gid, *gx, *gy) * skew * Affine::scale(k);
++            let at = m * crate::glyph_place(run, *gid, *gx, *gy) * scale;
+             out.extend(path.elements().iter().map(|e| at * *e));
+         }
+     }
+diff --git a/crates/render/src/text_draw.rs b/crates/render/src/text_draw.rs
+index 03f1fed79..5a64ed976 100644
+--- a/crates/render/src/text_draw.rs
++++ b/crates/render/src/text_draw.rs
+@@ -396,7 +396,7 @@ enum TextEffect {
+ fn text_effect(ctx: &mut RenderContext, run: &deckcraft_text::GlyphRun, which: TextEffect, m: Affine, opacity: f64) {
+     let Some(fx) = run.effects else { return };
+     let k = run.size / run.face.upem.max(1.0);
+-    let skew = if run.fake_italic { Affine::new([1.0, 0.0, -0.2, 1.0, 0.0, 0.0]) } else { Affine::IDENTITY };
++    let scale = run.glyph_scale();
+     let px = scale_of(m);
+     let (c, sigma, offset, grow) = match (which, fx.shadow, fx.glow) {
+         (TextEffect::Shadow, Some(s), _) => (s.color, s.blur * 0.5 * px, Vec2::new(s.dx, s.dy), 0.0),
+@@ -418,7 +418,7 @@ fn text_effect(ctx: &mut RenderContext, run: &deckcraft_text::GlyphRun, which: T
+             continue;
+         }
+         // The offset is in slide space: a shadow falls the same way whatever the text's rotation.
+-        let at = pre_translate(m * glyph_place(run, *gid, *x, *y), offset * px) * skew * Affine::scale(k);
++        let at = pre_translate(m * glyph_place(run, *gid, *x, *y), offset * px) * scale;
+         ctx.set_transform(at);
+         ctx.fill_path(&path);
+         if grow > 0.0 {
+@@ -463,13 +463,13 @@ fn draw_glyph_with(
+     if path.elements().is_empty() {
+         return;
+     }
+-    let skew = if run.fake_italic { Affine::new([1.0, 0.0, -0.2, 1.0, 0.0, 0.0]) } else { Affine::IDENTITY };
+-    ctx.set_transform(at * skew * Affine::scale(k));
++    let scale = run.glyph_scale();
++    ctx.set_transform(at * scale);
+     if let Some((g, to_text)) = fill
+         && alpha > 0.0
+     {
+         ctx.set_paint(g.clone());
+-        ctx.set_paint_transform((skew * Affine::scale(k)).inverse() * to_text);
++        ctx.set_paint_transform(scale.inverse() * to_text);
+         ctx.fill_path(&path);
+         ctx.reset_paint_transform();
+     } else if alpha > 0.0 && run.color.a > 0 {
+diff --git a/crates/render/src/warp.rs b/crates/render/src/warp.rs
+index 0edb22bce..43c21f1de 100644
+--- a/crates/render/src/warp.rs
++++ b/crates/render/src/warp.rs
+@@ -124,8 +124,7 @@ pub(crate) fn draw(
+     let mut off: Vec<Option<f64>> = vec![None; n];
+     let mut items: Vec<Item> = Vec::new();
+     for run in &l.runs {
+-        let k = run.size / run.face.upem.max(1.0);
+-        let skew = if run.fake_italic { Affine::new([1.0, 0.0, -0.2, 1.0, 0.0, 0.0]) } else { Affine::IDENTITY };
++        let scale = run.glyph_scale();
+         for (gid, x, y) in &run.glyphs {
+             let Some(li) = lines_of.line_of(run.para, *y) else { continue };
+             if let Some(o) = off.get_mut(li) {
+@@ -136,7 +135,7 @@ pub(crate) fn draw(
+                 continue;
+             }
+             let mut path = (*outline).clone();
+-            path.apply_affine(Affine::translate((*x, *y)) * skew * Affine::scale(k));
++            path.apply_affine(Affine::translate((*x, *y)) * scale);
+             let b = path.bounding_box();
+             if !(b.x0.is_finite() && b.y0.is_finite() && b.x1.is_finite() && b.y1.is_finite()) {
+                 continue;
+diff --git a/crates/text/src/layout.rs b/crates/text/src/layout.rs
+index 51f610b7a..015caa7bc 100644
+--- a/crates/text/src/layout.rs
++++ b/crates/text/src/layout.rs
+@@ -397,7 +397,7 @@ fn place_paragraph(
+     let margin = props.margin_left.unwrap_or(0.0).max(0.0);
+     let indent = props.indent.unwrap_or(0.0);
+     let mr = props.margin_right.unwrap_or(0.0).max(0.0);
+-    let bullet_w = p.bullet.as_ref().map(|(s, st)| measure_str(&st.face, st.size, s).0).unwrap_or(0.0);
++    let bullet_w = p.bullet.as_ref().map(|(s, st)| measure_str(&st.face, st.size, s).0 * st.stretch).unwrap_or(0.0);
+     let bullet_w = picture.as_ref().map_or(bullet_w, |marker| marker.width);
+     let first_x = first_line_start(p.bullet.is_some() || picture.is_some(), margin, indent, bullet_w);
+     let rest_x = margin;
+@@ -486,7 +486,7 @@ fn line_advances(env: &ParaEnv, rl: &RawLine, is_last: bool, x0: f64, hang: Opti
+     let shy_end = !is_last && line_cells.last().is_some_and(|c| c.ch == '\u{AD}');
+     for (k, c) in line_cells.iter().enumerate() {
+         let a = if shy_end && k + 1 == n {
+-            p.faces.get(c.face).zip(p.styles.get(c.style)).map(|(f, st)| measure_str(f, st.size, "-").0).unwrap_or(0.0)
++            p.faces.get(c.face).zip(p.styles.get(c.style)).map(|(f, st)| measure_str(f, st.size, "-").0 * st.stretch_of(f)).unwrap_or(0.0)
+         } else if c.ch == '\t' {
+             tab_advance(x0 + x, env.tabs, p.props.default_tab.unwrap_or(72.0), tab_segment(&p.cells, rl.start + k), hang, x0 + avail)
+         } else {
+@@ -762,10 +762,11 @@ fn emit_bullet(out: &mut TextLayout, p: &ParaShaped, pl: &PlacedLine, shift_x: f
+         face: st.face.clone(),
+         size: st.size,
+         color: st.color,
+-        glyphs: g.into_iter().map(|(gid, x)| (gid, shift_x + bx + x, line.baseline)).collect(),
++        glyphs: g.into_iter().map(|(gid, x)| (gid, shift_x + bx + x * st.stretch, line.baseline)).collect(),
+         cells: vec![],
+         fake_bold: false,
+         fake_italic: false,
++        stretch: st.stretch,
+         outline: None,
+         para: line.para,
+         chars: (0, 0),
+@@ -803,6 +804,7 @@ fn new_run(cell: &Cell, st: &Style, face: &Arc<FontFace>, para: usize, pos: &Cel
+         cells: vec![],
+         fake_bold: st.fake_bold,
+         fake_italic: st.fake_italic,
++        stretch: st.stretch_of(face),
+         outline: st.outline,
+         para,
+         chars: (pos.ci, pos.ci + 1),
+@@ -884,7 +886,7 @@ fn push_cell_glyphs(r: &mut GlyphRun, p: &ParaShaped, line: &LineInfo, place: &L
+ fn push_tatweel(r: &mut GlyphRun, face: Option<&Arc<FontFace>>, cell: &Cell, fill: (f64, f64), pos: &CellPos) {
+     let (cl, kash) = fill;
+     let tg = face.map(|f| f.glyph_for('\u{0640}')).unwrap_or(0);
+-    let tw = face.map(|f| f.advance(tg) * pos.size / f.upem.max(1.0)).unwrap_or(0.0);
++    let tw = face.map(|f| f.advance(tg) * r.stretch * pos.size / f.upem.max(1.0)).unwrap_or(0.0);
+     if tg != 0 && tw > 0.0 {
+         let count = ((kash / tw).ceil() as usize).clamp(1, 256);
+         for i in 0..count {
+diff --git a/crates/text/src/run.rs b/crates/text/src/run.rs
+index 56e6ead7c..f91181c52 100644
+--- a/crates/text/src/run.rs
++++ b/crates/text/src/run.rs
+@@ -15,6 +15,9 @@ pub struct GlyphRun {
+     pub fake_bold: bool,
+     /// Slant because the family has no italic face.
+     pub fake_italic: bool,
++    /// How much wider than designed the glyphs are drawn: 1, unless `face` stands in for a missing
++    /// font of another width.
++    pub stretch: f64,
+     pub outline: Option<(Rgba, f64)>,
+     /// Paragraph and character range this run covers (for hyperlinks, selection colours).
+     pub para: usize,
+@@ -36,13 +39,21 @@ pub struct GlyphRun {
+ pub const UPRIGHT_CENTRE: f64 = 0.38;
+ 
+ impl GlyphRun {
++    /// From font units (y up, as in the font's outlines already turned over) to points around a
++    /// glyph's origin: the size, the width of a stand-in and a made-up slant.
++    pub fn glyph_scale(&self) -> deckcraft_geom::Affine {
++        let k = self.size / self.face.upem.max(1.0);
++        let slant = if self.fake_italic { -0.2 } else { 0.0 };
++        deckcraft_geom::Affine::new([k * self.stretch, 0.0, slant * k, k, 0.0, 0.0])
++    }
++
+     /// The point an upright glyph at pen position (`x`, `y`) turns about: the centre of its em box,
+     /// `advance` wide (`None` when the run is not upright).
+     pub fn upright_centre(&self, gid: u32, x: f64, y: f64) -> Option<(f64, f64)> {
+         if !self.upright {
+             return None;
+         }
+-        let adv = self.face.advance(gid) * self.size / self.face.upem.max(1.0);
++        let adv = self.face.advance(gid) * self.stretch * self.size / self.face.upem.max(1.0);
+         Some((x + adv / 2.0, y - self.size * UPRIGHT_CENTRE))
+     }
+ }
+diff --git a/crates/text/src/shape.rs b/crates/text/src/shape.rs
+index 358d4ea25..c6645bd3d 100644
+--- a/crates/text/src/shape.rs
++++ b/crates/text/src/shape.rs
+@@ -124,6 +124,7 @@ fn bullet_face(db: &FontDb, st: &mut Style, label: &str) {
+     let chars: Vec<char> = label.chars().collect();
+     if !chars.is_empty() && !deckcraft_fonts::covers_cluster(&st.face, &chars) {
+         st.face = db.cascade(&chars, std::slice::from_ref(&st.face), st.style_name);
++        st.stretch = 1.0;
+     }
+ }
+ 
+@@ -421,6 +422,7 @@ fn shape_item(
+         let size = if st.is_some_and(|s| s.baseline != 0.0) { size * SUB_SUPER } else { size };
+         size / upem
+     };
++    let across = |cell: &Cell| scale_of(cell) * styles.get(cell.style).map_or(1.0, |s| s.stretch_of(face));
+     // Cluster heads in this item, ascending; each cluster spans to the next head.
+     let mut heads: Vec<usize> = glyphs.iter().filter_map(|g| char_at_byte.get(&g.cluster).copied()).filter(|h| range.contains(h)).collect();
+     heads.sort_unstable();
+@@ -433,10 +435,10 @@ fn shape_item(
+         if matches!(cell.ch, '\t'..='\u{b}') {
+             continue;
+         }
+-        let s = scale_of(cell);
++        let (s, sx) = (scale_of(cell), across(cell));
+         let w = width.entry(h).or_insert(0.0);
+-        cell.glyphs.push((g.gid, *w + g.x_offset as f64 * s, -(g.y_offset as f64) * s));
+-        *w += g.x_advance as f64 * s;
++        cell.glyphs.push((g.gid, *w + g.x_offset as f64 * sx, -(g.y_offset as f64) * s));
++        *w += g.x_advance as f64 * sx;
+         let e = lig.entry(h).or_insert((g.gid, 0));
+         e.1 += 1;
+     }
+@@ -453,7 +455,7 @@ fn shape_item(
+         if m > 1
+             && let Some(&(gid, 1)) = lig.get(&h)
+         {
+-            let s = cells.get(h).map(scale_of).unwrap_or(0.0);
++            let s = cells.get(h).map(across).unwrap_or(0.0);
+             let carets = deckcraft_fonts::ligature_carets(face, gid);
+             if carets.len() + 1 >= m {
+                 bounds.extend(carets.iter().take(m - 1).map(|c| (*c as f64 * s).clamp(0.0, w)));
+diff --git a/crates/text/src/style.rs b/crates/text/src/style.rs
+index f18581060..2b376820a 100644
+--- a/crates/text/src/style.rs
++++ b/crates/text/src/style.rs
+@@ -2,7 +2,7 @@ use super::fonts::known_face;
+ use super::run::{RunEffects, Underline};
+ use super::shape::run_effects;
+ use super::symbol::{is_symbol_font, symbol_code};
+-use super::{Arc, Caps, Ctx, Fill, FontFace, FontSlot, ParaProps, Rect, Rgba, RunProps, ScriptTag, Spacing, Strike, resolve};
++use super::{Arc, Caps, Ctx, Fill, FontDb, FontFace, FontSlot, ParaProps, Rect, Rgba, RunProps, ScriptTag, Spacing, Strike, resolve};
+ 
+ /// Values for fields (`slidenum`, `datetime…`, `footer`). `None` keeps the field's saved text.
+ pub trait Fields {
+@@ -40,6 +40,8 @@ pub(crate) struct Style {
+     pub(crate) alpha: f64,
+     pub(crate) fake_bold: bool,
+     pub(crate) fake_italic: bool,
++    /// How much wider `face` is drawn, so that it takes the room of the font it stands in for.
++    pub(crate) stretch: f64,
+     pub(crate) baseline: f64,
+     pub(crate) spacing: f64,
+     pub(crate) caps: Caps,
+@@ -69,6 +71,12 @@ pub(crate) struct Style {
+ }
+ 
+ impl Style {
++    /// How much wider than designed `face` is drawn: a face that only fills in for characters the
++    /// style's own lacks keeps its width.
++    pub(crate) fn stretch_of(&self, face: &Arc<FontFace>) -> f64 {
++        if Arc::ptr_eq(face, &self.face) { self.stretch } else { 1.0 }
++    }
++
+     /// Is `ch` drawn as a small capital? Not the code of a symbol, which has no capital.
+     pub(crate) fn small_capital(&self, ch: char) -> bool {
+         self.caps == Caps::Small && ch.is_lowercase() && symbol_code(ch, &self.own_symbols, self.sym.as_deref()).is_none()
+@@ -134,7 +142,15 @@ pub(crate) fn make_style(ctx: &Ctx, r: &RunProps, scale: f64, prompt: Option<Rgb
+     let family = resolve::font_family(ctx, r);
+     let bold = r.bold.unwrap_or(false);
+     let italic = r.italic.unwrap_or(false);
+-    let face = super::fonts::face(ctx.pres, &family, style_name(bold, italic));
++    let style = style_name(bold, italic);
++    let (face, stretch) = known_face(ctx.pres, &family, style).map_or_else(
++        || {
++            let face = FontDb::global().document_face(&family, style);
++            let stretch = FontDb::global().stretch(&family, &face, bold, italic);
++            (face, stretch)
++        },
++        |own| (own, 1.0),
++    );
+     let fake_bold = bold && face.weight < 550.0;
+     let fake_italic = italic && !face.italic;
+     let size = (r.size.unwrap_or(18.0) * scale).clamp(0.5, 4000.0);
+@@ -176,6 +192,7 @@ pub(crate) fn make_style(ctx: &Ctx, r: &RunProps, scale: f64, prompt: Option<Rgb
+         alpha,
+         fake_bold,
+         fake_italic,
++        stretch,
+         baseline: r.baseline.unwrap_or(0.0),
+         spacing: r.spacing.unwrap_or(0.0) * scale,
+         caps: r.caps.unwrap_or(Caps::None),
+diff --git a/crates/text/src/tests.rs b/crates/text/src/tests.rs
+index 1656bc24e..7edb8ac88 100644
+--- a/crates/text/src/tests.rs
++++ b/crates/text/src/tests.rs
+@@ -2346,3 +2346,27 @@ fn only_so_much_text_is_set_to_be_shown() {
+     assert!(shown[3] > whole / 2 && shown[3] < whole, "{shown:?}");
+     assert_eq!(shown[4..], [0; 2]);
+ }
++
++/// Text in a font that stands in for a missing one is laid out and drawn as wide as the missing one.
++#[test]
++fn a_stand_in_is_laid_out_and_drawn_at_its_stretch() {
++    let Some(family) = ["Verdana", "Arial Narrow", "Georgia", "Arial Black"].into_iter().find(|f| {
++        let db = FontDb::global();
++        db.stretch(f, &db.document_face(f, "Regular"), false, false) != 1.0
++    }) else {
++        return;
++    };
++    let (p, mut sh) = setup("one text", 600.0, 300.0);
++    let para = &mut sh.text.as_mut().unwrap().paragraphs[0];
++    para.props.bullet = Some(Bullet::None);
++    para.runs[0].props.font = Some(family.into());
++    let l = lay(&p, &sh, 600.0, 300.0);
++    let run = &l.runs[0];
++    assert_ne!(run.stretch, 1.0);
++    let natural = measure_str(&run.face, run.size, "one text").0;
++    let edges = &l.lines[0].edges;
++    let width = edges.last().unwrap().1 - edges[0].0;
++    assert!((width - natural * run.stretch).abs() < 0.01 * natural, "{width}, {natural} × {}", run.stretch);
++    let drawn = run.glyph_scale() * Point::new(run.face.upem, 0.0);
++    assert!((drawn.x - run.size * run.stretch).abs() < 1e-6);
++}

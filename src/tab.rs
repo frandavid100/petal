@@ -327,7 +327,7 @@ impl Tab {
             let bar = adw::TabBar::new();
             bar.set_view(Some(&window.tabs));
             bar.set_autohide(true);
-            crate::steady::watch(&bar);
+            posy_ui::tabs::watch(&bar);
             bars.append(&bar);
             let toasts = adw::ToastOverlay::new();
             toasts.set_child(Some(&paned));
@@ -730,11 +730,7 @@ impl Tab {
     /// La pestaña se ha soltado en otra ventana.
     pub fn move_to(&self, window: &Rc<Window>) {
         self.window.replace(Rc::downgrade(window));
-        // Oculta, acaba sus animaciones: si no, la de otra que se cierra sigue con lo que aquí se
-        // libera, y la app se cierra (libadwaita 1.9).
-        self.bar.set_visible(false);
-        self.bar.set_view(Some(&window.tabs));
-        self.bar.set_visible(true);
+        posy_ui::tabs::change_view(&self.bar, &window.tabs);
     }
 
     /// Dice si la última copia de recuperación se ha podido escribir.
@@ -758,6 +754,11 @@ impl Tab {
             old.dismiss();
         }
         self.toasts.add_toast(toast);
+        // En una ventana estrecha, el aviso largo ocupa dos líneas en vez de cortarse.
+        if let Some(label) = label_with(self.toasts.upcast_ref(), text) {
+            label.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            label.set_wrap(true);
+        }
     }
 
     /// El motor contesta en inglés y con detalles suyos: van a la salida de errores.
@@ -1344,4 +1345,30 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Rc<OnceCell<Zoom>>, gio
         .popover(&popover)
         .build();
     (button, zoom, show)
+}
+
+/// El texto de un aviso recién puesto: la biblioteca no deja ajustarlo de otra forma.
+fn label_with(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    let mut child = root.last_child();
+    while let Some(widget) = child {
+        if widget.type_().name() == "AdwToastWidget" {
+            return find_label(&widget, text);
+        }
+        child = widget.prev_sibling();
+    }
+    None
+}
+
+fn find_label(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    if let Some(label) = root.downcast_ref::<gtk::Label>() {
+        return (label.text() == text).then(|| label.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(label) = find_label(&widget, text) {
+            return Some(label);
+        }
+        child = widget.next_sibling();
+    }
+    None
 }

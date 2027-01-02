@@ -582,7 +582,12 @@ impl Canvas {
             snapshot.append_color(&gdk::RGBA::WHITE, &page);
             snapshot.pop();
         }
-        let accent = adw::StyleManager::default().accent();
+        let style = adw::StyleManager::default();
+        if style.is_high_contrast() {
+            let edge = self.color();
+            snapshot.append_border(&round, &[1.0; 4], &[edge; 4]);
+        }
+        let accent = style.accent();
         let (width, height) = (self.width(), self.height());
         let seen = (width, height, imp.origin.get(), k, accent);
         let kept = imp.above.borrow().as_ref().is_some_and(|a| a.0 == seen);

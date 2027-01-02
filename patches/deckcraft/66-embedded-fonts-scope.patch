@@ -1,0 +1,495 @@
+From a5dae82cdb1bf20061591772707a65e4cd8ffa3d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 20:56:22 +0000
+Subject: [PATCH] Keep a presentation's embedded fonts to itself
+
+They went into the fonts of the whole app, so they drew the text of other
+presentations and stayed in memory once theirs was closed. Each presentation
+now has its own, which share its bytes and go with it. A font that may not be
+embedded isn't drawn with; it stays in the file.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAydbdW7VkwkYx6XWj7
+---
+ crates/engine/src/cmd/file.rs     |  1 -
+ crates/engine/src/fonts.rs        | 31 +++--------------
+ crates/engine/src/tests.rs        | 56 ++++++++++++++++++++++++-------
+ crates/fonts/src/fontdb.rs        | 48 +++++++++++++++++++++-----
+ crates/fonts/src/lib.rs           | 13 ++++---
+ crates/fonts/src/tests.rs         | 19 +++++++++++
+ crates/model/src/lib.rs           | 30 ++++++++++++++++-
+ crates/pptx/src/convert.rs        |  1 +
+ crates/pptx/tests/it/roundtrip.rs |  1 +
+ crates/text/src/fonts.rs          | 29 ++++++++++++++++
+ crates/text/src/lib.rs            |  2 ++
+ crates/text/src/shape.rs          |  3 +-
+ crates/text/src/style.rs          | 15 ++++-----
+ 13 files changed, 188 insertions(+), 61 deletions(-)
+ create mode 100644 crates/text/src/fonts.rs
+
+diff --git a/crates/engine/src/cmd/file.rs b/crates/engine/src/cmd/file.rs
+index 6fa9d1e1..5e859876 100644
+--- a/crates/engine/src/cmd/file.rs
++++ b/crates/engine/src/cmd/file.rs
+@@ -295,7 +295,6 @@ pub fn outline_text(bytes: &[u8]) -> String {
+ 
+ pub fn add_opened(s: &mut Session, name: &str, path: Option<String>, p: Presentation) -> usize {
+     let title = std::path::Path::new(name).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| name.to_string());
+-    crate::fonts::install_embedded_fonts(&p);
+     let missing_fonts = crate::fonts::missing_fonts(&p);
+     let mut st = DocState::new(p, path, title);
+     super::design::remember_opened_themes(&mut st);
+diff --git a/crates/engine/src/fonts.rs b/crates/engine/src/fonts.rs
+index 3d99d3f5..9005a5a1 100644
+--- a/crates/engine/src/fonts.rs
++++ b/crates/engine/src/fonts.rs
+@@ -3,39 +3,18 @@
+ 
+ use std::collections::HashSet;
+ 
+-use deckcraft_fonts::FontDb;
+ use deckcraft_model::resolve::{self, Ctx};
+ use deckcraft_model::text::{Bullet, TextBody};
+ use deckcraft_model::{Presentation, Shape, ShapeKind};
+ 
+-/// Load each embedded face into the font database, so text in that family draws with the file's
+-/// font on a machine that doesn't have it. A face already loaded (bundled or installed) stays;
+-/// the part bytes are kept either way. MicroType Express subsets have no TrueType or OpenType
+-/// font to load and are left for the round trip.
+-pub fn install_embedded_fonts(p: &Presentation) {
+-    let db = FontDb::global();
+-    // Faces can name one media item many times; each is copied and enumerated once.
+-    let mut seen = HashSet::new();
+-    for font in &p.embedded_fonts {
+-        for id in font.faces().into_iter().flatten() {
+-            if !seen.insert(id) {
+-                continue;
+-            }
+-            let Some(item) = p.media(id) else { continue };
+-            let Some(sfnt) = deckcraft_fonts::embedded_sfnt(&item.data) else { continue };
+-            db.add_font(sfnt.to_vec());
+-        }
+-    }
+-}
+-
+ /// The font families the slides' text is drawn in (theme fonts resolved, bullet fonts included)
+-/// that aren't installed or bundled, sorted, without duplicates (case-insensitive). Names that
+-/// start with a dot are macOS hidden system fonts (`.SF NS`); they never appear in a font list
+-/// and can't be installed, so they aren't reported.
++/// that aren't installed, bundled or carried by the presentation, sorted, without duplicates
++/// (case-insensitive). Names that start with a dot are macOS hidden system fonts (`.SF NS`); they
++/// never appear in a font list and can't be installed, so they aren't reported.
+ pub fn missing_fonts(p: &Presentation) -> Vec<String> {
+-    let db = FontDb::global();
+     // used_fonts is already free of case-insensitive duplicates.
+-    let mut out: Vec<String> = used_fonts(p).into_iter().filter(|f| !f.starts_with('.') && !db.has_family(f)).collect();
++    let mut out: Vec<String> =
++        used_fonts(p).into_iter().filter(|f| !f.starts_with('.') && deckcraft_text::known_face(p, f, "Regular").is_none()).collect();
+     out.sort_by_key(|f| f.to_lowercase());
+     out
+ }
+diff --git a/crates/engine/src/tests.rs b/crates/engine/src/tests.rs
+index 8b148aa8..c780fa6f 100644
+--- a/crates/engine/src/tests.rs
++++ b/crates/engine/src/tests.rs
+@@ -3389,24 +3389,56 @@ fn a_macos_hidden_system_font_is_not_reported_missing() {
+     assert!(s.doc().unwrap().missing_fonts.is_empty());
+ }
+ 
+-#[test]
+-fn an_embedded_face_is_used_when_the_machine_lacks_it() {
++/// A presentation with text in a font that it carries, when there is one.
++fn deck_with_font(font: Option<Vec<u8>>) -> String {
+     let mut p = deckcraft_model::Presentation::default();
+     let slide = std::sync::Arc::make_mut(&mut p.slides[0]);
+     let mut body = deckcraft_model::text::TextBody::from_text("Hello");
+     body.paragraphs[0].runs[0].props.font = Some("DeckCraft Colr Squares".into());
+     slide.shapes[0].text = Some(body);
+-    let id = p
+-        .add_media("font1.fntdata", "application/x-fontdata", include_bytes!("../../render/tests/fixtures/colr-squares.ttf").to_vec())
+-        .expect("media");
+-    p.embedded_fonts.push(deckcraft_model::EmbeddedFont { typeface: "DeckCraft Colr Squares".into(), regular: Some(id), ..Default::default() });
+-    let data = crate::cmd::base64_encode(&crate::cmd::file::save_bytes(&p, "pptx").unwrap());
++    if let Some(font) = font {
++        let id = p.add_media("font1.fntdata", "application/x-fontdata", font);
++        p.embedded_fonts.push(deckcraft_model::EmbeddedFont { typeface: "DeckCraft Colr Squares".into(), regular: id, ..Default::default() });
++    }
++    crate::cmd::base64_encode(&crate::cmd::file::save_bytes(&p, "pptx").unwrap())
++}
++
++#[test]
++fn an_embedded_font_is_its_presentations_alone() {
++    let font = include_bytes!("../../render/tests/fixtures/colr-squares.ttf").to_vec();
+     let mut s = Session::with_new();
+-    let r = s.execute("file.openBytes", &json!({"name": "fonts.pptx", "data": data})).unwrap();
+-    assert_eq!(r["missingFonts"], json!([]));
+-    let font = s.doc().unwrap().doc.embedded_fonts.first().unwrap();
+-    assert_eq!(font.typeface, "DeckCraft Colr Squares");
+-    assert!(font.regular.is_some());
++    let mut missing = |font| {
++        let r = s.execute("file.openBytes", &json!({"name": "fonts.pptx", "data": deck_with_font(font)})).unwrap();
++        r["missingFonts"].as_array().unwrap().len()
++    };
++    assert_eq!(missing(None), 1);
++    assert_eq!(missing(Some(font)), 0);
++    assert_eq!(missing(None), 1);
++    s.set_active(s.docs.len() - 2);
++    let doc = &s.doc().unwrap().doc;
++    let embedded = &doc.embedded_fonts[0];
++    let part = std::sync::Arc::downgrade(&doc.media(embedded.regular.unwrap()).unwrap().data);
++    let face = deckcraft_text::known_face(doc, &embedded.typeface, "Bold").unwrap();
++    assert_eq!(face.family, "DeckCraft Colr Squares");
++    drop(face);
++    s.execute("file.close", &json!({})).unwrap();
++    assert!(part.upgrade().is_none(), "the font goes with its presentation");
++}
++
++#[test]
++fn a_font_that_may_not_be_embedded_is_kept_but_not_drawn_with() {
++    let mut font = include_bytes!("../../render/tests/fixtures/colr-squares.ttf").to_vec();
++    let at = (12..).step_by(16).find(|&i| &font[i..i + 4] == b"OS/2").unwrap();
++    let os2 = u32::from_be_bytes(font[at + 8..at + 12].try_into().unwrap()) as usize;
++    // fsType: restricted.
++    font[os2 + 8..os2 + 10].copy_from_slice(&2u16.to_be_bytes());
++    let mut s = Session::with_new();
++    let r = s.execute("file.openBytes", &json!({"name": "fonts.pptx", "data": deck_with_font(Some(font.clone()))})).unwrap();
++    assert_eq!(r["missingFonts"], json!(["DeckCraft Colr Squares"]));
++    let saved = crate::cmd::file::save_bytes(&s.doc().unwrap().doc, "pptx").unwrap();
++    let again = deckcraft_pptx::import(&saved).unwrap();
++    let id = again.embedded_fonts[0].regular.unwrap();
++    assert!(*again.media(id).unwrap().data == font);
+ }
+ 
+ #[test]
+diff --git a/crates/fonts/src/fontdb.rs b/crates/fonts/src/fontdb.rs
+index 321d13f9..b3e19f3d 100644
+--- a/crates/fonts/src/fontdb.rs
++++ b/crates/fonts/src/fontdb.rs
+@@ -172,6 +172,18 @@ pub const MISSING_FONT_FAMILY: &str = "Calibri";
+ enum FontBytes {
+     Static(&'static [u8]),
+     Owned(Arc<[u8]>),
++    /// A part of a presentation's own bytes, shared with it.
++    Part(Arc<Vec<u8>>, std::ops::Range<usize>),
++}
++
++impl FontBytes {
++    fn get(&self) -> &[u8] {
++        match self {
++            FontBytes::Static(b) => b,
++            FontBytes::Owned(v) => v,
++            FontBytes::Part(v, part) => v.get(part.clone()).unwrap_or_default(),
++        }
++    }
+ }
+ 
+ /// One loaded font face.
+@@ -277,11 +289,23 @@ impl std::fmt::Debug for FontFace {
+ }
+ 
+ impl FontFace {
+-    pub fn data(&self) -> &[u8] {
+-        match &self.bytes {
+-            FontBytes::Static(b) => b,
+-            FontBytes::Owned(v) => v,
++    /// The face in an embedded-font part ([`crate::embedded_sfnt`]). It isn't added to the
++    /// database: it is its presentation's alone, whose bytes it shares, and goes with it. None
++    /// when the part has no font that can be read, or the font may not be embedded.
++    pub fn embedded(part: &Arc<Vec<u8>>) -> Option<Arc<FontFace>> {
++        let range = crate::embedded_range(part)?;
++        let sfnt = part.get(range.clone())?;
++        let (index, family, style, coords) = enumerate_faces(sfnt).into_iter().next()?;
++        let font = skrifa::FontRef::from_index(sfnt, index).ok()?;
++        if !may_be_embedded(&font) {
++            return None;
+         }
++        let bytes = FontBytes::Part(part.clone(), range);
++        make_face(bytes, index, family, style, coords).map(Arc::new)
++    }
++
++    pub fn data(&self) -> &[u8] {
++        self.bytes.get()
+     }
+     pub fn skrifa(&self) -> Option<skrifa::FontRef<'_>> {
+         skrifa::FontRef::from_index(self.data(), self.index).ok()
+@@ -748,11 +772,19 @@ fn line_split(f: &skrifa::FontRef, ascent: f64, descent: f64, upem: f64) -> f64
+     if total > upem * 1.5 { 0.81 } else { (a / total).clamp(0.5, 1.0) }
+ }
+ 
++/// Whether the font's licence lets a document carry it to be read (OS/2 `fsType`): not when it is
++/// restricted, nor when only its bitmaps may go. The least restrictive permission given counts.
++fn may_be_embedded(f: &skrifa::FontRef) -> bool {
++    use skrifa::raw::TableProvider;
++    const RESTRICTED: u16 = 0x2;
++    const USAGE: u16 = 0xE;
++    const BITMAPS_ONLY: u16 = 0x200;
++    let permissions = f.os2().map_or(0, |os2| os2.fs_type());
++    permissions & USAGE != RESTRICTED && permissions & BITMAPS_ONLY == 0
++}
++
+ fn make_face(bytes: FontBytes, index: u32, family: String, style: String, coords: Vec<([u8; 4], f32)>) -> Option<FontFace> {
+-    let data: &[u8] = match &bytes {
+-        FontBytes::Static(b) => b,
+-        FontBytes::Owned(v) => v,
+-    };
++    let data = bytes.get();
+     let f = skrifa::FontRef::from_index(data, index).ok()?;
+     let settings: Vec<(skrifa::Tag, f32)> = coords.iter().map(|(t, v)| (skrifa::Tag::new(t), *v)).collect();
+     let location = if coords.is_empty() { Location::default() } else { f.axes().location(settings.iter().copied()) };
+diff --git a/crates/fonts/src/lib.rs b/crates/fonts/src/lib.rs
+index 7aea1153..036e5167 100644
+--- a/crates/fonts/src/lib.rs
++++ b/crates/fonts/src/lib.rs
+@@ -47,7 +47,12 @@ pub fn japanese_fonts() -> impl Iterator<Item = &'static CraftFont> {
+ /// at byte 34, from the W3C Embedded OpenType submission). A MicroType Express subset is neither,
+ /// so this returns none; the original part stays in the file for the round trip.
+ pub fn embedded_sfnt(part: &[u8]) -> Option<&[u8]> {
+-    eot_payload(part).or_else(|| sfnt_or_collection(part).then_some(part))
++    part.get(embedded_range(part)?)
++}
++
++/// Where [`embedded_sfnt`] is in the part.
++pub(crate) fn embedded_range(part: &[u8]) -> Option<std::ops::Range<usize>> {
++    eot_payload(part).or_else(|| sfnt_or_collection(part).then_some(0..part.len()))
+ }
+ 
+ fn sfnt_or_collection(b: &[u8]) -> bool {
+@@ -60,7 +65,7 @@ fn sfnt_or_collection(b: &[u8]) -> bool {
+ }
+ 
+ /// Font data at the end of an Embedded OpenType blob, when the header is one.
+-fn eot_payload(b: &[u8]) -> Option<&[u8]> {
++fn eot_payload(b: &[u8]) -> Option<std::ops::Range<usize>> {
+     if b.len() < 82 || u16::from_le_bytes([b[34], b[35]]) != 0x504C {
+         return None;
+     }
+@@ -73,8 +78,8 @@ fn eot_payload(b: &[u8]) -> Option<&[u8]> {
+     if font_size < 12 || eot_size < font_size.saturating_add(82) || eot_size > b.len() {
+         return None;
+     }
+-    let font = b.get(eot_size - font_size..eot_size)?;
+-    sfnt_or_collection(font).then_some(font)
++    let font = eot_size - font_size..eot_size;
++    sfnt_or_collection(b.get(font.clone())?).then_some(font)
+ }
+ 
+ /// Japanese faces in document-fallback order: Mincho (serif) families first, matching the
+diff --git a/crates/fonts/src/tests.rs b/crates/fonts/src/tests.rs
+index 9566855c..a992046b 100644
+--- a/crates/fonts/src/tests.rs
++++ b/crates/fonts/src/tests.rs
+@@ -464,3 +464,22 @@ fn disabling_system_fallback_gates_automatic_family_loads() {
+     db.set_system_fallback(false);
+     assert!(!db.system_fallback_enabled());
+ }
++
++#[test]
++fn a_damaged_embedded_font_does_no_harm() {
++    let font = include_bytes!("../../render/tests/fixtures/colr-squares.ttf");
++    let draw = |bytes: Vec<u8>| {
++        let Some(face) = FontFace::embedded(&std::sync::Arc::new(bytes)) else { return };
++        let glyph = face.glyph_for('A');
++        let _ = (FontDb::global().outline(&face, glyph), face.advance(glyph), face.is_color(), face.covers('A'));
++        let _ = shape_range(&face, "A", 0..1, &ShapeParams::default(), |c| c);
++    };
++    for at in 0..font.len() {
++        if at % 7 == 0 {
++            draw(font[..at].to_vec());
++        }
++        let mut changed = font.to_vec();
++        changed[at] ^= 0xFF;
++        draw(changed);
++    }
++}
+diff --git a/crates/model/src/lib.rs b/crates/model/src/lib.rs
+index 790a0d28..e5e66b6c 100644
+--- a/crates/model/src/lib.rs
++++ b/crates/model/src/lib.rs
+@@ -22,7 +22,8 @@ pub mod theme;
+ mod trendline;
+ pub mod words;
+ 
+-use std::sync::Arc;
++use std::any::Any;
++use std::sync::{Arc, OnceLock};
+ 
+ pub use deckcraft_color::{ColorScheme, ColorTransform, Rgba, SchemeSlot};
+ pub use deckcraft_geom::{Rect, Size, Xfrm};
+@@ -1043,6 +1044,33 @@ pub struct EmbeddedFont {
+     pub bold: Option<MediaId>,
+     pub italic: Option<MediaId>,
+     pub bold_italic: Option<MediaId>,
++    /// The faces once read, for whoever draws with them.
++    #[serde(skip)]
++    pub read: Kept,
++}
++
++/// Something worked out from a part of the presentation, kept as long as that part: its clones
++/// share it. It is not content, so it makes no difference when they are compared.
++#[derive(Clone, Default)]
++pub struct Kept(Arc<OnceLock<Arc<dyn Any + Send + Sync>>>);
++
++impl Kept {
++    /// The value kept, worked out the first time. None when it was kept as another type.
++    pub fn get<T: Any + Send + Sync>(&self, make: impl FnOnce() -> T) -> Option<Arc<T>> {
++        self.0.get_or_init(|| Arc::new(make())).clone().downcast().ok()
++    }
++}
++
++impl PartialEq for Kept {
++    fn eq(&self, _: &Self) -> bool {
++        true
++    }
++}
++
++impl std::fmt::Debug for Kept {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("Kept")
++    }
+ }
+ 
+ impl EmbeddedFont {
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+index 20370956..d8f918db 100644
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -2432,6 +2432,7 @@ pub(crate) fn pres_from_craft(p: craft_pptx::Presentation) -> deckcraft_model::P
+                 bold: f.bold.map(media_id_from),
+                 italic: f.italic.map(media_id_from),
+                 bold_italic: f.bold_italic.map(media_id_from),
++                ..Default::default()
+             })
+             .collect(),
+         table_styles: p.table_styles.into_iter().map(table_style_def_from).collect(),
+diff --git a/crates/pptx/tests/it/roundtrip.rs b/crates/pptx/tests/it/roundtrip.rs
+index 4b665fbe..ed10ec0d 100644
+--- a/crates/pptx/tests/it/roundtrip.rs
++++ b/crates/pptx/tests/it/roundtrip.rs
+@@ -1480,6 +1480,7 @@ fn embedded_fonts_round_trip() {
+         bold: Some(bold),
+         italic: Some(regular),
+         bold_italic: None,
++        ..Default::default()
+     });
+     // The same typeface again is one entry: PowerPoint requires each typeface once.
+     p.embedded_fonts.push(deckcraft_model::EmbeddedFont { typeface: "Deck Test Face".into(), regular: Some(bold), ..Default::default() });
+diff --git a/crates/text/src/fonts.rs b/crates/text/src/fonts.rs
+new file mode 100644
+index 00000000..b1a7865e
+--- /dev/null
++++ b/crates/text/src/fonts.rs
+@@ -0,0 +1,29 @@
++//! The fonts a presentation's text is drawn with: the machine's, and the ones it carries.
++
++use deckcraft_model::Presentation;
++
++use super::{Arc, FontDb, FontFace};
++
++/// The face of `family` closest to the style, when this machine or the presentation has the family.
++/// The machine's comes first. A font that the presentation carries is for its own text alone.
++pub fn known_face(p: &Presentation, family: &str, style: &str) -> Option<Arc<FontFace>> {
++    let db = FontDb::global();
++    if db.has_family(family) {
++        return Some(db.face(family, style));
++    }
++    let font = p.embedded_fonts.iter().find(|f| f.typeface.trim().eq_ignore_ascii_case(family.trim()))?;
++    let faces = font.read.get(|| font.faces().map(|id| FontFace::embedded(&p.media(id?)?.data)))?;
++    // In `EmbeddedFont::faces`'s order; the slant matters more than the weight.
++    let order = match (style.contains("Bold"), style.contains("Italic")) {
++        (false, false) => [0, 1, 2, 3],
++        (true, false) => [1, 0, 3, 2],
++        (false, true) => [2, 3, 0, 1],
++        (true, true) => [3, 2, 1, 0],
++    };
++    order.into_iter().find_map(|i| faces.get(i)?.clone())
++}
++
++/// The face text in `family` is drawn with: a stand-in when neither has it.
++pub(crate) fn face(p: &Presentation, family: &str, style: &str) -> Arc<FontFace> {
++    known_face(p, family, style).unwrap_or_else(|| FontDb::global().document_face(family, style))
++}
+diff --git a/crates/text/src/lib.rs b/crates/text/src/lib.rs
+index 3c858b17..d8caa008 100644
+--- a/crates/text/src/lib.rs
++++ b/crates/text/src/lib.rs
+@@ -37,6 +37,7 @@ use deckcraft_model::{Fill, Shape};
+ use unicode_segmentation::UnicodeSegmentation;
+ 
+ mod breaking;
++mod fonts;
+ mod layout;
+ mod run;
+ mod shape;
+@@ -46,6 +47,7 @@ mod symbol;
+ #[cfg(test)]
+ use breaking::{LINE_PITCH, break_opportunities, measure_str};
+ pub use craft::text::lists::autonum;
++pub use fonts::known_face;
+ #[cfg(test)]
+ pub(crate) use layout::LAYOUT_PASSES;
+ pub use layout::layout;
+diff --git a/crates/text/src/shape.rs b/crates/text/src/shape.rs
+index 401d09d1..358d4ea2 100644
+--- a/crates/text/src/shape.rs
++++ b/crates/text/src/shape.rs
+@@ -1,4 +1,5 @@
+ use super::autonum;
++use super::fonts::known_face;
+ use super::run::{RunEffects, TextShadow};
+ use super::style::{Cell, Opts, ParaShaped, Style, face_chain, make_style};
+ use super::symbol::{covers_symbol, is_symbol_font, map_symbol_bullet, symbol_code, symbol_fallback_char, symbol_font_char, symbol_map_char};
+@@ -198,7 +199,7 @@ fn shape_cells(
+         // glyphs to real Unicode, so the PUA code is remapped to that character when shaping.
+         let code = cluster.first().and_then(|c| symbol_code(*c, &st.own_symbols, st.sym.as_deref()));
+         let sym_face =
+-            code.filter(|(_, f)| db.has_family(f)).map(|(c, f)| (c, db.face(f, st.style_name))).filter(|(c, f)| covers_symbol(f, *c)).map(|(_, f)| f);
++            code.and_then(|(c, f)| Some((c, known_face(ctx.pres, f, st.style_name)?))).filter(|(c, f)| covers_symbol(f, *c)).map(|(_, f)| f);
+         // Without that font, the code draws as the Unicode look-alike (not a missing-glyph box).
+         let mapped: Vec<char>;
+         let cluster = match code.and_then(|(c, f)| symbol_fallback_char(c, Some(f))).filter(|_| sym_face.is_none()) {
+diff --git a/crates/text/src/style.rs b/crates/text/src/style.rs
+index d58e9482..f1858106 100644
+--- a/crates/text/src/style.rs
++++ b/crates/text/src/style.rs
+@@ -1,7 +1,8 @@
++use super::fonts::known_face;
+ use super::run::{RunEffects, Underline};
+ use super::shape::run_effects;
+ use super::symbol::{is_symbol_font, symbol_code};
+-use super::{Arc, Caps, Ctx, Fill, FontDb, FontFace, FontSlot, ParaProps, Rect, Rgba, RunProps, ScriptTag, Spacing, Strike, resolve};
++use super::{Arc, Caps, Ctx, Fill, FontFace, FontSlot, ParaProps, Rect, Rgba, RunProps, ScriptTag, Spacing, Strike, resolve};
+ 
+ /// Values for fields (`slidenum`, `datetime…`, `footer`). `None` keeps the field's saved text.
+ pub trait Fields {
+@@ -133,7 +134,7 @@ pub(crate) fn make_style(ctx: &Ctx, r: &RunProps, scale: f64, prompt: Option<Rgb
+     let family = resolve::font_family(ctx, r);
+     let bold = r.bold.unwrap_or(false);
+     let italic = r.italic.unwrap_or(false);
+-    let face = FontDb::global().document_face(&family, style_name(bold, italic));
++    let face = super::fonts::face(ctx.pres, &family, style_name(bold, italic));
+     let fake_bold = bold && face.weight < 550.0;
+     let fake_italic = italic && !face.italic;
+     let size = (r.size.unwrap_or(18.0) * scale).clamp(0.5, 4000.0);
+@@ -199,15 +200,13 @@ pub(crate) fn make_style(ctx: &Ctx, r: &RunProps, scale: f64, prompt: Option<Rgb
+ /// The faces to try for a cluster of `slot`/`script` in style `st`, in order: the slot's
+ /// typeface, the theme's font for the script (`a:font[@script]`), then the run's Latin face.
+ pub(crate) fn face_chain(ctx: &Ctx, st: &Style, slot: FontSlot, script: Option<ScriptTag>) -> Vec<Arc<FontFace>> {
+-    let db = FontDb::global();
+     let mut chain: Vec<Arc<FontFace>> = Vec::with_capacity(3);
+     let mut push = |family: &str| {
+         // Only families that exist: `FontDb::face` would substitute the default face.
+-        if db.has_family(family) {
+-            let f = db.face(family, st.style_name);
+-            if !chain.iter().any(|c| Arc::ptr_eq(c, &f)) {
+-                chain.push(f);
+-            }
++        if let Some(f) = known_face(ctx.pres, family, st.style_name)
++            && !chain.iter().any(|c| Arc::ptr_eq(c, &f))
++        {
++            chain.push(f);
+         }
+     };
+     match slot {
+-- 
+2.43.0
+

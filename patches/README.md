@@ -91,13 +91,20 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/ppt-shows` | Cómo se presenta un .ppt (en bucle, en un quiosco, sin tiempos, solo unas diapositivas) y sus selecciones | deckcraft |
 | `fix/ppt-tables` | Las tablas de un .ppt, que llegaban como un grupo de rectángulos y líneas | deckcraft |
 | `fix/ppt-embedded` | Los objetos incrustados de un `.ppt` (hojas de cálculo, documentos) conservan sus datos, y no solo su imagen. | deckcraft |
-| `fix/ppt-fonts` | Las letras incrustadas en un `.ppt`, que se perdían al guardarlo como `.pptx` |
+| `fix/ppt-fonts` | Las letras incrustadas en un `.ppt`, que se perdían al guardarlo como `.pptx` | deckcraft |
+| `fix/embedded-fonts-scope` | Las letras que trae una presentación solo valen para ella y se liberan al cerrarla; antes se quedaban para todas. Las que no permiten ir incrustadas no se usan para dibujar. | deckcraft |
+| no se propone hasta que decidan sobre `crates/ppt` (deckcraft 2399) | Las imágenes PICT de un `.ppt`, del Mac antiguo, se conservan al guardar. Y el borde doble o de guiones de un objeto incrustado | deckcraft |
+| 87 (craft-libs) y 89 (deckcraft, espera a la 88) | Las imágenes PICT se dibujan, en `.ppt` y en `.pptx`, con los signos de sus fórmulas | deckcraft |
+| 88 | Los paréntesis, corchetes y llaves altos de las fórmulas guardadas como imagen WMF, EMF o PICT: salían como puntos | deckcraft |
 | espera a craft-libs 4280 y 2890 | Las animaciones de un `.ppt`, que se perdían enteras | deckcraft |
 | espera a la propuesta 65 y a craft-libs 4280 y 2890 | Los sonidos y los vídeos de un `.ppt`, que se quedaban en su imagen | deckcraft |
 | `perf/shrink-pictures` | Las fotos grandes se reducen por filas antes de dibujarlas: más deprisa y con los mismos píxeles | deckcraft |
 | `perf/read-slides-once` | Al abrir, cada diapositiva se lee y se copia una sola vez | deckcraft |
 | no se propone: los autores solo dan una de esas pasadas | Al abrir, las partes sin contenido alternativo no se recorren buscándolo | craft-libs |
 | por proponer | Al abrir, lo leído de cada diapositiva se suelta en cuanto se usa: la mayor ocupaba 507 MiB y ahora 330 | craft-libs |
+| `fix/shrunk-text-size` | El texto que se encoge para caber guardaba su tamaño redondeado hacia arriba: al volver a abrir podía saltar de línea en otro sitio | deckcraft |
+| `fix/layout-animations` | Al cambiar de diseño o quitar la fecha, el pie o el número, el hueco que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
+| `petal-dibujo` (sin proponer) | Las letras de Windows que no están instaladas (Verdana, Arial Black, Tahoma…) se dibujaban todas con la de Calibri, más estrecha: ahora, con una parecida y ocupando lo mismo | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
@@ -131,7 +138,6 @@ todos aceptados, borra `vendor` y sus `[patch]` y vuelve a apuntar a storytold/d
 - Los sonidos WAV incrustados a la manera antigua pasan a guardarse como los de ahora.
 - Los identificadores de creación de las páginas de notas y de las filas y columnas de las tablas. PowerPoint los vuelve a crear.
 - El nombre del sonido de una transición, y las miniaturas y los datos de impresora del archivo.
-- Las imágenes PICT de Mac de los .ppt, que no se ven.
 
 Con las 5.359 presentaciones .pptx de prueba, `src/losses.rs` solo encuentra pérdidas en 13: macros,
 firmas y archivos hechos a propósito para probar otros programas. Las 2.103 .ppt se abren y se guardan.

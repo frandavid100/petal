@@ -61,6 +61,8 @@ def shared(share, common):
         copy(file, share / "hunspell" if words else licenses / "dictionaries")
     tree(common / "licenses", licenses)
     tree(FFMPEG / "licenses", licenses / "ffmpeg")
+    # Va dentro de la biblioteca de GTK, que se vuelve a compilar para los lectores de pantalla.
+    tree(ROOT / "packaging/accesskit", licenses / "accesskit")
     copy(ROOT / "LICENSE", licenses)
     for kind in ("MIT", "APACHE"):
         shutil.copy2(ROOT / f"vendor/craft-pptx/LICENSE-{kind}", licenses / f"craft-pptx-{kind}.txt")
@@ -81,6 +83,7 @@ def record(folder, packages):
         f"Source: https://github.com/frandavid100/petal/tree/{source}\n"
         f"Libraries: BUILD.json has their versions, {origin} their recipes, and\n"
         "https://github.com/FFmpeg/FFmpeg the source of FFmpeg, built with packaging/ffmpeg.sh.\n"
+        "GTK is rebuilt with AccessKit: packaging/gtk-accesskit.sh in frandavid100/posy-ui.\n"
         "License: GPL-3.0-or-later. The other licenses are in share/licenses.\n", encoding="utf-8")
 
 
