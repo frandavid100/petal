@@ -1,13 +1,16 @@
-# Envuelve en un MSIX un paquete de Windows ya probado y lo usa como lo haría Windows. No publica
-# ni envía nada a la tienda. Como el de Leaf.
+# Envuelve en un MSIX un paquete de Windows ya probado y lo usa como lo haría Windows. Solo lo envía
+# a la tienda si se lanza a mano en `main` con `send`. Como el de Leaf.
 name: Petal para la Microsoft Store
 on:
   workflow_dispatch:
     inputs:
       run:
-        description: Ejecución de «Petal para Windows y Mac» que se envuelve
-        required: true
+        description: Ejecución de «Petal para Windows y Mac» que se envuelve. Vacía, solo comprueba el acceso a la tienda
         type: string
+      send:
+        description: Enviarlo a la tienda si pasa todas las pruebas
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/microsoft-store.yml
@@ -17,13 +20,30 @@ permissions:
   actions: read
 concurrency:
   group: microsoft-store-${{ github.ref }}
-  cancel-in-progress: true
+  # Un envío no se corta a medias.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   # Para ver las capturas sin bajar el artefacto.
   VER_CAPTURA: '1'
 jobs:
+  access:
+    name: Acceso a la tienda
+    # Las PR de otras copias del repositorio no reciben los secretos.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+      AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+      AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Entrar sin cambiar nada
+        run: python3 -I packaging/microsoft-store/send.py check
+
   samples:
     name: Muestras
+    if: inputs.run || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -41,6 +61,7 @@ jobs:
 
   package:
     name: Empaquetar
+    if: inputs.run || github.event_name == 'pull_request'
     runs-on: windows-2022
     timeout-minutes: 15
     defaults:
@@ -137,3 +158,22 @@ jobs:
           }
           "En conjunto: $($xml.REPORT.OVERALL_RESULT)"
           if ($xml.REPORT.OVERALL_RESULT -eq 'FAIL') { throw 'El paquete no pasa las pruebas de Microsoft' }
+
+  send:
+    name: Enviar a la tienda
+    if: inputs.send && github.ref == 'refs/heads/main'
+    needs: [access, use, certify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+      AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+      AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: petal-microsoft-store
+          path: dist/store
+      - name: Enviar la actualización
+        run: python3 -I packaging/microsoft-store/send.py send dist/store

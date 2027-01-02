@@ -1,0 +1,5 @@
+{
+  "version": "0.1.0-beta.10",
+  "en": "Old .ppt files keep much more when you save them as .pptx.\nSaving no longer damages the original when the disk is full, and dragging tabs no longer closes Petal.\nPhotos, fonts, gradients and WordArt titles look more like in PowerPoint.\nPetal uses less memory and opens the slowest files sooner.\nScreen readers can read what is inside the window. Nobody has yet tried it with NVDA or Narrator: tell us how it works for you.",
+  "es": "Los .ppt antiguos conservan mucho más al guardarlos como .pptx.\nGuardar ya no estropea el original cuando el disco está lleno, y arrastrar pestañas ya no cierra Petal.\nLas fotos, las letras, los degradados y los títulos de WordArt se ven más como en PowerPoint.\nPetal gasta menos memoria y abre antes los archivos más lentos.\nLos lectores de pantalla leen lo que hay dentro de la ventana. Nadie lo ha probado todavía con NVDA o Narrador: cuéntanos qué tal te funciona."
+}
