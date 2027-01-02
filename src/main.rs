@@ -160,12 +160,22 @@ fn application() -> adw::Application {
             &css,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
-        // Con alto contraste, las miniaturas llevan un borde que se ve.
+        if graphics::without_card() {
+            let css = gtk::CssProvider::new();
+            css.load_from_string(graphics::STYLE);
+            // Por encima del de posy-ui, que se carga después.
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &css,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+        // Con alto contraste, las miniaturas llevan un borde que se ve. Por encima de los otros dos estilos.
         let contrast = gtk::CssProvider::new();
         gtk::style_context_add_provider_for_display(
             &display,
             &contrast,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
         );
         let style = adw::StyleManager::default();
         let update = move |style: &adw::StyleManager| {
@@ -177,16 +187,6 @@ fn application() -> adw::Application {
         };
         update(&style);
         style.connect_high_contrast_notify(update);
-        if graphics::without_card() {
-            let css = gtk::CssProvider::new();
-            css.load_from_string(graphics::STYLE);
-            // Por encima del de posy-ui, que se carga después.
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &css,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-            );
-        }
         gtk::Window::set_default_icon_name(app_id());
         posy_ui::access::show_spin_rows();
         theme::restore();
