@@ -1,0 +1,25 @@
+From f0e9a09239ce377c6ed103a9005416301b4fda42 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 08:03:24 +0000
+Subject: [PATCH] Tests: read the pixels of the shadowed group as clippy asks
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAxBjqjXSLZ6CqYyTGo
+---
+ crates/render/src/tests_placed_group.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crates/render/src/tests_placed_group.rs b/crates/render/src/tests_placed_group.rs
+index d69db2cb..b2086676 100644
+--- a/crates/render/src/tests_placed_group.rs
++++ b/crates/render/src/tests_placed_group.rs
+@@ -135,5 +135,5 @@ fn a_group_with_a_shadow_draws_all_its_text() {
+     long.text = Some(TextBody::from_text(&"a b ".repeat(MAX_SHOWN / 7)));
+     children.insert(0, long);
+     let img = crate::render_slide(&p, 0, &crate::RenderOpts::default());
+-    assert!(img.pixels.chunks_exact(4).any(|c| c[0] < 40 && c[1] < 40 && c[2] < 40), "the text is black over its red shadow");
++    assert!(img.pixels.as_chunks::<4>().0.iter().any(|c| c[0] < 40 && c[1] < 40 && c[2] < 40), "the text is black over its red shadow");
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,303 @@
+From d84fa195da2826e35c0243044bf3409e883315a0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 08:07:29 +0000
+Subject: [PATCH] Text fields: composing, cutting, replacing and input methods
+ take a field whole
+
+Text composed inside a field stays apart from it as it changes, cutting copies
+what it removes, a request to delete characters next to the caret moves it by
+what went, and text given anew keeps the part of a field that stays.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAxBjqjXSLZ6CqYyTGo
+---
+ crates/engine/src/cmd/edit.rs       | 11 ++++++
+ crates/engine/src/cmd/text/caret.rs | 54 ++++++++++++-------------
+ crates/engine/src/cmd/text/ime.rs   | 61 +++++++++++++++++++++++++++++
+ crates/model/src/edit.rs            | 45 +++++++++++++++++----
+ 4 files changed, 136 insertions(+), 35 deletions(-)
+
+diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
+index 774d9847..d69117ca 100644
+--- a/crates/engine/src/cmd/edit.rs
++++ b/crates/engine/src/cmd/edit.rs
+@@ -217,6 +217,17 @@ fn copied_html(s: &Session) -> String {
+ 
+ fn cut(s: &mut Session, p: &Value) -> Result<Value> {
+     let caret = copying_caret(s);
++    // What is copied is what goes, and a field goes whole.
++    let st = s.doc_mut()?;
++    let whole = st.selection.text.as_ref().and_then(|t| {
++        let (a, b) = t.ordered();
++        Some(deckcraft_model::edit::whole(super::text::body_of(st, t)?, a, b))
++    });
++    if let (Some(t), Some((a, b))) = (st.selection.text.as_mut(), whole)
++        && t.is_range()
++    {
++        (t.anchor, t.caret) = if t.anchor <= t.caret { (a, b) } else { (b, a) };
++    }
+     let t = copy_inner(s, p)?;
+     if caret {
+         // Nothing is selected, so there is nothing to cut; `delete` would remove the next character.
+diff --git a/crates/engine/src/cmd/text/caret.rs b/crates/engine/src/cmd/text/caret.rs
+index 2f02570c..737d9b74 100644
+--- a/crates/engine/src/cmd/text/caret.rs
++++ b/crates/engine/src/cmd/text/caret.rs
+@@ -114,36 +114,35 @@ pub(super) fn delete_surrounding(s: &mut Session, p: &Value) -> Result<Value> {
+     };
+     let (from, before_chars, _) = walk_backward(body, comp, start, before, bytes);
+     let (to, after_chars, _) = walk_forward(body, comp, end, after, bytes);
+-    let deleted = before_chars + after_chars;
+-    if deleted == 0 {
++    if before_chars + after_chars == 0 {
+         return Ok(json!({"deleted": 0}));
+     }
++    // A field goes whole: with the characters asked for go the others of a field they are part of.
++    let after_range = ed::whole(body, end, to);
++    let mut before_range = ed::whole(body, from, start);
++    if after_range.0 != after_range.1 && before_range.1 > after_range.0 {
++        // The selection is inside one field, which the range after it takes.
++        before_range.1 = after_range.0.max(before_range.0);
++    }
++    let letters = |(a, b)| if a == b { 0 } else { ed::text_range(body, a, b).chars().count() };
++    let deleted = letters(after_range) + letters(before_range);
+     let before_doc = st.doc.clone();
+     let before_sel = st.selection.clone();
+     let composing = st.composition.is_some();
+     let vertex_kind = s.tool.vertex_kind.clone();
++    let moved = |pos| remap_after_delete(remap_after_delete(pos, after_range), before_range);
+     edit_text(s, |body, t| {
+         // Delete the after-range first, so the positions of the earlier range stay valid; then
+         // the text before the selection.
+-        if after_chars > 0 {
+-            ed::delete(body, end, to);
+-        }
+-        if before_chars > 0 {
+-            ed::delete(body, from, start);
+-        }
+-        t.anchor = remap_after_delete(t.anchor, start, from, before_chars);
+-        t.caret = remap_after_delete(t.caret, start, from, before_chars);
++        ed::delete(body, after_range.0, after_range.1);
++        ed::delete(body, before_range.0, before_range.1);
++        t.anchor = moved(t.anchor);
++        t.caret = moved(t.caret);
+         t.line_end = None;
+     })?;
+     if composing {
+         if let Some(c) = s.doc_mut()?.composition.as_mut() {
+-            c.start = if before_chars == 0 {
+-                start
+-            } else if from.0 == start.0 {
+-                (start.0, start.1 - before_chars)
+-            } else {
+-                from
+-            };
++            c.start = moved(start);
+         }
+     } else {
+         push_undo(s.doc_mut()?, HistoryEntry { label: "Delete Text".into(), doc: before_doc, selection: before_sel, vertex_kind });
+@@ -151,18 +150,17 @@ pub(super) fn delete_surrounding(s: &mut Session, p: &Value) -> Result<Value> {
+     Ok(json!({"deleted": deleted}))
+ }
+ 
+-/// Map a text position across the deletion of `before_chars` characters that begins at `start`
+-/// and reaches back to `from`. Within the start paragraph its characters shift; from an earlier
+-/// paragraph those paragraphs merge, so later paragraph numbers shift too.
+-fn remap_after_delete(pos: (usize, usize), start: (usize, usize), from: (usize, usize), before_chars: usize) -> (usize, usize) {
+-    if before_chars == 0 || pos < start {
+-        return pos;
+-    }
+-    if from.0 == start.0 {
+-        // Only endpoints in the start paragraph move; later paragraphs keep their text.
+-        if pos.0 == start.0 { (pos.0, pos.1 - before_chars) } else { pos }
++/// Map a text position across the deletion of a range, given in order. A position inside it goes to
++/// its start, and the paragraph it ends in joins the one it starts in.
++fn remap_after_delete(pos: (usize, usize), (from, to): ((usize, usize), (usize, usize))) -> (usize, usize) {
++    if pos <= from {
++        pos
++    } else if pos < to {
++        from
++    } else if pos.0 == to.0 {
++        (from.0, from.1 + (pos.1 - to.1))
+     } else {
+-        (from.0 + (pos.0 - start.0), if pos.0 == start.0 { from.1 + (pos.1 - start.1) } else { pos.1 })
++        (pos.0 - (to.0 - from.0), pos.1)
+     }
+ }
+ 
+diff --git a/crates/engine/src/cmd/text/ime.rs b/crates/engine/src/cmd/text/ime.rs
+index a0908bca..3a789d60 100644
+--- a/crates/engine/src/cmd/text/ime.rs
++++ b/crates/engine/src/cmd/text/ime.rs
+@@ -191,6 +191,7 @@ pub(super) fn compose(s: &mut Session, p: &Value) -> Result<Value> {
+             let (start, props) = edit_text(s, |body, t| {
+                 let (a, b) = t.ordered();
+                 let at = ed::delete(body, a, b);
++                let at = ed::typing_pos(body, at);
+                 let props = if a != b { Some(ed::props_at(body, at)) } else { typing_props(body, t, at) };
+                 let c = ed::insert(body, at, &text, props.clone());
+                 t.anchor = c;
+@@ -388,6 +389,66 @@ mod ime_surrounding_tests {
+         assert_eq!(text(&s, id), "aé😀b");
+     }
+ 
++    /// A slide number `12` followed by `x`, with the caret or selection given.
++    fn field_then_x(anchor: usize, caret: usize) -> (Session, u64) {
++        let mut s = Session::with_new();
++        let id = edit(&mut s);
++        s.execute("text.set", &json!({"id": id, "text": "x"})).unwrap();
++        select(&mut s, 0, 0);
++        crate::cmd::text::insert_field(&mut s, "slidenum", "12").unwrap();
++        assert_eq!(text(&s, id), "12x");
++        select(&mut s, anchor, caret);
++        (s, id)
++    }
++
++    fn caret(s: &Session) -> (usize, usize) {
++        s.doc().unwrap().selection.text.as_ref().unwrap().caret
++    }
++
++    /// A field goes whole when a part of it is asked for, and the caret and the count know.
++    #[test]
++    fn characters_of_a_field_take_it_whole() {
++        for (at, before, after, left, to, deleted) in [
++            (2, 1, 0, "x", 0, 2),
++            (3, 2, 0, "", 0, 3),
++            (0, 0, 1, "x", 0, 2),
++            (1, 1, 0, "x", 0, 2),
++            (1, 0, 1, "x", 0, 2),
++            (1, 1, 1, "x", 0, 2),
++            (1, 1, 2, "", 0, 3),
++        ] {
++            let (mut s, id) = field_then_x(at, at);
++            let r = s.delete_surrounding(before, after, false).unwrap();
++            assert_eq!((text(&s, id).as_str(), caret(&s), &r["deleted"]), (left, (0, to), &json!(deleted)), "{at} {before} {after}");
++        }
++    }
++
++    /// Text composed inside a field goes after it, and the field is still there as it changes.
++    #[test]
++    fn composing_inside_a_field_keeps_it() {
++        let (mut s, id) = field_then_x(1, 1);
++        for (preedit, want) in [("n", "12nx"), ("ni", "12nix"), ("に", "12にx")] {
++            s.execute("text.compose", &json!({"text": preedit})).unwrap();
++            assert_eq!(text(&s, id), want);
++        }
++        s.execute("text.commit", &json!({"text": "二"})).unwrap();
++        assert_eq!((text(&s, id).as_str(), caret(&s)), ("12二x", (0, 3)));
++    }
++
++    /// What is cut from a part of a field on is the field whole, and pasting brings it back.
++    #[test]
++    fn cutting_a_part_of_a_field_copies_it_whole() {
++        for (anchor, caret) in [(1, 3), (3, 1)] {
++            let (mut s, id) = field_then_x(anchor, caret);
++            assert_eq!(s.execute("edit.cut", &json!({})).unwrap()["text"], "12x");
++            assert_eq!(text(&s, id), "");
++            s.execute("edit.paste", &json!({})).unwrap();
++            let st = s.doc().unwrap();
++            let runs = &st.shape(deckcraft_model::ShapeId(u32::try_from(id).unwrap())).unwrap().text.as_ref().unwrap().paragraphs[0].runs;
++            assert!(matches!(runs[0].kind, deckcraft_model::text::RunKind::Field { .. }) && runs[0].text == "12", "{runs:?}");
++        }
++    }
++
+     /// A byte range removes only whole scalars fully contained in it. A count that ends inside
+     /// a character leaves that character whole (and undeleted), never splitting it.
+     #[test]
+diff --git a/crates/model/src/edit.rs b/crates/model/src/edit.rs
+index e80b75df..29135693 100644
+--- a/crates/model/src/edit.rs
++++ b/crates/model/src/edit.rs
+@@ -67,6 +67,23 @@ fn around(p: &Paragraph, at: usize) -> (usize, usize) {
+     (at, at)
+ }
+ 
++/// Where text typed at `pos` goes: past the field, equation or break it falls inside, if any.
++pub fn typing_pos(body: &TextBody, pos: Pos) -> Pos {
++    let (pi, ch) = clamp(body, pos);
++    (pi, body.paragraphs.get(pi).map_or(ch, |p| around(p, ch).1))
++}
++
++/// What deleting between `a` and `b` takes, in order: with the whole of a field, equation or break
++/// that either falls inside. Nothing when they are the same.
++pub fn whole(body: &TextBody, a: Pos, b: Pos) -> (Pos, Pos) {
++    let (mut s, mut e) = order(clamp(body, a), clamp(body, b));
++    if s != e {
++        s.1 = body.paragraphs.get(s.0).map_or(s.1, |p| around(p, s.1).0);
++        e.1 = body.paragraphs.get(e.0).map_or(e.1, |p| around(p, e.1).1);
++    }
++    (s, e)
++}
++
+ /// The explicit run properties in effect at `pos` (the run before the caret, or the end mark).
+ pub fn props_at(body: &TextBody, pos: Pos) -> RunProps {
+     let (pi, ch) = clamp(body, pos);
+@@ -93,8 +110,7 @@ pub fn insert(body: &mut TextBody, pos: Pos, text: &str, props: Option<RunProps>
+     if body.paragraphs.is_empty() {
+         body.paragraphs.push(Paragraph::default());
+     }
+-    let (pi0, mut ch) = clamp(body, pos);
+-    ch = body.paragraphs.get(pi0).map_or(ch, |p| around(p, ch).1);
++    let (pi0, mut ch) = typing_pos(body, pos);
+     let props = props.unwrap_or_else(|| props_at(body, (pi0, ch)));
+     let text = text.replace("\r\n", "\n").replace('\r', "\n");
+     // Work on the paragraph being edited apart from the body, so each new paragraph is pushed to a
+@@ -153,12 +169,10 @@ pub fn delete(body: &mut TextBody, a: Pos, b: Pos) -> Pos {
+     if body.paragraphs.is_empty() {
+         return (0, 0);
+     }
+-    let (mut s, mut e) = order(clamp(body, a), clamp(body, b));
++    let (s, e) = whole(body, a, b);
+     if s == e {
+         return s;
+     }
+-    s.1 = body.paragraphs.get(s.0).map_or(s.1, |p| around(p, s.1).0);
+-    e.1 = body.paragraphs.get(e.0).map_or(e.1, |p| around(p, e.1).1);
+     if s.0 == e.0 {
+         if let Some(p) = body.paragraphs.get_mut(s.0) {
+             let end_props = props_of_range(p, s.1);
+@@ -281,8 +295,7 @@ pub fn slice(body: &TextBody, a: Pos, b: Pos) -> TextBody {
+ 
+ /// Insert a formatted body at `pos` (paste): first paragraph merges into the current one.
+ pub fn insert_body(body: &mut TextBody, pos: Pos, src: &TextBody) -> Pos {
+-    let mut caret = clamp(body, pos);
+-    caret.1 = body.paragraphs.get(caret.0).map_or(caret.1, |p| around(p, caret.1).1);
++    let mut caret = typing_pos(body, pos);
+     // Plain text runs go straight in at the run index after the previous one and the paragraph is
+     // normalized once, not rescanned and merged for every source run.
+     let mut next: Option<usize> = None;
+@@ -507,6 +520,18 @@ pub fn replace_text(body: &mut TextBody, text: &str) {
+     }
+     let a = pos_of_char(body, pre);
+     let b = pos_of_char(body, old.len() - suf);
++    // A field or equation whose text changes in part is text from now on: it can't show the new one.
++    for (pi, at) in [a, b] {
++        let Some(p) = body.paragraphs.get_mut(pi) else { continue };
++        let (from, to) = around(p, at);
++        let mut pos = 0;
++        for r in &mut p.runs {
++            if from < to && pos == from && r.char_len() == to - from {
++                r.kind = RunKind::Text;
++            }
++            pos += r.char_len();
++        }
++    }
+     let at = delete(body, a, b);
+     let mid: String = new.get(pre..new.len() - suf).unwrap_or(&[]).iter().collect();
+     if !mid.is_empty() {
+@@ -645,6 +670,12 @@ mod tests {
+         let mut b = field();
+         assert_eq!(insert_body(&mut b, (0, 1), &TextBody::from_text("ab\nc")), (1, 1));
+         assert_eq!(b.text(), "12ab\nc");
++        // All its text given anew, with a part changed: that text stays.
++        for text in ["13", "1", "1x2", "x2", "12x"] {
++            let mut b = field();
++            replace_text(&mut b, text);
++            assert_eq!(b.text(), text);
++        }
+         // Backspace after it, Delete before it.
+         for (from, to) in [((0, 1), (0, 2)), ((0, 0), (0, 1))] {
+             let mut b = field();
+-- 
+2.43.0
+

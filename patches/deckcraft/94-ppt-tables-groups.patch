@@ -1,0 +1,239 @@
+From 2c70a813af7fb57c54c29126e04e8c0807ef2890 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 08:09:47 +0000
+Subject: [PATCH] ppt: a group with what a table can't have stays a group
+
+Hidden or flipped cells, shadows, lines with text and a border under a part of a
+merged cell are kept by leaving the group as it is. Cells get their outline as
+borders and keep text that doesn't wrap, and the table is where its cells are.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QHpqAxBjqjXSLZ6CqYyTGo
+---
+ crates/ppt/src/convert.rs |  6 +++-
+ crates/ppt/src/table.rs   | 76 ++++++++++++++++++++++++++++++---------
+ crates/ppt/src/tests.rs   | 38 +++++++++++++++++---
+ 3 files changed, 97 insertions(+), 23 deletions(-)
+
+diff --git a/crates/ppt/src/convert.rs b/crates/ppt/src/convert.rs
+index b3f2e75f..0b5e6403 100644
+--- a/crates/ppt/src/convert.rs
++++ b/crates/ppt/src/convert.rs
+@@ -669,12 +669,16 @@ impl<'a> Ctx<'a> {
+             let inner = Map::into_group(&at, &raw.group_rect.unwrap_or(anchor));
+             let children: Vec<Shape> = raw.children.iter().filter_map(|c| self.shape(c, scope, depth + 1, inner)).collect();
+             if raw.props.get(prop::TABLE_BOOLS).is_some_and(|v| v & 1 != 0)
+-                && let Some(table) = crate::table::table(&children)
++                && let Some((table, [left, top, right, bottom])) = crate::table::table(&children)
++                && let grid = (Xfrm { x: left, y: top, w: right - left, h: bottom - top, ..at })
++                // A turned or flipped group is so about its own centre.
++                && (at.rot == 0.0 && !at.flip_h && !at.flip_v || (grid.center() - at.center()).hypot() < 0.5)
+             {
+                 // Nothing can be joined to a cell.
+                 for child in &raw.children {
+                     self.drawn.remove(&child.spid);
+                 }
++                s.xfrm = Some(grid);
+                 s.kind = ShapeKind::Table(table);
+                 return Some(s);
+             }
+diff --git a/crates/ppt/src/table.rs b/crates/ppt/src/table.rs
+index 4402111f..21d5750a 100644
+--- a/crates/ppt/src/table.rs
++++ b/crates/ppt/src/table.rs
+@@ -9,11 +9,17 @@ const SAME: f64 = 0.05;
+ const MAX_CELLS: usize = 10_000;
+ 
+ /// The table that the converted `shapes` of the group draw, or `None` if they are not the cells and
+-/// borders of one: then it stays a group.
+-pub fn table(shapes: &[Shape]) -> Option<Table> {
++/// borders of one, or have what a table can't: then it stays a group. With it, its left, top, right
++/// and bottom.
++pub fn table(shapes: &[Shape]) -> Option<(Table, [f64; 4])> {
+     let (lines, cells): (Vec<_>, Vec<_>) = shapes.iter().partition(|s| s.is_line());
+-    let plain = |s: &&Shape| matches!(s.kind, ShapeKind::Shape) && s.geom.preset_name() == Some("rect");
+-    if cells.is_empty() || !cells.iter().all(plain) || shapes.iter().any(|s| s.xfrm.is_none_or(|x| x.rot != 0.0)) {
++    let plain =
++        |s: &&Shape| matches!(s.kind, ShapeKind::Shape) && s.geom.preset_name() == Some("rect") && s.xfrm.is_some_and(|x| !x.flip_h && !x.flip_v);
++    let odd = |s: &Shape| s.hidden || s.effects.is_some() || s.xfrm.is_none_or(|x| x.rot != 0.0);
++    if cells.is_empty() || !cells.iter().all(plain) || shapes.iter().any(odd) {
++        return None;
++    }
++    if lines.iter().any(|s| s.text.as_ref().is_some_and(|t| !t.is_empty())) {
+         return None;
+     }
+     // Left, top, right and bottom.
+@@ -54,21 +60,41 @@ pub fn table(shapes: &[Shape]) -> Option<Table> {
+             }
+         }
+     }
+-    let cells: Vec<Vec<Cell>> = grid.into_iter().map(|row| row.into_iter().collect::<Option<_>>()).collect::<Option<_>>()?;
++    let grid: Vec<Vec<Cell>> = grid.into_iter().map(|row| row.into_iter().collect::<Option<_>>()).collect::<Option<_>>()?;
+     let sizes = |edges: &[f64]| edges.windows(2).map(|w| w.iter().rev().copied().reduce(|high, low| high - low).unwrap_or(0.0)).collect::<Vec<_>>();
+     let mut table = Table {
+         cols: sizes(&xs),
+-        rows: sizes(&ys).into_iter().zip(cells).map(|(height, cells)| Row { height, cells }).collect(),
++        rows: sizes(&ys).into_iter().zip(grid).map(|(height, cells)| Row { height, cells }).collect(),
+         // Everything it shows is in its cells.
+         style: "none".into(),
+         first_row: false,
+         band_row: false,
+         ..Default::default()
+     };
++    // The outline of a cell, under the lines.
++    for s in &cells {
++        let Some(line) = s.line.as_ref().filter(|l| l.fill != Some(Fill::None)) else { continue };
++        let [left, top, right, bottom] = sides(s)?;
++        let (c0, r0, c1, r1) = (at(&xs, left)?, at(&ys, top)?, at(&xs, right)?, at(&ys, bottom)?);
++        for c in c0..c1 {
++            border(&mut table, Some(r0), Some(c), TOP, line);
++            border(&mut table, r1.checked_sub(1), Some(c), BOTTOM, line);
++        }
++        for r in r0..r1 {
++            border(&mut table, Some(r), Some(c0), LEFT, line);
++            border(&mut table, Some(r), c1.checked_sub(1), RIGHT, line);
++        }
++    }
++    let mut crossed = 0;
+     for s in lines {
+         let Some(line) = s.line.as_ref().filter(|l| l.fill != Some(Fill::None)) else { continue };
+         let [left, top, right, bottom] = sides(s)?;
+         let (x0, y0, x1, y1) = (at(&xs, left)?, at(&ys, top)?, at(&xs, right)?, at(&ys, bottom)?);
++        // Each side of a cell has one line or a few; more are not those of a table.
++        crossed += x1.abs_diff(x0).max(y1.abs_diff(y0));
++        if crossed > 4 * MAX_CELLS {
++            return None;
++        }
+         if y0 == y1 {
+             for c in x0..x1 {
+                 border(&mut table, y0.checked_sub(1), Some(c), BOTTOM, line);
+@@ -83,8 +109,8 @@ pub fn table(shapes: &[Shape]) -> Option<Table> {
+             return None;
+         }
+     }
+-    join_borders(&mut table);
+-    Some(table)
++    join_borders(&mut table)?;
++    Some((table, [*xs.first()?, *ys.first()?, *xs.last()?, *ys.last()?]))
+ }
+ 
+ const LEFT: usize = 0;
+@@ -99,26 +125,42 @@ fn border(t: &mut Table, row: Option<usize>, column: Option<usize>, side: usize,
+     }
+ }
+ 
+-/// A merged cell has the right border of its last column and the bottom one of its last row.
+-fn join_borders(t: &mut Table) {
+-    for r in 0..t.rows.len() {
+-        for c in 0..t.cols.len() {
++/// A merged cell has one border on each side, all along it. Where the lines differ along a side, the
++/// cells across it have them; `None` when there are no cells there.
++fn join_borders(t: &mut Table) -> Option<()> {
++    let (rows, columns) = (t.rows.len(), t.cols.len());
++    for r in 0..rows {
++        for c in 0..columns {
+             let Some(cell) = t.rows.get(r).and_then(|row| row.cells.get(c)).filter(|cell| !cell.is_covered()) else { continue };
+-            let (last_row, last_column) = (r + cell.row_span as usize - 1, c + cell.grid_span as usize - 1);
+-            for (row, column, side) in [(r, last_column, RIGHT), (last_row, c, BOTTOM)] {
+-                let from = t.rows.get(row).and_then(|row| row.cells.get(column)).and_then(|cell| cell.borders.get(side)).cloned().flatten();
+-                if let (Some(line), true) = (from, (row, column) != (r, c)) {
+-                    border(t, Some(r), Some(c), side, &line);
++            let (r1, c1) = (r + cell.row_span as usize, c + cell.grid_span as usize);
++            if (r1, c1) == (r + 1, c + 1) {
++                continue;
++            }
++            let down = |column: usize| (r..r1).map(|row| (row, column)).collect::<Vec<_>>();
++            let along = |row: usize| (c..c1).map(|column| (row, column)).collect::<Vec<_>>();
++            for (side, places, outer) in
++                [(LEFT, down(c), c == 0), (RIGHT, down(c1 - 1), c1 == columns), (TOP, along(r), r == 0), (BOTTOM, along(r1 - 1), r1 == rows)]
++            {
++                let mut lines = places.iter().map(|&(row, column)| t.rows.get(row)?.cells.get(column)?.borders.get(side)?.clone());
++                let first = lines.next().flatten();
++                let same = lines.all(|line| line == first);
++                if !same && outer {
++                    return None;
++                }
++                if let Some(slot) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)).and_then(|cell| cell.borders.get_mut(side)) {
++                    *slot = first.filter(|_| same);
+                 }
+             }
+         }
+     }
++    Some(())
+ }
+ 
+ /// The cell a rectangle draws. Its margins and the place of its text are the cell's, not the text's.
+ fn cell(s: &Shape) -> Cell {
+     let mut text = s.text.clone().unwrap_or_default();
+     let body = std::mem::take(&mut text.body);
++    text.body.wrap = body.wrap;
+     let margins = || Some([body.inset_l?, body.inset_r?, body.inset_t?, body.inset_b?]);
+     Cell {
+         fill: s.fill.clone(),
+diff --git a/crates/ppt/src/tests.rs b/crates/ppt/src/tests.rs
+index 391c2f73..a972f0f8 100644
+--- a/crates/ppt/src/tests.rs
++++ b/crates/ppt/src/tests.rs
+@@ -1493,11 +1493,13 @@ fn the_show_is_read() {
+ /// A table is a group of rectangles and lines in the file, and one table in the presentation.
+ #[test]
+ fn tables_are_read() {
+-    let inside = |id: u32, kind: u16, at: [u32; 4], more: Vec<u8>| {
+-        container(rt::SP_CONTAINER, 0, &[fsp(kind, id, 0x2), fopt(&[(prop::TEXT_LEFT, 12700)]), atom(rt::CHILD_ANCHOR, 0, &le32(&at)), more])
++    let inside = |id: u32, kind: u16, at: [u32; 4], props: &[(u16, u32)], more: Vec<u8>| {
++        container(rt::SP_CONTAINER, 0, &[fsp(kind, id, 0x2), fopt(props), atom(rt::CHILD_ANCHOR, 0, &le32(&at)), more])
+     };
+-    let cell = |id, at, text| inside(id, 1, at, text_box(4, text, &[]));
+-    let line = |id, at| inside(id, 20, at, vec![]);
++    let cell_with = |id, at, text, props: &[(u16, u32)]| inside(id, 1, at, props, text_box(4, text, &[]));
++    let no_outline = (prop::LINE_BOOLS, 0x0008_0000);
++    let cell = |id, at, text| cell_with(id, at, text, &[(prop::TEXT_LEFT, 12700), no_outline]);
++    let line = |id, at| inside(id, 20, at, &[], vec![]);
+     // Three columns and two rows; the first cell of the second row goes over two columns.
+     let cells = [
+         cell(2061, [0, 0, 100, 50], "A"),
+@@ -1517,7 +1519,7 @@ fn tables_are_read() {
+         let art = [&[leader], parts].concat();
+         slide_of(&[container(rt::SPGR_CONTAINER, 0, &art)], &[]).shapes[0].clone()
+     };
+-    let all = [&cells[..], &[last], &lines[..]].concat();
++    let all = [&cells[..], std::slice::from_ref(&last), &lines[..]].concat();
+     let ShapeKind::Table(t) = group(0x0001_0001, &all).kind else { panic!("no table") };
+     let text: Vec<Vec<String>> = t.rows.iter().map(|r| r.cells.iter().map(|c| c.text.text()).collect()).collect();
+     assert_eq!(text, [["A", "B", "C"], ["D", "", "E"]]);
+@@ -1532,6 +1534,32 @@ fn tables_are_read() {
+     for (marked, parts) in [(0, &all[..]), (0x0001_0001, &cells[..])] {
+         assert!(matches!(group(marked, parts).kind, ShapeKind::Group { .. }));
+     }
++    // So does one with what a cell can't have: a hidden cell, a shadow, a line with text, or a border
++    // under a part of a cell.
++    let others = |last: Vec<u8>, lines: &[Vec<u8>]| group(0x0001_0001, &[&cells[..], &[last], lines].concat());
++    let at = [300, 50, 400, 150];
++    for (last, line) in [
++        (cell_with(2065, at, "E", &[no_outline, (prop::GROUP_BOOLS, 0x0002_0002)]), line(2066, [0, 50, 400, 50])),
++        (cell_with(2065, at, "E", &[no_outline, (prop::SHADOW_BOOLS, 0x0002_0002)]), line(2066, [0, 50, 400, 50])),
++        (last.clone(), inside(2066, 20, [0, 50, 400, 50], &[], text_box(4, "on it", &[]))),
++        (last.clone(), line(2066, [0, 150, 100, 150])),
++    ] {
++        assert!(matches!(others(last, &[line]).kind, ShapeKind::Group { .. }));
++    }
++    // An outline is the four borders of its cell, and text that doesn't wrap stays so.
++    let ShapeKind::Table(t) = others(cell_with(2065, at, "E", &[(prop::WRAP_TEXT, 2)]), &[]).kind else { panic!("no table") };
++    let (wide, last) = (&t.rows[1].cells[0], &t.rows[1].cells[2]);
++    assert_eq!((drawn(last), drawn(wide), last.text.body.wrap, wide.text.body.wrap), ([true; 4], [false; 4], Some(false), Some(true)));
++    // Over half of the cell of two columns: the cell above it has that border.
++    let ShapeKind::Table(t) = others(cell(2065, at, "E"), &[line(2066, [0, 50, 100, 50])]).kind else { panic!("no table") };
++    assert_eq!(
++        (drawn(&t.rows[1].cells[0]), drawn(&t.rows[0].cells[0]), drawn(&t.rows[0].cells[1])),
++        ([false; 4], [false, false, false, true], [false; 4])
++    );
++    // Cells that start inside the box of the group stay where they are.
++    let (apart, whole) = (group(0x0001_0001, &[cell(2061, [100, 0, 200, 150], "A"), cell(2062, [200, 0, 300, 150], "B")]), group(0x0001_0001, &all));
++    let (a, w) = (apart.xfrm.unwrap(), whole.xfrm.unwrap());
++    assert!((a.x - (w.x + w.w / 4.0)).abs() < 1e-6 && (a.w - w.w / 2.0).abs() < 1e-6, "{a:?} {w:?}");
+ }
+ 
+ /// A sheet or an equation goes along with the picture the slide shows of it.
+-- 
+2.43.0
+

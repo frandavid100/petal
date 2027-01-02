@@ -109,6 +109,10 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/saturation-past-full` | Los colores de tema a los que se sube la saturación se quedaban en el tope y salían apagados y con otro tono: PowerPoint sigue, y corta cada canal | craft-libs |
 | `fix/wordart-effects` | Los títulos de WordArt con forma (ondulados, en arco, estirados) salían sin sombra, sin resplandor y con un solo color en vez del degradado | deckcraft |
 | `petal-sombras` (sin proponer: la parte de craft-libs ya está en su `main`, 87ba4358; la de deckcraft espera a que suban de revisión) | Un texto que dice que no lleva sombra tomaba la de su diseño, y al guardar se perdía ese «sin sombra» | los dos |
+| ya en `fix/ppt-tables` | Las tablas de un .ppt: un grupo con algo que una tabla no puede llevar sigue siendo un grupo | deckcraft |
+| ya en `fix/compare-pptx`, salvo el número de la imagen | Comparar: cambiar la imagen con la que se muestra un objeto incrustado es un cambio; el número que esa imagen recibe al guardar, no | deckcraft |
+| ya en `fix/text-shown-limit` | El límite del texto que se dibuja cuenta también las tablas, las sombras, los campos y el texto que se encoge | deckcraft |
+| ya en la propuesta de los campos (3447) | Un campo (fecha, número) se corta, se sustituye y se escribe a su lado entero, también con los métodos de entrada | deckcraft |
 
 Qué se puede proponer ya y qué coincide con propuestas de otras personas está en los issues 11 a
 17 de este repositorio.
