@@ -309,9 +309,6 @@ msgstr "Usar el fondo del tema"
 msgid "Basic"
 msgstr "Básico"
 
-msgid "Seconds"
-msgstr "Segundos"
-
 msgid "Use on All Slides"
 msgstr "Usar en todas"
 
@@ -374,6 +371,9 @@ msgstr "Reducir sangría"
 
 msgid "Increase Indent"
 msgstr "Aumentar sangría"
+
+msgid "Crop"
+msgstr "Recortar"
 
 msgid "Replace…"
 msgstr "Sustituir…"
@@ -1247,6 +1247,444 @@ msgstr "Buscar actualizaciones…"
 
 msgid "Check for Updates Automatically"
 msgstr "Buscar actualizaciones automáticamente"
+
+msgid "Slide Size"
+msgstr "Tamaño de las diapositivas"
+
+msgid "Widescreen (16:9)"
+msgstr "Panorámico (16:9)"
+
+msgid "Standard (4:3)"
+msgstr "Estándar (4:3)"
+
+msgid "Vertical (9:16)"
+msgstr "Vertical (9:16)"
+
+msgid "Number, Date and Footer"
+msgstr "Número, fecha y pie"
+
+msgid "Number, Date and Footer…"
+msgstr "Número, fecha y pie…"
+
+msgid "Slide Number"
+msgstr "Número de diapositiva"
+
+msgid "Today’s Date"
+msgstr "Fecha de hoy"
+
+msgid "Footer"
+msgstr "Pie"
+
+msgid "Footer (not the same on all slides)"
+msgstr "Pie (no es el mismo en todas)"
+
+msgid "Also on the Title Slide"
+msgstr "También en la portada"
+
+msgid "Part of the slide design"
+msgstr "Forma parte del diseño"
+
+msgid "Link"
+msgstr "Enlace"
+
+msgid "Link…"
+msgstr "Enlace…"
+
+msgid "Link Text"
+msgstr "Texto del enlace"
+
+msgid "Leads To"
+msgstr "Lleva a"
+
+msgid "Web Page or Email"
+msgstr "Página web o correo"
+
+msgid "Another Slide"
+msgstr "Otra diapositiva"
+
+msgid "Web or email address"
+msgstr "Dirección web o de correo"
+
+msgid "Remove Link"
+msgstr "Quitar enlace"
+
+msgid "Part of the selection has another link. It will be replaced."
+msgstr "Parte de lo elegido tiene otro enlace. Se sustituirá."
+
+msgid "Clicking here already does something else, such as going to the next slide. A link will replace it."
+msgstr "Al pulsar aquí ya ocurre otra cosa, como pasar a la diapositiva siguiente. El enlace la sustituirá."
+
+msgid "The slide this link led to no longer exists."
+msgstr "La diapositiva a la que llevaba este enlace ya no existe."
+
+msgid "“{text}”"
+msgstr "«{text}»"
+
+msgid "Videos"
+msgstr "Vídeos"
+
+msgid "Sounds"
+msgstr "Sonidos"
+
+msgid "Video"
+msgstr "Vídeo"
+
+msgid "Sound"
+msgstr "Sonido"
+
+msgid "Choose a Video"
+msgstr "Elegir un vídeo"
+
+msgid "Choose a Sound"
+msgstr "Elegir un sonido"
+
+msgid "This file isn’t a video or a sound that Petal knows."
+msgstr "Este archivo no es un vídeo ni un sonido que Petal conozca."
+
+msgid "The file couldn’t be read."
+msgstr "No se ha podido leer el archivo."
+
+msgid "It’s too large. A video or a sound can take up to 500 MB."
+msgstr "Es demasiado grande. Un vídeo o un sonido puede ocupar hasta 500 MB."
+
+msgid "Added, but it can’t be played on this computer."
+msgstr "Añadido, pero este equipo no puede reproducirlo."
+
+msgid "PowerPoint may not play this kind of video. MP4 is the safest."
+msgstr "Puede que PowerPoint no reproduzca este tipo de vídeo. MP4 es el más seguro."
+
+msgid "PowerPoint may not play this kind of sound. MP3 is the safest."
+msgstr "Puede que PowerPoint no reproduzca este tipo de sonido. MP3 es el más seguro."
+
+msgid "Video and Sound"
+msgstr "Vídeo y sonido"
+
+msgid "Play Automatically"
+msgstr "Reproducir automáticamente"
+
+msgid "Repeat"
+msgstr "Repetir"
+
+msgid "Background Music"
+msgstr "Música de fondo"
+
+msgid "Cover Image…"
+msgstr "Imagen de portada…"
+
+msgid "Cover Image"
+msgstr "Imagen de portada"
+
+msgid "Insert Video…"
+msgstr "Insertar vídeo…"
+
+msgid "Insert Sound…"
+msgstr "Insertar sonido…"
+
+msgid "Insert Video"
+msgstr "Insertar vídeo"
+
+msgid "Insert Sound"
+msgstr "Insertar sonido"
+
+msgid "Paragraph Spacing"
+msgstr "Espacio entre párrafos"
+
+msgid "Before"
+msgstr "Antes"
+
+msgid "After"
+msgstr "Después"
+
+msgid "Borders"
+msgstr "Bordes"
+
+msgid "All Borders"
+msgstr "Todos los bordes"
+
+msgid "Outside Borders"
+msgstr "Bordes exteriores"
+
+msgid "Inside Borders"
+msgstr "Bordes interiores"
+
+msgid "Top Border"
+msgstr "Borde superior"
+
+msgid "Bottom Border"
+msgstr "Borde inferior"
+
+msgid "No Border"
+msgstr "Sin borde"
+
+msgid "Style"
+msgstr "Estilo"
+
+msgid "Table Style"
+msgstr "Estilo de la tabla"
+
+msgid "No Style"
+msgstr "Sin estilo"
+
+msgid "Grid Only"
+msgstr "Solo cuadrícula"
+
+msgid "Grid"
+msgstr "Cuadrícula"
+
+msgid "Header and Border"
+msgstr "Encabezado y marco"
+
+msgid "Bands"
+msgstr "Franjas"
+
+msgid "accent"
+msgstr "énfasis"
+
+msgid "Clear Cell Formatting"
+msgstr "Quitar colores y bordes de las celdas"
+
+msgid "Shadow"
+msgstr "Sombra"
+
+msgid "No Shadow"
+msgstr "Sin sombra"
+
+msgid "Around"
+msgstr "Alrededor"
+
+msgid "Below"
+msgstr "Debajo"
+
+msgid "Below and Right"
+msgstr "Debajo y a la derecha"
+
+msgid "Inside"
+msgstr "Por dentro"
+
+msgid "Start"
+msgstr "Inicio"
+
+msgid "Section"
+msgstr "Sección"
+
+msgid "New Section"
+msgstr "Nueva sección"
+
+msgid "New Section from Here…"
+msgstr "Nueva sección desde aquí…"
+
+msgid "Rename Section"
+msgstr "Cambiar el nombre de la sección"
+
+msgid "Move Section"
+msgstr "Mover sección"
+
+msgid "Remove Section"
+msgstr "Quitar sección"
+
+msgid "Edit Layouts"
+msgstr "Editar diseños"
+
+msgid "Layouts"
+msgstr "Diseños"
+
+msgid "All Slides"
+msgstr "Todas las diapositivas"
+
+msgid "New Layout"
+msgstr "Diseño nuevo"
+
+msgid "Duplicate Layout"
+msgstr "Duplicar diseño"
+
+msgid "Rename Layout"
+msgstr "Cambiar el nombre del diseño"
+
+msgid "Delete Layout"
+msgstr "Eliminar diseño"
+
+msgid "Rename…"
+msgstr "Cambiar nombre…"
+
+msgid "Diagram Items"
+msgstr "Elementos del diagrama"
+
+msgid "Edit Diagram Items"
+msgstr "Editar los elementos del diagrama"
+
+msgid "Edit Diagram Items…"
+msgstr "Editar los elementos…"
+
+msgid "Dimmed items don’t fit in this kind of diagram and won’t be shown."
+msgstr "Los elementos atenuados no caben en este tipo de diagrama y no se verán."
+
+msgid "This diagram can’t be edited here."
+msgstr "Este diagrama no se puede editar aquí."
+
+msgid "Add Item"
+msgstr "Añadir elemento"
+
+msgid "Delete Item"
+msgstr "Eliminar elemento"
+
+msgid "Item"
+msgstr "Elemento"
+
+msgid "Move Up"
+msgstr "Subir"
+
+msgid "Move Down"
+msgstr "Bajar"
+
+msgid "Rename"
+msgstr "Cambiar nombre"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Slides to Present"
+msgstr "Diapositivas que se presentan"
+
+msgid "Repeat Until Esc"
+msgstr "Repetir hasta pulsar Esc"
+
+msgid "All"
+msgstr "Todas"
+
+msgid "From {first} to {last}"
+msgstr "De la {first} a la {last}"
+
+msgid "New Selection…"
+msgstr "Nueva selección…"
+
+msgid "Edit Selection…"
+msgstr "Editar selección…"
+
+msgid "New Selection"
+msgstr "Nueva selección"
+
+msgid "Edit Selection"
+msgstr "Editar selección"
+
+msgid "Delete Selection"
+msgstr "Eliminar selección"
+
+msgid "Selection"
+msgstr "Selección"
+
+msgid "Next slide after (s)"
+msgstr "Pasar sola a los (s)"
+
+msgid "Back to Slides"
+msgstr "Volver a las diapositivas"
+
+msgid "No slide uses this layout yet."
+msgstr "Ninguna diapositiva usa aún este diseño."
+
+msgid "What you change here changes on every slide."
+msgstr "Lo que cambies aquí cambia en todas las diapositivas."
+
+msgid "What you change here changes on the slide that uses this layout."
+msgstr "Lo que cambies aquí cambia en la diapositiva que usa este diseño."
+
+msgid "What you change here changes on the {count} slides that use this layout."
+msgstr "Lo que cambies aquí cambia en las {count} diapositivas que usan este diseño."
+
+msgid "Use the Background of All Slides"
+msgstr "Usar el fondo de todas"
+
+msgid "Include What’s on All Slides"
+msgstr "Incluir lo de todas las diapositivas"
+
+msgid "Add a Gap"
+msgstr "Añadir un hueco"
+
+msgid "Any Content"
+msgstr "Cualquier contenido"
+
+msgid "Click to change the title"
+msgstr "Haz clic para cambiar el título"
+
+msgid "Click to change the text"
+msgstr "Haz clic para cambiar el texto"
+
+msgid "Click to add a table"
+msgstr "Haz clic para añadir una tabla"
+
+msgid "Click to add a chart"
+msgstr "Haz clic para añadir un gráfico"
+
+msgid "Colors and Fonts"
+msgstr "Colores y letras"
+
+msgid "Colors"
+msgstr "Colores"
+
+msgid "Fonts"
+msgstr "Letras"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Slate"
+msgstr "Pizarra"
+
+msgid "Ocean"
+msgstr "Océano"
+
+msgid "Harbor"
+msgstr "Puerto"
+
+msgid "Meadow"
+msgstr "Pradera"
+
+msgid "Ember"
+msgstr "Brasa"
+
+msgid "Sunset"
+msgstr "Atardecer"
+
+msgid "Coral Reef"
+msgstr "Arrecife de coral"
+
+msgid "Berry"
+msgstr "Frutos rojos"
+
+msgid "Grayscale"
+msgstr "Escala de grises"
+
+msgid "Nocturne"
+msgstr "Nocturno"
+
+msgid "Pasted with the look of this presentation"
+msgstr "Pegado con el aspecto de esta presentación"
+
+msgid "Keep Original Look"
+msgstr "Conservar el original"
+
+msgid "Paste Slides"
+msgstr "Pegar diapositivas"
+
+msgid "With this change, items that were moved by hand will go back to their usual place."
+msgstr "Con este cambio, los elementos que se movieron a mano volverán a su sitio habitual."
+
+msgid "Insert Diagram"
+msgstr "Insertar diagrama"
+
+msgid "Process"
+msgstr "Proceso"
+
+msgid "Cycle"
+msgstr "Ciclo"
+
+msgid "Hierarchy"
+msgstr "Jerarquía"
+
+msgid "Item {n}"
+msgstr "Elemento {n}"
+
+msgid "List"
+msgstr "Lista"
 
 msgid "Slide {number} of {count}"
 msgstr "Diapositiva {number} de {count}"

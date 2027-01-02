@@ -98,6 +98,24 @@ fn colours_run_along_a_diagram_as_its_colour_part_says() {
     assert_eq!(tints("repeat"), [0, 60_000, 0, 60_000]);
 }
 
+/// The styles picked by hand for a shape are in the properties of its point.
+#[test]
+fn a_shape_wears_the_style_picked_for_it() {
+    let lo = layout(&format!(r#"<dgm:alg type="lin"/><dgm:shape/>{BOX}"#));
+    let mut d = data(&["One", "Two"], &ROW);
+    let own = parse(&format!(r#"<dgm:style {D}><a:lnRef idx="2"/><a:fillRef idx="1"><a:schemeClr val="accent6"/></a:fillRef></dgm:style>"#));
+    let list = d.elements_mut().find(|e| e.local() == "ptLst").unwrap();
+    let point = list.elements_mut().find(|p| p.attr_local("modelId") == Some("n0")).unwrap();
+    if point.child(Local("prSet")).is_none() {
+        point.push(El::new("dgm:prSet"));
+    }
+    point.child_mut(Local("prSet")).unwrap().push(own);
+    let got = draw(&d, &lo, 250.0, 200.0);
+    let xml = |k: usize| shape::shape(&got[k], None, None).to_xml();
+    assert!(xml(0).contains("accent6"), "{}", xml(0));
+    assert!(!xml(1).contains("accent6"), "{}", xml(1));
+}
+
 /// The author's own fill, outline and form are kept on the point of the document, not on the one
 /// that shows it.
 #[test]
@@ -285,4 +303,21 @@ fn a_diagram_with_too_many_points_is_known_to_be_cut() {
     };
     assert_eq!(cut(&pres[..MAX_NODES]), (MAX_NODES, false));
     assert_eq!(cut(&pres), (MAX_NODES, true));
+}
+
+/// Where the layout lets it, a box gets wider before its text gets too small to read.
+#[test]
+fn a_box_widens_for_its_text() {
+    let lo = |rule: &str| {
+        layout(&format!(
+            r#"<dgm:alg type="lin"><dgm:param type="linDir" val="fromT"/></dgm:alg><dgm:shape/><dgm:constrLst><dgm:constr type="h" for="ch" forName="box" refType="h"/></dgm:constrLst><dgm:forEach axis="ch" ptType="node"><dgm:layoutNode name="box"><dgm:alg type="tx"/><dgm:shape type="rect"/><dgm:presOf axis="self"/><dgm:constrLst><dgm:constr type="w" refType="h" fact="1.5"/></dgm:constrLst><dgm:ruleLst><dgm:rule type="primFontSz" val="18"/>{rule}<dgm:rule type="primFontSz" val="5"/></dgm:ruleLst></dgm:layoutNode></dgm:forEach>"#
+        ))
+    };
+    let long = "A text that is far too long for such a small box at a size that can be read. ".repeat(3);
+    let d = data(&[&long, "Two"], &[ROW[0], ROW[1], ROW[3]]);
+    let (tight, loose) = (lo(""), lo(r#"<dgm:rule type="w" fact="5"/>"#));
+    let (kept, wide) = (draw(&d, &tight, 600.0, 200.0), draw(&d, &loose, 600.0, 200.0));
+    assert!(wide[0].w > kept[0].w * 1.2, "{} {}", wide[0].w, kept[0].w);
+    assert!(wide[0].look.size > kept[0].look.size);
+    assert!((wide[0].w - wide[1].w).abs() < 0.01);
 }

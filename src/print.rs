@@ -68,6 +68,20 @@ fn paint(
     cr.restore()
 }
 
+/// El borde de la diapositiva cuando hay varias en la hoja: las de fondo blanco se confundirían.
+fn frame(
+    cr: &cairo::Context,
+    (x, y, w, h): (f64, f64, f64, f64),
+    shrink: f64,
+) -> Result<(), cairo::Error> {
+    cr.save()?;
+    cr.set_source_rgb(0.6, 0.6, 0.6);
+    cr.set_line_width(0.5 / shrink.max(0.01));
+    cr.rectangle(x, y, w, h);
+    cr.stroke()?;
+    cr.restore()
+}
+
 fn failed(tab: Option<&Tab>, error: &str) {
     eprintln!("petal: {error}");
     if let Some(tab) = tab {
@@ -119,6 +133,9 @@ pub fn start(parent: &adw::ApplicationWindow, tab: &Rc<Tab>) {
             .user_to_device_distance(1.0, 0.0)
             .map_or(1.0, |(a, b)| a.hypot(b));
         let resolution = scale * shrink * DPI / 72.0;
+        let several = operation
+            .print_settings()
+            .is_some_and(|s| s.number_up() > 1);
         operation.set_defer_drawing();
         let (doc, operation, tab) = (doc.clone(), operation.clone(), shown.clone());
         glib::spawn_future_local(async move {
@@ -129,7 +146,15 @@ pub fn start(parent: &adw::ApplicationWindow, tab: &Rc<Tab>) {
             }
             let place = (x, y, size.0 * scale, size.1 * scale);
             let error = match image {
-                Some(image) => paint(&cr, image, place).err().map(|e| e.to_string()),
+                Some(image) => paint(&cr, image, place)
+                    .and_then(|()| {
+                        if several {
+                            frame(&cr, place, shrink)?;
+                        }
+                        Ok(())
+                    })
+                    .err()
+                    .map(|e| e.to_string()),
                 None => Some(format!("no se pudo dibujar la diapositiva {}", slide + 1)),
             };
             if let Some(error) = error {

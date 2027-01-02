@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use deckcraft_engine::{
-    cmd,
+    Target, cmd,
     geom::Xfrm,
     model::{PhType, Shape, ShapeId, ShapeKind, Slide},
     shapes_mut,
@@ -17,6 +17,12 @@ use crate::engine;
 pub fn find(uid: u64, kind: PhType) -> Option<(ShapeId, Xfrm)> {
     engine::with(uid, |s| {
         let d = s.doc_mut().ok()?;
+        // En un diseño los huecos son para las diapositivas: lo que se inserta va aparte.
+        if d.selection.target != Target::Slides {
+            d.selection.shapes.clear();
+            d.selection.text = None;
+            return None;
+        }
         let empty = |shape: &&Shape| {
             let text = shape.text.as_ref();
             matches!(shape.kind, ShapeKind::Shape)
@@ -73,7 +79,7 @@ pub fn fill(uid: u64, (id, frame): (ShapeId, Xfrm), new: ShapeId) {
     }
 }
 
-/// Una imagen cabe entera, menos en un marcador de imagen, que llena recortándola. Una tabla toma
+/// Una imagen o un vídeo caben enteros, menos una imagen en su marcador, que llena recortándola. Una tabla toma
 /// el ancho. Lo demás, todo el recuadro.
 fn fit(shape: &mut Shape, frame: Xfrm) {
     let crop = shape.ph_type() == Some(PhType::Picture);
@@ -90,6 +96,12 @@ fn fit(shape: &mut Shape, frame: Xfrm) {
                 new.x += (frame.w - new.w) / 2.0;
                 new.y += (frame.h - new.h) / 2.0;
             }
+        }
+        ShapeKind::Media(_) => {
+            let (x, y) = (frame.w / old.w, frame.h / old.h);
+            (new.w, new.h) = (old.w * x.min(y), old.h * x.min(y));
+            new.x += (frame.w - new.w) / 2.0;
+            new.y += (frame.h - new.h) / 2.0;
         }
         ShapeKind::Chart(_) => new = upright(frame),
         ShapeKind::Table(table) => {
@@ -134,10 +146,9 @@ mod tests {
             s.active().unwrap().uid
         });
         let spot = find(uid, kind).unwrap();
-        engine::with(uid, |s| {
-            let d = s.doc_mut().unwrap();
-            let slide = &mut Arc::make_mut(&mut d.doc).slides[d.selection.slide];
-            Arc::make_mut(slide).animations.push(Animation {
+        engine::change(uid, "Animation", |doc, selection| {
+            let slide = Arc::make_mut(&mut doc.slides[selection.slide]);
+            slide.animations.push(Animation {
                 shape: spot.0,
                 ..Default::default()
             });

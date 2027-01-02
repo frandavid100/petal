@@ -3,12 +3,14 @@ use deckcraft_engine::{
     DocState,
     cmd::text::body_of,
     model::{
-        ColorRef, Fill, Master, RunProps, SchemeSlot, Shape, ShapeKind, edit, resolve,
+        ColorRef, Fill, Master, Rgba, RunProps, SchemeSlot, Shape, ShapeKind, edit, resolve,
         resolve::Ctx, style::ColorBase,
     },
 };
 use gtk::gdk;
 use posy_ui::{Color, palette::Theme};
+
+use crate::layouts;
 
 /// Los colores del tema en el orden de la paleta: su nombre en el archivo, para que sigan al tema si
 /// este cambia, y su sitio en el tema del motor.
@@ -40,7 +42,31 @@ pub fn name(color: Color) -> Option<String> {
     }
 }
 
-fn master(doc: &DocState) -> Option<&Master> {
+/// Lo contrario de `name`: el color como va en el documento.
+pub fn parse(name: &str) -> Option<ColorRef> {
+    if let Some(rgb) = name.strip_prefix('#') {
+        return Rgba::from_hex(rgb).map(ColorRef::rgb);
+    }
+    let slot = match name {
+        "bg1" => SchemeSlot::Bg1,
+        "tx1" => SchemeSlot::Tx1,
+        "bg2" => SchemeSlot::Bg2,
+        "tx2" => SchemeSlot::Tx2,
+        "accent1" => SchemeSlot::Accent1,
+        "accent2" => SchemeSlot::Accent2,
+        "accent3" => SchemeSlot::Accent3,
+        "accent4" => SchemeSlot::Accent4,
+        "accent5" => SchemeSlot::Accent5,
+        "accent6" => SchemeSlot::Accent6,
+        _ => return None,
+    };
+    Some(ColorRef::scheme(slot))
+}
+
+pub fn master(doc: &DocState) -> Option<&Master> {
+    if let Some(place) = layouts::place(doc.selection.target) {
+        return doc.doc.masters.get(place.master).map(|m| &**m);
+    }
     let slide = doc.doc.slides.get(doc.selection.slide)?;
     doc.doc
         .masters
@@ -68,12 +94,23 @@ pub fn theme(doc: &DocState) -> Option<Theme> {
 /// El color que `command` cambiaría en la selección, para marcarlo en su paleta. Un degradado, una
 /// imagen o un color del tema aclarado no son ninguno de la paleta.
 pub fn current(doc: &DocState, command: &str) -> Option<Color> {
-    let slide = doc.doc.slides.get(doc.selection.slide)?;
-    let ctx = Ctx::for_slide(&doc.doc, slide)?;
+    // La diapositiva, o el diseño o el patrón que se cambia.
+    let ctx = layouts::context(doc)?;
+    let (slide, own) = match layouts::place(doc.selection.target) {
+        None => {
+            let slide = doc.doc.slides.get(doc.selection.slide)?;
+            (Some(&**slide), slide.background.is_some())
+        }
+        Some(place) => {
+            let layouts = &doc.doc.masters.get(place.master)?.layouts;
+            let own = |at: usize| layouts.get(at).is_some_and(|l| l.background.is_some());
+            (None, place.layout.is_none_or(own))
+        }
+    };
     if command == "design.background" {
-        return match &slide.background {
-            None => Some(Color::None),
-            Some(_) => paint(&resolve::background(&ctx, Some(slide)).0, None),
+        return match own {
+            false => Some(Color::None),
+            true => paint(&resolve::background(&ctx, slide).0, None),
         };
     }
     let text = doc.selection.text.as_ref();
@@ -134,7 +171,7 @@ fn run(doc: &DocState, ctx: &Ctx, shape: &Shape) -> Option<RunProps> {
 }
 
 /// `style` es el color del estilo de la forma, al que se refieren los rellenos del tema.
-fn paint(fill: &Fill, style: Option<&ColorRef>) -> Option<Color> {
+pub fn paint(fill: &Fill, style: Option<&ColorRef>) -> Option<Color> {
     match fill {
         Fill::None => Some(Color::None),
         Fill::Solid { color } => solid(color, style),

@@ -8,7 +8,7 @@ use craft_xml::{El, Local, Node, value};
 use super::super::shapes::IdMap;
 use super::super::{Exp, Out};
 use super::{Eff, Ids};
-use crate::anim::{AnimStart, Animation, TextBuild};
+use crate::anim::{AnimClass, AnimStart, Animation, TextBuild};
 use crate::read::timing::effects;
 use crate::{KeptTiming, MediaClip, Shape, ShapeId, ShapeKind, walk};
 
@@ -52,13 +52,13 @@ impl Kept {
     }
 
     /// The whole tree.
-    pub fn whole(&self, shapes: &[Shape], ids: &IdMap) -> Option<El> {
+    pub fn whole(&self, shapes: &[Shape], anims: &[Animation], ids: &IdMap) -> Option<El> {
         let mut el = self.root.clone();
         if !self.adopt(&mut el, 0) {
             return None;
         }
         let mut next = Ids(max_id(&el));
-        let missing = media_nodes(&mut el, shapes, ids, &mut next);
+        let missing = media_nodes(&mut el, shapes, anims, ids, &mut next);
         if let Some(list) = child_path(&mut el, &["tnLst", "par", "cTn", "childTnLst"]) {
             missing.into_iter().for_each(|n| list.push(n));
         }
@@ -284,34 +284,45 @@ fn child_path<'a>(e: &'a mut El, names: &[&str]) -> Option<&'a mut El> {
 
 /// Make the `p:video` and `p:audio` nodes in `tree` say what the clips do. Returns nodes for the
 /// clips without one.
-pub fn media_nodes(tree: &mut El, shapes: &[Shape], ids: &IdMap, next: &mut Ids) -> Vec<El> {
-    fn rec(e: &mut El, clips: &mut HashMap<u32, (&MediaClip, bool)>, depth: usize) {
+pub fn media_nodes(tree: &mut El, shapes: &[Shape], anims: &[Animation], ids: &IdMap, next: &mut Ids) -> Vec<El> {
+    struct Clip<'a> {
+        clip: &'a MediaClip,
+        /// An effect starts it, so the node itself doesn't.
+        played: bool,
+        found: bool,
+    }
+    // `inner`: how many time containers hold `e`. One inside the root's starts when they do.
+    fn rec(e: &mut El, clips: &mut HashMap<u32, Clip>, depth: usize, inner: usize) {
         if depth > 128 {
             return;
         }
         if matches!(e.local(), "video" | "audio")
             && let Some(id) = e.path(&[Local("cMediaNode"), Local("tgtEl"), Local("spTgt")]).and_then(|t| t.attr_local("spid"))
-            && let Some((clip, found)) = value::to_u32_lossy(id).and_then(|id| clips.get_mut(&id))
+            && let Some(clip) = value::to_u32_lossy(id).and_then(|id| clips.get_mut(&id))
         {
-            *found = true;
-            settings(e, clip);
+            clip.found = true;
+            settings(e, clip.clip);
+            if inner <= 1 {
+                start(e, clip.clip.autoplay, clip.played);
+            }
         }
-        e.elements_mut().for_each(|c| rec(c, clips, depth + 1));
+        let inner = inner + usize::from(e.is(Local("cTn")));
+        e.elements_mut().for_each(|c| rec(c, clips, depth + 1, inner));
     }
     let mut clips = HashMap::new();
     walk(shapes, &mut |s, _| {
         if let ShapeKind::Media(m) = &s.kind
             && let Some(id) = ids.get(s.id)
         {
-            clips.insert(id, (m, false));
+            let played = anims.iter().any(|a| a.shape == s.id && a.class == AnimClass::Media && a.effect == "play" && a.trigger.is_none());
+            clips.insert(id, Clip { clip: m, played, found: false });
         }
     });
-    rec(tree, &mut clips, 0);
-    let mut missing: Vec<_> =
-        clips.into_iter().filter(|(_, (clip, found))| !found && **clip != plain(clip)).map(|(id, (clip, _))| (id, clip)).collect();
+    rec(tree, &mut clips, 0, 0);
+    let mut missing: Vec<_> = clips.into_iter().filter(|(_, c)| !c.found && *c.clip != plain(c.clip)).collect();
     missing.sort_unstable_by_key(|(id, _)| *id);
-    let new = missing.into_iter().map(|(id, clip)| {
-        let cond = El::new("p:cond").with_attr("delay", if clip.autoplay { "0" } else { "indefinite" });
+    let new = missing.into_iter().map(|(id, Clip { clip, played, .. })| {
+        let cond = El::new("p:cond").with_attr("delay", if clip.autoplay && !played { "0" } else { "indefinite" });
         let ctn = El::new("p:cTn").with_attr("id", next.next()).with_attr("fill", "hold").with_attr("display", 0);
         let target = El::new("p:tgtEl").with_child(El::new("p:spTgt").with_attr("spid", id));
         let mut node = El::new(if clip.video { "p:video" } else { "p:audio" }).with_child(
@@ -334,6 +345,17 @@ fn plain(c: &MediaClip) -> MediaClip {
         hide_while_not_playing: false,
         full_screen: false,
         ..c.clone()
+    }
+}
+
+/// Make a node start its clip by itself, or stop doing so.
+fn start(node: &mut El, autoplay: bool, played: bool) {
+    let Some(cond) = child_path(node, &["cMediaNode", "cTn", "stCondLst", "cond"]) else { return };
+    match cond.attr_local("delay").map(str::trim) {
+        _ if cond.attr_local("evt").is_some() => {}
+        Some("0") if !autoplay => cond.set_attr("delay", "indefinite"),
+        Some("indefinite") if autoplay && !played => cond.set_attr("delay", 0),
+        _ => {}
     }
 }
 

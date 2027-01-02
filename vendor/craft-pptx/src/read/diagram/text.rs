@@ -207,12 +207,37 @@ impl<'a> Layout<'a> {
         (height, word)
     }
 
+    /// How much wider than the layout says node `i` has to be for its text at `font` points, as far
+    /// as rule `r` lets it; `None` if it already is that wide. `rw` is what it has for text.
+    fn room_to_widen(&self, i: usize, r: &El, font: f64, rw: f64) -> Option<f64> {
+        let n = self.nodes.get(i)?;
+        let most = number(r, "fact").filter(|f| f.is_finite())?;
+        // The rule takes the place of the constraint that gives the width.
+        let c = n.constraints.iter().rev().find(|c| c.attr_local("type") == Some("w") && matches!(c.attr_local("for"), None | Some("self")))?;
+        let (now, all) = (n.w(), self.nodes.first()?.w());
+        let most = (most / number(c, "fact").unwrap_or(1.0)).min(all * n.widen / now.max(1e-6));
+        if most <= n.widen * 1.005 {
+            return None;
+        }
+        let high = self.room(i).1;
+        let steps = (0..=40).map(|k| n.widen + (most - n.widen) * f64::from(k) / 40.0);
+        steps
+            .skip(1)
+            .find(|to| {
+                let wide = rw + now * (to / n.widen - 1.0);
+                let (need, word) = self.needs(i, font, wide);
+                need <= high && word <= wide
+            })
+            .or(Some(most))
+    }
+
     /// Make the text of every node fit, once: smaller text, or a taller node where the layout says so.
     pub(super) fn fit_text(&mut self) -> bool {
         let mut changed = false;
         let squeeze = std::mem::take(&mut self.squeeze);
         let mut sizes: HashMap<(usize, usize), f64> = HashMap::new();
         let mut fits_in = sizes.clone();
+        let mut widths: Vec<(usize, f64)> = vec![];
         for i in 0..self.nodes.len() {
             if !self.holds_text(i) {
                 continue;
@@ -278,6 +303,14 @@ impl<'a> Layout<'a> {
                         // No word is broken, however high the box.
                         done = need <= most + 0.01 && word <= rw + 0.01;
                     }
+                    Some("w") if own => {
+                        let Some(to) = self.room_to_widen(i, r, size, rw) else { continue };
+                        // Once the text has this size; then it is tried again.
+                        if size >= font {
+                            widths.push((i, to));
+                        }
+                        done = true;
+                    }
                     _ => {}
                 }
             }
@@ -291,6 +324,14 @@ impl<'a> Layout<'a> {
                 && let Some(n) = self.nodes.get_mut(i)
             {
                 n.grow = to;
+                changed = true;
+            }
+        }
+        for (i, to) in widths {
+            let Some((parent, def)) = self.nodes.get(i).map(|n| (n.parent, std::ptr::from_ref(n.def))) else { continue };
+            // Those of a kind stay as wide as each other.
+            for n in self.nodes.iter_mut().filter(|n| n.parent == parent && std::ptr::eq(n.def, def) && n.widen < to) {
+                n.widen = to;
                 changed = true;
             }
         }
@@ -463,6 +504,7 @@ impl<'a> Layout<'a> {
         };
         let (p0, p1) = (pad(self, "begPad", 0.22), pad(self, "endPad", 0.25));
         let len = (dist - p0 - p1).max(0.0);
+        let sides = (from.0, to.0);
         let u = if dist > 1e-6 { ((to.0 - from.0) / dist, (to.1 - from.1) / dist) } else { (1.0, 0.0) };
         let (from, to) = ((from.0 + u.0 * p0, from.1 + u.1 * p0), (to.0 - u.0 * p1, to.1 - u.1 * p1));
         // What is left between the two once padded.
@@ -508,6 +550,25 @@ impl<'a> Layout<'a> {
                 pts.extend((0..=16).rev().map(|k| wide(t0 + (head - t0) * f64::from(k) / 16.0, -half * 0.6)));
                 Some((pts, true))
             }
+        } else if !thin
+            && rout == "longCurve"
+            && a == b
+            && let Some((_, Some(r), Some(mx), Some(my))) = ring
+            && (ca.0 - mx).abs() < r / 10.0
+            && ca.1 < my
+        {
+            // All around the circle, from one side of the shape at its top to the other.
+            let wide = self.nodes.get(i).and_then(|n| n.constraints.iter().rev().find(|c| c.attr_local("type") == Some("diam")).copied());
+            let bent = r * wide.and_then(|c| number(c, "fact")).unwrap_or(1.0).abs();
+            let side = if sides.0 > sides.1 { 1.0 } else { -1.0 };
+            let at = |x: f64| {
+                let x = (x - mx).clamp(-bent, bent);
+                (-(bent * bent - x * x).sqrt()).atan2(x)
+            };
+            let (a0, a1) = (at(sides.0 + side * p0), at(sides.1 - side * p1));
+            let turn = std::f64::consts::TAU;
+            let sweep = if side > 0.0 { (a1 - a0).rem_euclid(turn) } else { -(a0 - a1).rem_euclid(turn) };
+            Some((arched((mx, my), bent, (a0, sweep), 2.0 * r * RING), true))
         } else if !thin && let Some(diam) = self.nodes.get(i).and_then(|n| n.val.get("diam")).filter(|d| d.abs() > chord) {
             // Part of a circle of that size, bent to one side or the other.
             let (r, side) = (diam.abs() / 2.0, diam.signum());
@@ -518,16 +579,7 @@ impl<'a> Layout<'a> {
             let turn = std::f64::consts::TAU;
             // A long way round, as the ends of a connector around a gear are far apart on it.
             let sweep = if side > 0.0 { (ang(to) - ang(from)).rem_euclid(turn) } else { -(ang(from) - ang(to)).rem_euclid(turn) };
-            let on = |t: f64, d: f64| {
-                let a = ang(from) + sweep * t;
-                (cx + (r + d) * a.cos(), cy + (r + d) * a.sin())
-            };
-            let half = height / 2.0;
-            let head = 1.0 - (half * 2.0 / (r * sweep.abs()).max(1e-6)).min(0.6);
-            let mut pts: Vec<(f64, f64)> = (0..=24).map(|k| on(head * f64::from(k) / 24.0, half * 0.6)).collect();
-            pts.extend([on(head, half * 1.5), on(1.0, 0.0), on(head, -half * 1.5)]);
-            pts.extend((0..=24).rev().map(|k| on(head * f64::from(k) / 24.0, -half * 0.6)));
-            Some((pts, true))
+            Some((arched((cx, cy), r, (ang(from), sweep), height * 0.6), true))
         } else if !thin {
             None
         } else if rout == "bend" && corner {
@@ -684,4 +736,23 @@ impl<'a> Layout<'a> {
         out.sort_by_key(|o| o.0);
         out.into_iter().map(|o| o.1).collect()
     }
+}
+
+/// How thick the arrow that goes all around a cycle is, of its diameter.
+const RING: f64 = 0.065;
+
+/// An arrow along a circle, from an angle and as far as `sweep` says.
+fn arched((cx, cy): (f64, f64), r: f64, (from, sweep): (f64, f64), thick: f64) -> Vec<(f64, f64)> {
+    let on = |t: f64, d: f64| {
+        let a = from + sweep * t;
+        (cx + (r + d) * a.cos(), cy + (r + d) * a.sin())
+    };
+    let (half, wing) = (thick / 2.0, thick * 1.25);
+    let head = 1.0 - (thick / 0.6 / (r * sweep.abs()).max(1e-6)).min(0.6);
+    let steps = if sweep.abs() > std::f64::consts::PI { 48 } else { 24 };
+    let part = |k: i32| head * f64::from(k) / f64::from(steps);
+    let mut pts: Vec<(f64, f64)> = (0..=steps).map(|k| on(part(k), half)).collect();
+    pts.extend([on(head, wing), on(1.0, 0.0), on(head, -wing)]);
+    pts.extend((0..=steps).rev().map(|k| on(part(k), -half)));
+    pts
 }

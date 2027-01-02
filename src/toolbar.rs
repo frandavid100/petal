@@ -19,8 +19,10 @@ use serde_json::{Value, json};
 use crate::{
     animations::Animations,
     chart::{self, look::Kind},
-    colors, engine, preferences, sidebar, t, ui,
+    clips, colors, diagram, engine, layouts, preferences, sidebar, slide_size, t, ui,
 };
+
+mod looks;
 
 pub type Run = Rc<dyn Fn(&str, Value)>;
 
@@ -117,6 +119,7 @@ struct State {
     banded: bool,
     transition: String,
     seconds: f64,
+    wait: f64,
     anchor: String,
 }
 
@@ -133,17 +136,30 @@ pub struct Toolbar {
     pub header: gio::SimpleAction,
     pub banded: gio::SimpleAction,
     pub theme: gio::SimpleAction,
+    pub slide_size: gio::SimpleAction,
     pub chart: chart::Actions,
+    pub clip: clips::Actions,
     /// El tipo de letra y la duración de la transición están en menús: no existen hasta abrirlos.
     font: OnceCell<gtk::DropDown>,
     fonts: gtk::StringList,
     size: gtk::SpinButton,
     duration: OnceCell<gtk::SpinButton>,
+    /// Los segundos tras los que pasa sola a la siguiente, o 0.
+    wait: OnceCell<gtk::SpinButton>,
     transitions: RefCell<Vec<(String, gtk::Image)>>,
     spacings: RefCell<Vec<(f64, gtk::ToggleButton)>>,
     textbox: gtk::ToggleButton,
+    /// El primer botón de la barra, con el menú de la diapositiva o, mientras se cambia un diseño,
+    /// con el del diseño, que no se hace hasta entonces.
+    slide: OnceCell<(gtk::MenuButton, gtk::Label, LazyMenu)>,
+    layout: OnceCell<LazyMenu>,
+    gaps: RefCell<Vec<(gtk::Button, &'static str)>>,
+    /// Si el diseño lleva también lo que se repite en todas.
+    pub shared: gio::SimpleAction,
     /// Cada paleta con la orden que da: así se sabe qué color marcar.
     palettes: RefCell<Vec<(Palette, &'static str)>>,
+    /// Lo que solo se pone al día con su menú abierto.
+    late: RefCell<Vec<Rc<looks::Late>>>,
 }
 
 impl Toolbar {
@@ -164,15 +180,27 @@ impl Toolbar {
                 Some(glib::VariantTy::STRING),
                 &"".to_variant(),
             ),
+            slide_size: gio::SimpleAction::new_stateful(
+                "slide-size",
+                Some(glib::VariantTy::STRING),
+                &"".to_variant(),
+            ),
             chart: chart::Actions::new(),
+            clip: clips::Actions::new(),
             font: OnceCell::new(),
             fonts: gtk::StringList::new(&[]),
             size: gtk::SpinButton::with_range(1.0, 400.0, 1.0),
             duration: OnceCell::new(),
+            wait: OnceCell::new(),
             transitions: RefCell::default(),
             spacings: RefCell::default(),
             textbox: ui::icon_toggle("petal-textbox-symbolic", t!("Text Box")),
+            slide: OnceCell::new(),
+            layout: OnceCell::new(),
+            gaps: RefCell::default(),
+            shared: switch("layout-shared"),
             palettes: RefCell::default(),
+            late: RefCell::default(),
         });
         for (action, key) in [(&this.header, "headerRow"), (&this.banded, "bandedRows")] {
             action.connect_activate(glib::clone!(
@@ -184,12 +212,30 @@ impl Toolbar {
                 }
             ));
         }
+        this.shared.connect_activate(glib::clone!(
+            #[weak]
+            this,
+            move |action, _| {
+                let on = action.state().and_then(|s| s.get()) == Some(true);
+                this.change(layouts::show_master(this.uid.get(), !on));
+            }
+        ));
         this.theme.connect_activate(glib::clone!(
             #[weak]
             this,
             move |_, name| {
                 if let Some(name) = name.and_then(|n| n.str()) {
                     this.send("design.theme", json!({"name": name}));
+                }
+            }
+        ));
+        this.slide_size.connect_activate(glib::clone!(
+            #[weak]
+            this,
+            move |_, id| {
+                if let Some(id) = id.and_then(|id| id.str()) {
+                    slide_size::set(this.uid.get(), id);
+                    (this.run)("", Value::Null);
                 }
             }
         ));
@@ -332,7 +378,8 @@ impl Toolbar {
         self.return_focus(&slide.popover);
         let button = slide.button("");
         let name = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        name.append(&gtk::Label::new(Some(slide.title())));
+        let label = gtk::Label::new(Some(slide.title()));
+        name.append(&label);
         name.append(&gtk::Image::from_icon_name("pan-up-symbolic"));
         button.set_child(Some(&name));
         button.remove_css_class("flat");
@@ -345,6 +392,7 @@ impl Toolbar {
             )
             .placed(Placement::Always),
         ];
+        let _ = self.slide.set((button, label, slide));
         for (key, icon, label, command) in [
             (
                 "bold",
@@ -491,6 +539,13 @@ impl Toolbar {
                 "deck.chart-data",
             )
             .only_of("chart"),
+            Self::action(
+                "diagram-items",
+                "document-edit-symbolic",
+                t!("Edit Diagram Items"),
+                "deck.diagram-items",
+            )
+            .only_of("diagram"),
             self.menu(
                 "arrange",
                 "petal-arrange-symbolic",
@@ -503,6 +558,14 @@ impl Toolbar {
                 &self.animations.menu,
                 None,
             ),
+            self.menu(
+                "clip",
+                "video-x-generic-symbolic",
+                &self.lazy(t!("Video and Sound"), Self::fill_clip),
+                None,
+            )
+            .placed(Placement::More)
+            .of("clip"),
             Self::action("comment", icons::COMMENT, t!("Comment…"), "deck.comment")
                 .placed(Placement::More),
         ];
@@ -526,6 +589,73 @@ impl Toolbar {
             let run = run.clone();
             glib::idle_add_local_once(move || run("", Value::Null));
         });
+    }
+
+    /// Un cambio hecho sin una orden del motor.
+    fn change(&self, result: Result<(), String>) {
+        if let Err(error) = result {
+            eprintln!("petal: {error}");
+        }
+        (self.run)("", Value::Null);
+    }
+
+    /// Lo que se le puede hacer a un diseño o al patrón, en el sitio del menú de la diapositiva.
+    fn fill_layout(self: &Rc<Self>, menu: &ElementMenu) {
+        let page = menu.submenu(t!("Background"));
+        self.palette(
+            &page,
+            "design.background",
+            Some(t!("Use the Background of All Slides")),
+            |this, color| {
+                let params = match color {
+                    Some(color) => json!({"color": color}),
+                    None => json!({"reset": true}),
+                };
+                this.send("design.background", params);
+            },
+        );
+        menu.home()
+            .switch(t!("Include What’s on All Slides"), "deck.layout-shared");
+        menu.insert().heading(t!("Add a Gap"));
+        for (kind, label) in layouts::gaps() {
+            let button = self.order(menu.insert(), label, move |this| {
+                this.change(layouts::add_gap(this.uid.get(), kind));
+            });
+            self.gaps.borrow_mut().push((button, kind));
+        }
+    }
+
+    /// Cambia el menú de la diapositiva por el del diseño, o al revés.
+    fn follow_layout(self: &Rc<Self>) {
+        let Some((button, label, slide)) = self.slide.get() else {
+            return;
+        };
+        let uid = self.uid.get();
+        let open = layouts::is_open(uid);
+        let menu = if open {
+            self.layout.get_or_init(|| {
+                let menu = self.lazy(t!("Layout"), Self::fill_layout);
+                self.return_focus(&menu.popover);
+                menu
+            })
+        } else {
+            slide
+        };
+        if button.popover().as_ref() != Some(&menu.popover) {
+            button.set_popover(Some(&menu.popover));
+            button.set_tooltip_text(Some(menu.title()));
+            button.update_property(&[gtk::accessible::Property::Label(menu.title())]);
+            label.set_label(menu.title());
+        }
+        if open {
+            for (button, kind) in self.gaps.borrow().iter() {
+                let can = engine::read(uid, |d| layouts::can_add_gap(d, kind));
+                button.set_sensitive(can == Some(true));
+            }
+        }
+        let shared = engine::read(uid, layouts::shows_master).flatten();
+        self.shared.set_enabled(shared.is_some());
+        self.shared.set_state(&(shared != Some(false)).to_variant());
     }
 
     fn fill_slide(self: &Rc<Self>, menu: &ElementMenu) {
@@ -583,17 +713,57 @@ impl Toolbar {
             self.transitions.borrow_mut().push((id.into(), check));
             page.widget(&row);
         }
-        let time = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let label = gtk::Label::new(Some(t!("Seconds")));
-        label.set_hexpand(true);
-        label.set_xalign(0.0);
-        label.set_margin_start(10);
-        time.append(&label);
+        let seconds = |text: &str, spin: &gtk::SpinButton| {
+            let time = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let label = gtk::Label::new(Some(text));
+            label.set_hexpand(true);
+            label.set_xalign(0.0);
+            label.set_margin_start(10);
+            time.append(&label);
+            spin.set_width_chars(5);
+            spin.update_property(&[gtk::accessible::Property::Label(text)]);
+            time.append(spin);
+            page.widget(&time);
+        };
         let duration = self
             .duration
             .get_or_init(|| gtk::SpinButton::with_range(0.1, 20.0, 0.1));
         duration.set_digits(1);
-        time.append(duration);
+        seconds(t!("Duration (s)"), duration);
+        let wait = self
+            .wait
+            .get_or_init(|| gtk::SpinButton::with_range(0.0, 86_400.0, 1.0));
+        seconds(t!("Next slide after (s)"), wait);
+        // Sin tiempo se ve una raya, que no estorba al escribir un número a su lado.
+        wait.set_numeric(false);
+        wait.connect_input(|spin| {
+            let text = spin.text().replace(',', ".").replace('—', "");
+            Some(match text.trim() {
+                "" => Ok(0.0),
+                text => text.parse().map_err(|_| ()),
+            })
+        });
+        wait.connect_output(|spin| {
+            let on = spin.value() > 0.0;
+            if !on {
+                spin.set_text("—");
+            }
+            (!on).into()
+        });
+        wait.connect_value_changed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |spin| {
+                let after = milliseconds(spin.value());
+                let after = if after > 0 { json!(after) } else { Value::Null };
+                let unused = engine::read(this.uid.get(), |d| !d.doc.show.use_timings);
+                if unused == Some(true) && !after.is_null() {
+                    // El archivo decía que no se hiciera caso de los tiempos.
+                    this.send("show.setup", json!({"useTimings": true}));
+                }
+                this.send("transition.timing", json!({"after": after}));
+            }
+        ));
         duration.connect_value_changed(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -602,7 +772,6 @@ impl Toolbar {
                 json!({"duration": milliseconds(spin.value())})
             )
         ));
-        page.widget(&time);
         self.order(&page, t!("Use on All Slides"), |this| {
             this.send("transition.applyAll", json!({}));
         });
@@ -664,6 +833,7 @@ impl Toolbar {
         self.colors(&page, "format.color", None);
         let page = menu.submenu(t!("Highlight"));
         self.colors(&page, "format.highlight", Some(t!("No Highlight")));
+        menu.home().command(t!("Link…"), "deck.link");
         self.order(menu.home(), t!("Clear Formatting"), |this| {
             this.send("format.clear", json!({}))
         });
@@ -753,6 +923,7 @@ impl Toolbar {
             row.append(&button);
         }
         menu.home().widget(&row);
+        self.paragraph_spacing(menu);
     }
 
     fn fill_list(self: &Rc<Self>, menu: &ElementMenu) {
@@ -801,10 +972,24 @@ impl Toolbar {
 
     fn fill_image(self: &Rc<Self>, menu: &ElementMenu) {
         let home = menu.home();
+        home.command(t!("Crop"), "deck.image-crop");
         home.command(t!("Replace…"), "deck.image-replace");
         home.command(t!("Alternative Text…"), "deck.alt-text");
+        self.shadow_page(menu);
+        home.command(t!("Link…"), "deck.link-object");
         home.command(t!("Restore Original"), "deck.image-reset");
         menu.insert().command(t!("Insert Image…"), "deck.image-add");
+    }
+
+    fn fill_clip(self: &Rc<Self>, menu: &ElementMenu) {
+        let home = menu.home();
+        home.switch(t!("Play Automatically"), "deck.clip-auto");
+        home.switch(t!("Repeat"), "deck.clip-repeat");
+        home.switch(t!("Background Music"), "deck.clip-background");
+        home.command(t!("Cover Image…"), "deck.clip-cover");
+        home.command(t!("Alternative Text…"), "deck.clip-alt-text");
+        menu.insert().command(t!("Insert Video…"), "deck.video-add");
+        menu.insert().command(t!("Insert Sound…"), "deck.sound-add");
     }
 
     fn fill_shape(self: &Rc<Self>, menu: &ElementMenu) {
@@ -812,39 +997,11 @@ impl Toolbar {
         self.colors(&page, "shape.fill", Some(t!("No Fill")));
         let page = menu.submenu(t!("Outline"));
         self.colors(&page, "shape.line", Some(t!("No Outline")));
-        let widths = even_row();
-        for width in WIDTHS {
-            let area = gtk::DrawingArea::new();
-            area.set_content_width(28);
-            area.set_content_height(20);
-            area.set_draw_func(move |area, cr, w, h| {
-                let c = area.color();
-                cr.set_source_rgba(
-                    c.red().into(),
-                    c.green().into(),
-                    c.blue().into(),
-                    c.alpha().into(),
-                );
-                cr.set_line_width(width);
-                cr.move_to(2.0, f64::from(h) / 2.0);
-                cr.line_to(f64::from(w) - 2.0, f64::from(h) / 2.0);
-                let _ = cr.stroke();
-            });
-            let button = gtk::Button::new();
-            button.set_child(Some(&area));
-            button.add_css_class("flat");
-            let label = format!("{} pt", width.to_string().replace('.', decimal()));
-            button.set_tooltip_text(Some(&label));
-            button.update_property(&[gtk::accessible::Property::Label(&label)]);
-            button.connect_clicked(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |_| this.send("shape.line", json!({"width": width}))
-            ));
-            widths.append(&button);
-        }
+        let widths = self.widths(|this, width| this.send("shape.line", json!({"width": width})));
         page.widget(&widths);
         self.gate(&widths, "shape.line");
+        self.shadow_page(menu);
+        menu.home().command(t!("Link…"), "deck.link-object");
         menu.insert().heading(t!("Insert Shape"));
         let grid = gtk::Grid::new();
         grid.set_halign(gtk::Align::Center);
@@ -870,6 +1027,26 @@ impl Toolbar {
             grid.attach(&button, (i % 8) as i32, (i / 8) as i32, 1, 1);
         }
         menu.insert().widget(&grid);
+        menu.insert().heading(t!("Insert Diagram"));
+        let row = even_row();
+        for kind in diagram::Kind::ALL {
+            let button = gtk::Button::new();
+            button.set_child(Some(&diagram_icon(kind, 28)));
+            button.add_css_class("flat");
+            button.add_css_class("shape-cell");
+            let label = kind.label();
+            button.set_tooltip_text(Some(label));
+            button.update_property(&[gtk::accessible::Property::Label(label)]);
+            button.set_action_target_value(Some(&kind.id().to_variant()));
+            button.set_action_name(Some("deck.diagram-insert"));
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to = popover)]
+                menu.popover,
+                move |_| popover.popdown()
+            ));
+            row.append(&button);
+        }
+        menu.insert().widget(&row);
     }
 
     fn fill_table(self: &Rc<Self>, menu: &ElementMenu) {
@@ -886,6 +1063,8 @@ impl Toolbar {
         }
         let page = menu.submenu(t!("Cell Color"));
         self.colors(&page, "table.cellFill", Some(t!("No Fill")));
+        self.borders_page(menu);
+        self.styles_page(menu);
         let home = menu.home();
         home.switch(t!("Header Row"), "deck.table-header");
         home.switch(t!("Alternating Rows"), "deck.table-banded");
@@ -1046,7 +1225,7 @@ impl Toolbar {
     }
 
     /// Pone cada control como está el documento, sin mandar nada.
-    pub fn sync(&self) {
+    pub fn sync(self: &Rc<Self>) {
         let uid = self.uid.get();
         let format = engine::run(uid, "format.state", json!({})).unwrap_or(Value::Null);
         let Some(state) = engine::read(uid, |d| {
@@ -1069,6 +1248,13 @@ impl Toolbar {
                 Some((ShapeKind::Table(_), _)) => Some("table"),
                 Some((ShapeKind::Picture { .. }, _)) => Some("image"),
                 Some((ShapeKind::Chart(_), _)) => Some("chart"),
+                Some((ShapeKind::Media(_), _)) => Some("clip"),
+                // Con una forma de dentro elegida, las herramientas son las de la forma.
+                _ if diagram::selected_in(d) == d.selection.shapes.first().copied()
+                    && shape.is_some() =>
+                {
+                    Some("diagram")
+                }
                 Some((ShapeKind::Shape, false)) => Some("shape"),
                 _ => None,
             };
@@ -1079,17 +1265,21 @@ impl Toolbar {
                 banded: table.is_some_and(|t| t.band_row),
                 transition: transition.map_or("none".into(), |t| t.kind.clone()),
                 seconds: transition.map_or(0.7, |t| f64::from(t.duration_ms) / 1000.0),
+                wait: transition
+                    .and_then(|t| t.advance_after_ms)
+                    .map_or(0.0, |ms| f64::from(ms) / 1000.0),
                 anchor,
             }
         }) else {
             return;
         };
-        // El motor deja dar formato al texto de una imagen o de un gráfico, que no se ve.
+        // El motor deja dar formato al texto de una imagen, de un gráfico o de un vídeo, que no se ve.
         let enabled = |command: &str| {
             engine::enabled(uid, command)
-                && (!matches!(state.subject, Some("image" | "chart"))
+                && (!matches!(state.subject, Some("image" | "chart" | "clip"))
                     || !command.starts_with("format."))
         };
+        self.follow_layout();
         let theme = engine::read(uid, colors::theme).flatten();
         for (palette, command) in self.palettes.borrow().iter() {
             if let Some(theme) = &theme {
@@ -1112,7 +1302,11 @@ impl Toolbar {
         }
         let name = engine::read(uid, colors::theme_name).flatten();
         self.theme.set_state(&name.unwrap_or_default().to_variant());
+        let size = engine::read(uid, |d| slide_size::current(&d.doc)).flatten();
+        self.slide_size
+            .set_state(&size.unwrap_or_default().to_variant());
         self.chart.sync(uid);
+        self.clip.sync(uid);
         if let Some(bar) = self.bar.get() {
             bar.follow(state.subject);
         }
@@ -1137,6 +1331,12 @@ impl Toolbar {
             duration.set_value(state.seconds.max(0.1));
             duration.set_sensitive(state.transition != "none");
         }
+        if let Some(wait) = self.wait.get()
+            && (wait.value() - state.wait).abs() > 1e-6
+        {
+            wait.set_digits(u32::from(state.wait.fract() != 0.0));
+            wait.set_value(state.wait);
+        }
         for (id, check) in self.transitions.borrow().iter() {
             check.set_visible(*id == state.transition);
         }
@@ -1147,6 +1347,7 @@ impl Toolbar {
         self.textbox
             .set_active(engine::session(|s| s.tool.kind == ToolKind::TextBox));
         self.syncing.set(false);
+        self.sync_late();
         self.animations.sync();
     }
 }
@@ -1162,6 +1363,17 @@ pub fn themes() -> gio::Menu {
     for (name, label) in theme_names() {
         let item = gio::MenuItem::new(Some(label), None);
         item.set_action_and_target_value(Some("deck.theme"), Some(&name.to_variant()));
+        menu.append_item(&item);
+    }
+    menu
+}
+
+/// Los tamaños de diapositiva, también para el menú del documento.
+pub fn sizes() -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (id, label) in slide_size::names() {
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("deck.slide-size"), Some(&id.to_variant()));
         menu.append_item(&item);
     }
     menu
@@ -1189,8 +1401,12 @@ fn kind_is(action: &gio::SimpleAction, kind: Kind) -> bool {
     action.state().and_then(|s| s.get::<String>()).as_deref() == Some(kind.id())
 }
 
-/// El dibujo de un tipo de gráfico.
-fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
+/// Un dibujo del color del texto, hecho en un cuadro de 16 × 16. `draw` recibe también cómo
+/// aclararlo.
+fn icon(
+    size: i32,
+    draw: impl Fn(&gtk::cairo::Context, &dyn Fn(f64)) + 'static,
+) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_content_width(size);
     area.set_content_height(size);
@@ -1206,7 +1422,6 @@ fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
                 f64::from(c.alpha()) * alpha,
             );
         };
-        // Todo se dibuja en un cuadro de 16 × 16.
         let scale = f64::from(size) / 16.0;
         cr.translate(
             (f64::from(w) - f64::from(size)) / 2.0,
@@ -1217,6 +1432,14 @@ fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
         cr.set_line_join(gtk::cairo::LineJoin::Round);
         cr.set_line_cap(gtk::cairo::LineCap::Round);
         ink(1.0);
+        draw(cr, &ink);
+    });
+    area
+}
+
+/// El dibujo de un tipo de gráfico.
+fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
+    icon(size, move |cr, ink| {
         let line = [(2.0, 11.0), (6.0, 6.0), (10.0, 9.0), (14.0, 3.0)];
         let tau = std::f64::consts::TAU;
         match kind {
@@ -1276,8 +1499,60 @@ fn chart_icon(kind: Kind, size: i32) -> gtk::DrawingArea {
                 }
             }
         }
-    });
-    area
+    })
+}
+
+/// El dibujo de un tipo de diagrama, con el trazo de las formas.
+fn diagram_icon(kind: diagram::Kind, size: i32) -> gtk::DrawingArea {
+    use diagram::Kind::{Cycle, Hierarchy, List, Process};
+    icon(size, move |cr, _| {
+        cr.set_line_width(24.0 / f64::from(size));
+        let line = |points: &[(f64, f64)]| {
+            points.iter().for_each(|(x, y)| cr.line_to(*x, *y));
+            let _ = cr.stroke();
+        };
+        let boxes: &[[f64; 4]] = match kind {
+            List => &[
+                [1.5, 2.0, 13.0, 3.0],
+                [1.5, 6.5, 13.0, 3.0],
+                [1.5, 11.0, 13.0, 3.0],
+            ],
+            Process => &[[1.0, 4.5, 4.5, 7.0], [10.5, 4.5, 4.5, 7.0]],
+            Cycle => &[
+                [5.75, 1.25, 4.5, 3.5],
+                [10.5, 10.5, 4.5, 3.5],
+                [1.0, 10.5, 4.5, 3.5],
+            ],
+            Hierarchy => &[
+                [5.5, 2.0, 5.0, 4.0],
+                [1.0, 10.5, 5.0, 3.5],
+                [10.0, 10.5, 5.0, 3.5],
+            ],
+        };
+        for [x, y, w, h] in boxes {
+            cr.rectangle(*x, *y, *w, *h);
+            let _ = cr.stroke();
+        }
+        match kind {
+            List => {}
+            Process => {
+                line(&[(6.9, 8.0), (9.1, 8.0)]);
+                line(&[(8.1, 7.0), (9.1, 8.0), (8.1, 9.0)]);
+            }
+            Cycle => {
+                let tau = std::f64::consts::TAU;
+                for third in 0..3 {
+                    let from = tau * (f64::from(third) / 3.0 - 0.25);
+                    cr.arc(8.0, 8.8, 5.6, from + 0.62, from + tau / 3.0 - 0.62);
+                    let _ = cr.stroke();
+                }
+            }
+            Hierarchy => {
+                line(&[(8.0, 6.0), (8.0, 8.25)]);
+                line(&[(3.5, 10.5), (3.5, 8.25), (12.5, 8.25), (12.5, 10.5)]);
+            }
+        }
+    })
 }
 
 /// El dibujo de una forma, con el mismo trazado que usará el motor.

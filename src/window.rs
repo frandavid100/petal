@@ -55,7 +55,7 @@ impl OpenFile {
     }
 }
 
-const SHORTCUTS: [(&str, &[&str]); 25] = [
+const SHORTCUTS: [(&str, &[&str]); 26] = [
     ("win.new", &["<Control>n", "<Control>t"]),
     ("win.new-window", &["<Control><Shift>n"]),
     ("app.quit", &["<Control>q"]),
@@ -82,6 +82,7 @@ const SHORTCUTS: [(&str, &[&str]); 25] = [
     ("deck.repeat", &["F4"]),
     ("deck.slide-new", &["<Control>m"]),
     ("deck.group", &["<Control>g"]),
+    ("deck.link", &["<Control>k"]),
     ("deck.ungroup", &["<Control><Shift>g"]),
     ("win.next-tab", &["<Control>Page_Down"]),
 ];
@@ -288,7 +289,7 @@ impl Window {
 
     fn show_tab(&self, tab: &Rc<Tab>) {
         self.window.insert_action_group("deck", Some(&tab.group));
-        tab.show_notes(self.notes.state().and_then(|s| s.get()) == Some(true));
+        tab.show_notes(self.shows_notes());
         tab.update();
         tab.canvas.grab_focus();
     }
@@ -452,6 +453,10 @@ impl Window {
             }
         ));
         self.window.add_action(&self.notes);
+    }
+
+    pub fn shows_notes(&self) -> bool {
+        self.notes.state().and_then(|s| s.get()) == Some(true)
     }
 
     pub fn set_notes(&self, on: bool) {
@@ -866,6 +871,7 @@ fn shortcuts(window: &adw::ApplicationWindow) {
         (t!("Replace"), "<Control>h"),
         (t!("Duplicate"), "<Control>d"),
         (t!("Group"), "<Control>g"),
+        (t!("Link"), "<Control>k"),
         (t!("Bold"), "<Control>b"),
         (t!("Italic"), "<Control>i"),
         (t!("Underline"), "<Control>u"),

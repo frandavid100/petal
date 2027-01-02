@@ -1,7 +1,7 @@
 //! PPTX import: package → [`Presentation`].
 
 pub(crate) mod chart;
-mod diagram;
+pub(crate) mod diagram;
 mod legacy;
 mod shapes;
 pub(crate) mod timing;

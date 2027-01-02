@@ -18,10 +18,12 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/theme-system-colours` | Los colores del sistema del tema, sin fijarlos | deckcraft |
 | `fix/pptx-slide-ids` | El número interno de cada diapositiva, que se renumeraba al guardar | craft-libs |
 | `fix/connectors-stay` | Cambiar un color o un texto ya no recoloca los conectores que el archivo tiene en otro sitio | deckcraft |
+| sin propuesta aún | Los gráficos que no dicen su letra toman la del tema, no la de los cuadros de texto | deckcraft |
 | `fix/spelling-suggestions` | Las sugerencias de ortografía: de un segundo por falta a milésimas | deckcraft |
 | `fix/compare-pptx` | Comparar con otro .pptx: empareja por contenido, no por números internos | deckcraft |
 | espera a craft-libs 4280 y 2890 | Las animaciones tal como estaban: sonidos, texto por letras, efectos sin nombre propio y ajustes de vídeo | craft-libs y deckcraft |
 | `fix/pptx-new-effects` | Las animaciones nuevas como las escribe PowerPoint: barrido, pulso, zoom y salidas | craft-libs |
+| espera a craft-libs 4280 y 2890 | Poner o quitar el inicio automático de un vídeo o sonido que el archivo ya traía: se guardaba como antes | craft-libs |
 | craft-libs 10758, de otra persona | El texto centrado de los SmartArt, que subía al guardar | craft-libs |
 | `fix/pptx-notes-page` | La página de notas entera: número, encabezado, pie, imágenes y ajustes del texto | craft-libs y deckcraft |
 | `fix/pptx-media-placeholder` | El vídeo en su marcador | craft-libs |
@@ -74,10 +76,13 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `fix/damaged-pictures` | Las imágenes PNG y JPEG dañadas que PowerPoint sí enseña | deckcraft |
 | `fix/frame-size` | Los objetos incrustados no giran ni se voltean, y las flechas no llevan texto: el archivo no puede guardarlo | deckcraft |
 | `fix/slide-number-text` | El número de una diapositiva y el de su página de notas: al mover diapositivas se guardaba el que tenían antes. PowerPoint y LibreOffice lo recalculan; quien solo lee el texto, no | craft-libs, y deckcraft con `fix/compare-pptx` |
+| `fix/repeated-slide-in-show` | Una selección de diapositivas que repite alguna: al presentarla volvía a la primera de las repetidas y no llegaba al final | deckcraft |
 | `fix/mac-pdf-pictures` | La copia en PDF que PowerPoint para Mac guarda de algunas imágenes: se perdía sin aviso | craft-libs, y después deckcraft |
 | no se propone: craft-libs 11044, de otra persona | Los identificadores de creación de diapositivas, diseños, patrones y objetos | craft-libs y deckcraft |
 | espera a craft-libs 12957 | Un SmartArt sin dibujo en el archivo se recoloca al cambiar de tamaño, en vez de verse estirado hasta volver a abrirlo | deckcraft |
 | `fix/pptx-diagram-data` | Los datos de un SmartArt con dibujo, que se escribían solo con el texto: formato, medidas puestas a mano y enlaces | craft-libs, y después deckcraft |
+| `fix/picture-emoji` | Los emojis en color cuando la letra del sistema los trae como imágenes (la de casi todo Linux y la de Mac): salían de un solo color. Solo se leen del disco los que aparecen. En Mac, además, «✔» salía como un recuadro si antes había un emoji | deckcraft |
+| espera a craft-libs 12957 | Editar los elementos de un SmartArt (`outline.rs`), y dibujarlo mejor: el estilo elegido a mano para una forma, la sangría de las viñetas, la flecha que rodea un ciclo y las casillas que se ensanchan para su texto | craft-libs |
 | `fix/closed-pictures` | Las imágenes de una presentación cerrada se quedaban en memoria hasta cerrar la app | deckcraft |
 | `fix/ppt-notes` | Las notas de un .ppt cuya página lleva el número de diapositiva copiado: se leía el número en su lugar, y al guardar como .pptx se perdían | deckcraft |
 | `fix/typing-format` | La negrita, el tamaño, el color o la letra elegidos sin seleccionar nada, junto a una palabra: no hacían nada, y ahora son para lo que se escriba a continuación | deckcraft |

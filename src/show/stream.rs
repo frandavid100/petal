@@ -126,7 +126,17 @@ impl Stream {
                 .build()
         });
         match &sink {
-            Some(sink) => playbin.set_property("video-sink", sink),
+            Some(sink) => {
+                playbin.set_property("video-sink", sink);
+                // Los móviles graban de lado y apuntan en el archivo cuánto hay que girar la
+                // imagen. Sin el complemento que la gira, se ve de lado.
+                let flip = gst::ElementFactory::make("videoflip")
+                    .property_from_str("video-direction", "auto")
+                    .build();
+                if let Ok(flip) = flip {
+                    playbin.set_property("video-filter", &flip);
+                }
+            }
             // La carátula de una canción no se enseña.
             None => playbin.set_property_from_str("flags", "audio+soft-volume"),
         }

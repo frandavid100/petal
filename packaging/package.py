@@ -24,7 +24,7 @@ MAC = sys.platform == "darwin"
 SEQUENCE = 1
 # Lo que hace falta para los formatos que se ven en las presentaciones. Los códecs son de `libav`.
 PLUGINS = """coreelements typefindfunctions playback app audioconvert audioresample volume
-    videoconvertscale autodetect pbtypes ogg vorbis opus theora vpx isomp4 avi asf matroska wavparse
+    videoconvertscale videofilter autodetect pbtypes ogg vorbis opus theora vpx isomp4 avi asf matroska wavparse
     auparse aiff flac mpg123 id3demux apetag audioparsers videoparsersbad mpegpsdemux mpegtsdemux
     alaw mulaw deinterlace libav""".split()
 PLUGINS += ["osxaudio"] if MAC else ["wasapi2", "directsound"]

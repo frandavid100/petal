@@ -13,6 +13,7 @@
 
 pub mod anim;
 mod maps;
+pub mod outline;
 mod package;
 pub mod placeholder;
 mod read;

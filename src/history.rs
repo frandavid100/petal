@@ -8,7 +8,7 @@ use crate::{engine, t};
 
 /// Las órdenes de formato, que valen para cualquier texto u objeto. En las que quitan lo que ya
 /// está puesto, dónde dice el motor cómo han quedado: repetir negrita la pone, no la alterna.
-const REPEATABLE: [(&str, Option<&str>); 21] = [
+const REPEATABLE: [(&str, Option<&str>); 25] = [
     ("format.bold", Some("bold")),
     ("format.italic", Some("italic")),
     ("format.underline", Some("underline")),
@@ -25,11 +25,15 @@ const REPEATABLE: [(&str, Option<&str>); 21] = [
     ("format.align", None),
     ("format.anchor", None),
     ("format.lineSpacing", None),
+    ("format.paragraph", None),
     ("format.indent", None),
     ("format.outdent", None),
     ("shape.fill", None),
     ("shape.line", None),
+    ("shape.effects", None),
     ("table.cellFill", None),
+    ("table.borders", None),
+    ("table.style", None),
 ];
 
 /// Más no se enseñan en la lista.
@@ -52,10 +56,18 @@ impl Repeat {
             params["on"] = (format[key] == true).into();
         }
         let mut orders = self.orders.borrow_mut();
-        // Al cambiar el tamaño paso a paso solo cuenta el último.
+        // Al cambiar un número paso a paso solo cuenta el último.
+        let steps = |last: &Value| match *command {
+            "format.size" => true,
+            "format.paragraph" => last
+                .as_object()
+                .zip(params.as_object())
+                .is_some_and(|(a, b)| a.keys().eq(b.keys())),
+            _ => false,
+        };
         if orders
             .last()
-            .is_some_and(|last| last.0 == *command && (last.1 == params || last.0 == "format.size"))
+            .is_some_and(|last| last.0 == *command && (last.1 == params || steps(&last.1)))
         {
             orders.pop();
         }
@@ -115,13 +127,25 @@ fn description(label: &str) -> &str {
         "Move Slide" => t!("Move Slide"),
         "Hide Slide" => t!("Hide or Show Slide"),
         "Layout" => t!("Slide Design"),
+        "Set Up Slide Show…" | "Custom Slide Show" => t!("Presenting Options"),
+        "Delete Custom Show" => t!("Delete Selection"),
+        "Add Section" => t!("New Section"),
+        "Rename Section" => t!("Rename Section"),
+        "Move Section" => t!("Move Section"),
+        "Remove Section" => t!("Remove Section"),
         "Notes" => t!("Speaker Notes"),
         "Shapes" => t!("Insert Shape"),
         "Text Box" => t!("Insert Text Box"),
         "Picture from File…" => t!("Insert Image"),
+        "Video from File…" => t!("Insert Video"),
+        "Audio from File…" => t!("Insert Sound"),
+        "Playback" => t!("Playback"),
+        "Poster Frame" => t!("Cover Image"),
         "Table…" => t!("Insert Table"),
         "Chart…" | "Chart" => t!("Insert Chart"),
         "Chart Data" => t!("Chart Data"),
+        "Diagram Items" => t!("Diagram Items"),
+        "Insert Diagram" => t!("Insert Diagram"),
         "Chart Type" => t!("Chart Type"),
         "Chart Title" => t!("Chart Title"),
         "Chart Elements" => t!("Chart Elements"),
@@ -131,8 +155,10 @@ fn description(label: &str) -> &str {
         "Adjust Shape" => t!("Adjust Shape"),
         "Shape Fill" => t!("Fill"),
         "Shape Outline" => t!("Outline"),
+        "Link" => t!("Link"),
         "Alt Text" => t!("Alternative Text"),
         "Change Picture" => t!("Replace Image"),
+        "Crop" => t!("Crop"),
         "Reset Picture" => t!("Reset Image"),
         "Bring to Front" => t!("Bring to Front"),
         "Bring Forward" => t!("Bring Forward"),
@@ -164,7 +190,18 @@ fn description(label: &str) -> &str {
         "Line Spacing" => t!("Line Spacing"),
         "Align Text" => t!("Vertical Alignment"),
         "Paste Formatting" => t!("Copy Formatting"),
+        "Theme Colors" => t!("Colors"),
+        "Theme Fonts" => t!("Fonts"),
+        "Reuse Slides…" => t!("Paste Slides"),
         "Themes" => t!("Theme"),
+        "Slide Size" => t!("Slide Size"),
+        "Header & Footer" => t!("Number, Date and Footer"),
+        "Insert Layout" => t!("New Layout"),
+        "Duplicate Layout" => t!("Duplicate Layout"),
+        "Rename Layout" => t!("Rename Layout"),
+        "Delete Layout" => t!("Delete Layout"),
+        "Insert Placeholder" | "Layout Placeholders" => t!("Add a Gap"),
+        "Include What’s on All Slides" => t!("Include What’s on All Slides"),
         "Format Background" => t!("Background"),
         "Animation" => t!("Animation"),
         "Transition" | "Timing" | "Apply To All" => t!("Transition"),
@@ -178,6 +215,11 @@ fn description(label: &str) -> &str {
         "Split Cells" => t!("Split Cell"),
         "Table Style Options" => t!("Table Design"),
         "Shading" => t!("Cell Fill"),
+        "Borders" => t!("Borders"),
+        "Table Styles" => t!("Table Style"),
+        "Clear Table" => t!("Clear Cell Formatting"),
+        "Shape Effects" => t!("Shadow"),
+        "Paragraph…" => t!("Paragraph Spacing"),
         "Replace" => t!("Replace"),
         "New Comment" => t!("New Comment"),
         "Delete Comment" => t!("Delete Comment"),

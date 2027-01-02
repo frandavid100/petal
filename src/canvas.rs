@@ -8,11 +8,11 @@ use std::{
 
 use adw::subclass::prelude::*;
 use deckcraft_engine::{
-    DocState, Mods, PointerEvent, PointerKind, Selection, Session, ToolKind,
+    DocState, Mods, PointerEvent, PointerKind, Selection, Session, Target, ToolKind,
     cmd::{self, text},
     geom::{Affine, Point, Rect, Vec2},
     model::{Presentation, ShapeId, ShapeKind},
-    render::{RenderOpts, render_slide},
+    render::{RenderOpts, render_layout, render_slide},
     tools::{Hit, box_handles},
 };
 use deckcraft_text::Pos;
@@ -21,8 +21,9 @@ use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use posy_ui::keys;
 
 use crate::{
+    crop::{self, Crop},
     drawing::{self, Lane},
-    engine,
+    engine, layouts,
     motion::{self, Motion},
     pins::{self, Pin},
     reader::Reading,
@@ -42,7 +43,11 @@ const ACTUAL: f64 = 96.0 / 72.0;
 struct Frame {
     doc: Arc<Presentation>,
     slide: usize,
+    /// La diapositiva, o el diseño o el patrón que se cambia.
+    target: Target,
     editing: Option<ShapeId>,
+    /// La imagen que se está recortando: la dibuja el lienzo.
+    cropping: Option<ShapeId>,
     scale: f64,
 }
 
@@ -50,7 +55,9 @@ impl Frame {
     fn same(&self, other: &Frame) -> bool {
         Arc::ptr_eq(&self.doc, &other.doc)
             && self.slide == other.slide
+            && self.target == other.target
             && self.editing == other.editing
+            && self.cropping == other.cropping
             && self.scale == other.scale
     }
 }
@@ -68,8 +75,11 @@ pub struct Inner {
     /// Dónde quedó el cursor tras la última letra, y si fue un espacio.
     typed: RefCell<Option<(Selection, bool)>>,
     scale: Cell<f64>,
+    /// El tamaño de la diapositiva con el que se ha colocado.
+    page: Cell<(f64, f64)>,
     origin: Cell<(f64, f64)>,
     drawn: RefCell<Option<(Frame, gdk::Texture)>>,
+    crop: RefCell<Option<Crop>>,
     /// Lo que el motor no ha podido dibujar, para no intentarlo sin parar.
     undrawable: RefCell<Option<Frame>>,
     busy: Cell<bool>,
@@ -283,6 +293,7 @@ impl Canvas {
     pub fn set_document(&self, uid: u64) {
         self.imp().uid.set(uid);
         self.imp().drawn.take();
+        self.imp().crop.take();
         self.queue_resize();
         // La presentación nueva puede tener otra proporción.
         self.place();
@@ -366,6 +377,7 @@ impl Canvas {
                 .max(0.05),
         };
         imp.scale.set(scale);
+        imp.page.set((w, h));
         let center = |side: f64, slide: f64| ((side - slide * scale) / 2.0).max(MARGIN).round();
         imp.origin.set((center(aw, w), center(ah, h)));
         self.refresh();
@@ -467,6 +479,84 @@ impl Canvas {
         }
     }
 
+    // --- Recorte --------------------------------------------------------------------------
+
+    /// Empieza a recortar la imagen elegida.
+    pub fn start_crop(&self) {
+        let picture = engine::read(self.imp().uid.get(), crop::chosen).flatten();
+        if let Some(picture) = picture {
+            engine::session(|s| s.set_tool(ToolKind::Select));
+            self.imp().crop.replace(Some(Crop::new(picture)));
+            self.grab_focus();
+            self.notify_changed();
+        }
+    }
+
+    pub fn is_cropping(&self) -> bool {
+        self.imp().crop.borrow().as_ref().is_some_and(|c| c.active)
+    }
+
+    /// Lo recortado ya está en el documento: solo queda volver a dibujar la diapositiva.
+    fn end_crop(&self) {
+        if let Some(crop) = self.imp().crop.borrow_mut().as_mut() {
+            crop.cancel();
+            crop.active = false;
+        }
+        self.refresh();
+    }
+
+    /// Da al recorte en marcha algo del ratón, si lo hay.
+    fn with_crop<T>(
+        &self,
+        x: f64,
+        y: f64,
+        f: impl FnOnce(&mut Crop, Point, f64) -> T,
+    ) -> Option<T> {
+        let mut crop = self.imp().crop.borrow_mut();
+        let crop = crop.as_mut().filter(|c| c.active)?;
+        Some(f(crop, self.to_slide(x, y), 1.0 / self.imp().scale.get()))
+    }
+
+    /// Pone el recorte al día con el documento, y pide el dibujo de la imagen entera si falta.
+    fn sync_crop(&self) {
+        let imp = self.imp();
+        if let Some(crop) = imp.crop.borrow_mut().as_mut().filter(|c| c.active) {
+            let chosen = engine::read(imp.uid.get(), crop::chosen).flatten();
+            match chosen.filter(|p| p.id == crop.picture.id) {
+                Some(picture) => crop.update(picture),
+                None => crop.active = false,
+            }
+        }
+        let gone = |(frame, _): &(Frame, gdk::Texture)| frame.cropping.is_none();
+        if !self.is_cropping() {
+            if imp.drawn.borrow().as_ref().is_none_or(gone) {
+                imp.crop.take();
+            }
+            return;
+        }
+        let scale = imp.scale.get() * f64::from(self.scale_factor());
+        let now = engine::read(imp.uid.get(), |d| (d.doc.clone(), d.selection.slide));
+        let job = now.and_then(|(doc, slide)| {
+            let mut crop = imp.crop.borrow_mut();
+            crop.as_mut()?.wanted(&doc, slide, scale)
+        });
+        if let Some(job) = job {
+            let canvas = self.downgrade();
+            glib::spawn_future_local(async move {
+                let image = drawing::run(Lane::Canvas, job).await;
+                let Some(canvas) = canvas.upgrade() else {
+                    return;
+                };
+                if let Some(crop) = canvas.imp().crop.borrow_mut().as_mut()
+                    && let Some(texture) = image.and_then(drawing::texture)
+                {
+                    crop.texture = Some(texture);
+                }
+                canvas.refresh();
+            });
+        }
+    }
+
     // --- Dibujo ---------------------------------------------------------------------------
 
     /// Vuelve a dibujar también lo que va encima de la diapositiva.
@@ -478,25 +568,38 @@ impl Canvas {
     /// Vuelve a dibujar lo que haya cambiado. La imagen anterior sigue a la vista mientras tanto.
     pub fn refresh(&self) {
         self.redraw();
+        self.sync_crop();
         let imp = self.imp();
         if imp.busy.get() || self.width() < 1 {
             return;
         }
+        // Otro tamaño de diapositiva, también al deshacer, se coloca de nuevo.
+        if imp.page.replace(self.slide_size()) != self.slide_size() {
+            self.queue_resize();
+            return self.place();
+        }
         let device = imp.scale.get() * f64::from(self.scale_factor());
+        // Hasta que se pueda dibujar aquí la imagen, sigue en la diapositiva.
+        let cropping =
+            imp.crop.borrow().as_ref().and_then(|crop| {
+                (crop.active && crop.texture.is_some()).then_some(crop.picture.id)
+            });
         let Some(frame) = engine::read(imp.uid.get(), |d| Frame {
             doc: d.doc.clone(),
             slide: d.selection.slide,
+            target: d.selection.target,
             editing: d
                 .selection
                 .text
                 .as_ref()
                 .filter(|t| !t.notes)
                 .map(|t| t.shape),
+            cropping,
             scale: device,
         }) else {
             return;
         };
-        if frame.doc.slides.is_empty() {
+        if frame.doc.slides.is_empty() && frame.target == Target::Slides {
             imp.drawn.take();
             return;
         }
@@ -517,20 +620,24 @@ impl Canvas {
                 let size = job.doc.slide_size;
                 let side = |v: f64| (v * job.scale + 2.0 * margin).ceil().max(1.0) as u32;
                 let prompt = |text: &str| crate::prompt(text);
-                let mut image = render_slide(
-                    &job.doc,
-                    job.slide,
-                    &RenderOpts {
-                        scale: job.scale,
-                        edit: true,
-                        prompt: Some(&prompt),
-                        editing_text: job.editing,
-                        offset: (margin, margin),
-                        size: Some((side(size.width), side(size.height))),
-                        threads: drawing::threads(),
-                        ..Default::default()
-                    },
-                );
+                let opts = RenderOpts {
+                    scale: job.scale,
+                    edit: true,
+                    prompt: Some(&prompt),
+                    editing_text: job.editing,
+                    skip: job.cropping.as_slice(),
+                    offset: (margin, margin),
+                    size: Some((side(size.width), side(size.height))),
+                    threads: drawing::threads(),
+                    ..Default::default()
+                };
+                let mut image = match layouts::place(job.target) {
+                    Some(at) => {
+                        let doc = layouts::with_prompts(&job.doc, at, job.editing);
+                        render_layout(&doc, at.master, at.layout, &opts)
+                    }
+                    None => render_slide(&job.doc, job.slide, &opts),
+                };
                 let page = (size.width * job.scale, size.height * job.scale);
                 drawing::round_corners(&mut image, margin, page, corner);
                 image
@@ -582,6 +689,9 @@ impl Canvas {
             snapshot.append_color(&gdk::RGBA::WHITE, &page);
             snapshot.pop();
         }
+        if let Some(crop) = imp.crop.borrow().as_ref() {
+            crop.draw_image(snapshot, (ox, oy), k);
+        }
         let style = adw::StyleManager::default();
         if style.is_high_contrast() {
             let edge = self.color();
@@ -616,6 +726,10 @@ impl Canvas {
             if let Some((_, node)) = imp.above.borrow().as_ref() {
                 snapshot.append_node(node);
             }
+            if let Some(crop) = imp.crop.borrow().as_ref() {
+                let bounds = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+                crop.draw_frame(&snapshot.append_cairo(&bounds), self.to_widget(), &accent);
+            }
             self.draw_caret(snapshot, animate);
         });
         self.keep_moving();
@@ -628,7 +742,25 @@ impl Canvas {
         accent: &gdk::RGBA,
         points: Option<ShapeId>,
     ) {
+        if self.is_cropping() {
+            return;
+        }
         let view = self.to_widget();
+        if layouts::place(st.selection.target).is_some() {
+            // Hasta dónde llega cada hueco: su texto no lo dice.
+            let gaps = st.shapes().iter().filter(|s| s.ph.is_some() && !s.hidden);
+            for gap in gaps.filter(|s| !st.selection.shapes.contains(&s.id)) {
+                let x = cmd::xfrm_of(&st.doc, &st.selection, gap);
+                let a = view * x.affine();
+                let corners = [(0.0, 0.0), (x.w, 0.0), (x.w, x.h), (0.0, x.h)];
+                polygon(cr, corners.map(|(px, py)| a * Point::new(px, py)));
+                color(cr, accent, 0.55);
+                cr.set_line_width(1.0);
+                cr.set_dash(&[3.0, 3.0], 0.0);
+                let _ = cr.stroke();
+                cr.set_dash(&[], 0.0);
+            }
+        }
         for id in &st.selection.shapes {
             let Some(shape) = st.shape(*id) else { continue };
             let x = cmd::xfrm_of(&st.doc, &st.selection, shape);
@@ -873,6 +1005,12 @@ impl Canvas {
                 }
                 canvas.grab_focus();
                 let imp = canvas.imp();
+                match canvas.with_crop(x, y, Crop::press) {
+                    Some(true) => return canvas.show_cursor(),
+                    // Pulsar fuera de la imagen termina el recorte.
+                    Some(false) => canvas.end_crop(),
+                    None => {}
+                }
                 let time = gesture.current_event_time();
                 let (last, lx, ly, count) = imp.click.get();
                 let limit = canvas.settings().gtk_double_click_time() as u32;
@@ -895,6 +1033,14 @@ impl Canvas {
                 let Some((x, y)) = gesture.start_point() else {
                     return;
                 };
+                if canvas.is_cropping() {
+                    let keep = gesture
+                        .current_event_state()
+                        .contains(gdk::ModifierType::SHIFT_MASK);
+                    canvas.with_crop(x + dx, y + dy, |crop, p, _| crop.pull(p, keep));
+                    canvas.queue_draw();
+                    return;
+                }
                 canvas.send(
                     PointerKind::Drag,
                     x + dx,
@@ -917,8 +1063,13 @@ impl Canvas {
                     return;
                 };
                 let state = gesture.current_event_state();
+                if canvas.is_cropping() {
+                    return canvas.drop_crop(x + dx, y + dy);
+                }
                 canvas.send(PointerKind::Up, x + dx, y + dy, state);
                 match canvas.imp().click.get().3 {
+                    // Como en otros programas de presentaciones, dos clics en una imagen la recortan.
+                    2 if canvas.is_on_picture(x + dx, y + dy) => return canvas.start_crop(),
                     2 => canvas.send(PointerKind::DoubleClick, x + dx, y + dy, state),
                     3 => canvas.send(PointerKind::TripleClick, x + dx, y + dy, state),
                     _ => {}
@@ -930,6 +1081,9 @@ impl Canvas {
             #[weak(rename_to = canvas)]
             self,
             move |_, _| {
+                if let Some(crop) = canvas.imp().crop.borrow_mut().as_mut() {
+                    crop.cancel();
+                }
                 engine::with(canvas.imp().uid.get(), |s| s.cancel_drag());
                 canvas.notify_changed();
             }
@@ -944,6 +1098,7 @@ impl Canvas {
             move |gesture, _, x, y| {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 canvas.grab_focus();
+                canvas.end_crop();
                 canvas.send(
                     PointerKind::ContextClick,
                     x,
@@ -968,6 +1123,9 @@ impl Canvas {
                 imp.pointer.set((x, y));
                 if engine::session(|s| s.tool.dragging()) {
                     return;
+                }
+                if canvas.is_cropping() {
+                    return canvas.show_cursor();
                 }
                 canvas.send(PointerKind::Move, x, y, controller.current_event_state());
                 canvas.set_cursor_from_name(Some(canvas.cursor_name()));
@@ -1002,6 +1160,31 @@ impl Canvas {
             }
         ));
         self.add_controller(wheel);
+    }
+
+    /// Al soltar, lo recortado pasa al documento.
+    fn drop_crop(&self, x: f64, y: f64) {
+        self.imp().pointer.set((x, y));
+        let imp = self.imp();
+        if let Some(crop) = imp.crop.borrow_mut().as_mut()
+            && crop.release()
+        {
+            crop.apply(imp.uid.get());
+        }
+        self.show_cursor();
+        self.notify_changed();
+    }
+
+    fn is_on_picture(&self, x: f64, y: f64) -> bool {
+        let p = self.to_slide(x, y);
+        let picture = engine::read(self.imp().uid.get(), crop::chosen).flatten();
+        picture.is_some_and(|picture| picture.contains(p))
+    }
+
+    fn show_cursor(&self) {
+        let (x, y) = self.imp().pointer.get();
+        let name = self.with_crop(x, y, |crop, p, pixel| crop.cursor(p, pixel));
+        self.set_cursor_from_name(Some(name.unwrap_or_else(|| self.cursor_name())));
     }
 
     /// ¿Se está arrastrando un objeto entero, y no eligiendo texto?
@@ -1134,6 +1317,7 @@ impl Canvas {
                     d.selection.text.is_some() || d.selection.shapes.len() == 1
                 });
                 if typing == Some(true)
+                    && !canvas.is_cropping()
                     && let Some(event) = controller.current_event()
                     && input.filter_keypress(event)
                 {
@@ -1190,6 +1374,11 @@ impl Canvas {
                 _ => return glib::Propagation::Proceed,
             },
         };
+        if self.is_cropping() && matches!(&*name, "Enter" | "Escape") {
+            self.end_crop();
+            self.show_cursor();
+            return glib::Propagation::Stop;
+        }
         let letter = name.chars().count() == 1;
         let writes = keys::writes(state);
         // `state` y no `text`: el motor ya mueve el cursor como en cada sistema.
@@ -1230,9 +1419,31 @@ impl Canvas {
             self.notify_changed();
             return glib::Propagation::Stop;
         }
-        let result = engine::with(self.imp().uid.get(), |s| {
-            s.ui_requests.clear();
-            s.key(&name, mods).map_err(|e| e.to_string())
+        let uid = self.imp().uid.get();
+        let writing = engine::read(uid, |d| d.selection.text.is_some()) == Some(true);
+        // Sin nada elegido, el motor pasaría con estas teclas a otra diapositiva, o haría una nueva.
+        let page = name.starts_with("Page");
+        let free = engine::read(uid, |d| d.selection.shapes.is_empty()) == Some(true);
+        if !writing && (page || free && !mods.cmd) && layouts::is_open(uid) {
+            let moved = match &*name {
+                "PageDown" | "Down" | "Right" => Some(layouts::Step::Next),
+                "PageUp" | "Up" | "Left" => Some(layouts::Step::Previous),
+                "Home" => Some(layouts::Step::First),
+                "End" => Some(layouts::Step::Last),
+                "Enter" => return glib::Propagation::Stop,
+                _ => None,
+            };
+            if let Some(to) = moved {
+                layouts::step(uid, to);
+                self.notify_changed();
+                return glib::Propagation::Stop;
+            }
+        }
+        let result = layouts::keep_places(uid, || {
+            engine::with(uid, |s| {
+                s.ui_requests.clear();
+                s.key(&name, mods).map_err(|e| e.to_string())
+            })
         });
         self.wake_caret();
         match result {

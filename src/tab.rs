@@ -19,14 +19,17 @@ use posy_ui::{
 use serde_json::{Value, json};
 
 use crate::{
+    bring,
     canvas::Canvas,
-    engine, files,
+    clips, crop, diagram, engine, files, footers,
     history::{self, Repeat},
-    losses,
+    layouts::{self, Layouts},
+    links, looks, losses,
     passwords::Password,
     placeholder, recent,
     review::{self, Reviewer},
-    search,
+    search, sections,
+    shows::Shows,
     sidebar::{self, Sidebar},
     start, structure, t, theme,
     toolbar::{self, Run, Toolbar},
@@ -69,10 +72,22 @@ pub struct Tab {
     toasts: adw::ToastOverlay,
     toast: RefCell<Option<adw::Toast>>,
     gates: Vec<(gio::SimpleAction, &'static str)>,
+    crop: gio::SimpleAction,
     image: gio::SimpleAction,
     alt: gio::SimpleAction,
+    /// Poner un enlace en lo elegido, y en el objeto aunque se esté escribiendo en él.
+    links: [gio::SimpleAction; 2],
+    section: gio::SimpleAction,
+    shows: Shows,
     pub notes: gtk::TextView,
     notes_area: gtk::Box,
+    /// Los diseños ocupan el sitio de las diapositivas mientras se cambian; no se hacen hasta entonces.
+    layouts: OnceCell<Rc<Layouts>>,
+    layouts_shown: Cell<bool>,
+    layout_actions: [gio::SimpleAction; 5],
+    comment: gio::SimpleAction,
+    bars: gtk::Box,
+    add: adw::SplitButton,
     search: Search,
     /// Los resultados de la búsqueda, como los da el motor, y el documento en el que se buscó.
     found: RefCell<Vec<Value>>,
@@ -142,11 +157,52 @@ impl Tab {
                 action
             };
             action("image-add", |t| t.choose_image("insert.picture"));
+            let crop = action("image-crop", |t| t.canvas.start_crop());
             let image = action("image-replace", |t| t.choose_image("picture.change"));
             let alt = action("alt-text", Tab::alt_text);
-            action("comment", review::comment);
+            let links = [
+                action("link", |tab| links::open(tab, false)),
+                action("link-object", |tab| links::open(tab, true)),
+            ];
+            let section = sections::install(weak, &group);
+            let shows = Shows::new(weak, &group);
+            let comment = action("comment", review::comment);
+            action("layouts", |tab| {
+                tab.leave_start();
+                tab.panel.show(View::Pages);
+                layouts::open(tab.uid.get());
+                tab.changed();
+            });
+            let layout_actions = [
+                action("layouts-close", |tab| {
+                    layouts::close(tab.uid.get());
+                    tab.changed();
+                }),
+                action("layout-new", |tab| {
+                    tab.change_layout(|uid, _| layouts::add(uid))
+                }),
+                action("layout-duplicate", |tab| {
+                    tab.change_layout(layouts::duplicate);
+                }),
+                action("layout-rename", layouts::rename_dialog),
+                action("layout-delete", |tab| tab.change_layout(layouts::delete)),
+            ];
+            action("diagram-items", diagram::edit);
+            let diagram = gio::SimpleAction::new("diagram-insert", Some(glib::VariantTy::STRING));
+            diagram.connect_activate({
+                let weak = weak.clone();
+                move |_, id| {
+                    let kind = id.and_then(|id| id.str()).and_then(diagram::Kind::from_id);
+                    if let (Some(tab), Some(kind)) = (weak.upgrade(), kind) {
+                        diagram::insert(&tab, kind);
+                    }
+                }
+            });
+            group.add_action(&diagram);
             action("cut", |t| t.copy(true));
             action("copy", |t| t.copy(false));
+            action("slide-cut", |t| t.copy_from(true, true));
+            action("slide-copy", |t| t.copy_from(false, true));
             action("paste", Tab::paste);
             let reveal = gio::SimpleAction::new("reveal", Some(glib::VariantTy::STRING));
             reveal.connect_activate({
@@ -161,7 +217,11 @@ impl Tab {
             group.add_action(&toolbar.header);
             group.add_action(&toolbar.banded);
             group.add_action(&toolbar.theme);
-            toolbar.chart.install(&weak, &group);
+            group.add_action(&toolbar.slide_size);
+            action("footers", footers::dialog);
+            group.add_action(&toolbar.shared);
+            toolbar.chart.install(weak, &group);
+            toolbar.clip.install(weak, &group);
             // La misma acción, en gris cuando lo elegido no es un gráfico.
             group.add_action(&toolbar.chart.alt);
             group.add_action(&toolbar.animations.paragraphs);
@@ -272,7 +332,7 @@ impl Tab {
             header.pack_start(&steps.root);
             let compact_main = main_menu();
             header.pack_end(&compact_main);
-            let (menu, zoom, show_menu) = document_menu(&steps.menu);
+            let (menu, zoom, show_menu) = document_menu(&steps.menu, weak);
             header.pack_end(&menu);
             // Ajustado a la ventana, el zoom cambia con ella: se pone al día al abrir el menú.
             menu.connect_active_notify({
@@ -285,6 +345,7 @@ impl Tab {
             });
             let ways = gio::Menu::new();
             ways.append_item(&present_here());
+            ways.append_section(None, &shows.menu);
             let present = adw::SplitButton::builder()
                 .icon_name("petal-present-symbolic")
                 .tooltip_text(t!("Present"))
@@ -481,10 +542,11 @@ impl Tab {
                 }
                 if width <= 400.0 {
                     point.add_setter(&present, "visible", Some(&false.to_value()));
-                    let menu = show_menu.clone();
+                    let (menu, options) = (show_menu.clone(), shows.menu.clone());
                     point.connect_apply(move |_| {
                         menu.append(Some(t!("Present")), Some("win.present"));
                         menu.append_item(&present_here());
+                        menu.append_section(None, &options);
                     });
                     let menu = show_menu.clone();
                     point.connect_unapply(move |_| menu.remove_all());
@@ -533,10 +595,20 @@ impl Tab {
                 toasts,
                 toast: RefCell::default(),
                 gates,
+                crop,
                 image,
                 alt,
+                links,
+                section,
+                shows,
                 notes,
                 notes_area,
+                layouts: OnceCell::new(),
+                layouts_shown: Cell::new(false),
+                layout_actions,
+                comment,
+                bars,
+                add,
                 search,
                 found: RefCell::default(),
                 searched: RefCell::default(),
@@ -736,12 +808,18 @@ impl Tab {
             .use_markup(false)
             .timeout(4)
             .build();
+        self.show_toast(toast);
+    }
+
+    fn show_toast(&self, toast: adw::Toast) {
         if let Some(old) = self.toast.replace(Some(toast.clone())) {
             old.dismiss();
         }
-        self.toasts.add_toast(toast);
+        self.toasts.add_toast(toast.clone());
         // En una ventana estrecha, el aviso largo ocupa dos líneas en vez de cortarse.
-        if let Some(label) = label_with(self.toasts.upcast_ref(), text) {
+        if let Some(label) =
+            label_with(self.toasts.upcast_ref(), &toast.title().unwrap_or_default())
+        {
             label.set_ellipsize(gtk::pango::EllipsizeMode::None);
             label.set_wrap(true);
         }
@@ -771,10 +849,25 @@ impl Tab {
                 _ => None,
             };
             let spot = kind.and_then(|kind| placeholder::find(uid, kind));
-            let result = engine::run(uid, command, params.clone());
+            let uncut = match command {
+                "picture.reset" => crop::uncut_frames(uid),
+                _ => vec![],
+            };
+            let order = || engine::run(uid, command, params.clone());
+            let result = match command {
+                // Estas ya dejan también las diapositivas como estaban.
+                "edit.undo" | "edit.redo" => order(),
+                _ => layouts::keep_places(uid, order),
+            };
+            if result.is_ok() && !uncut.is_empty() {
+                crop::set_frames(uid, &uncut);
+            }
             if let (Some(spot), Ok(new)) = (spot, &result) {
                 let id = new["id"].as_u64().unwrap_or(0) as u32;
                 placeholder::fill(uid, spot, ShapeId(id));
+            }
+            if let ("slide.new", Ok(new)) = (command, &result) {
+                footers::follow(uid, new);
             }
             match result {
                 Err(error) => self.refuse(&error),
@@ -816,6 +909,7 @@ impl Tab {
         self.canvas.refresh();
         self.canvas.show_pins();
         self.canvas.update_reading();
+        self.sync_layouts();
         self.sidebar.sync();
         self.toolbar.sync();
         for (action, command) in &self.gates {
@@ -829,8 +923,16 @@ impl Tab {
             .show_repeat(last.is_some() && !engine::enabled(uid, "edit.redo"));
         self.image
             .set_enabled(engine::enabled(uid, "picture.change"));
+        self.crop
+            .set_enabled(engine::read(uid, |d| crop::chosen(d).is_some()) == Some(true));
         self.alt
             .set_enabled(engine::read(uid, |d| d.selection.shapes.len() == 1) == Some(true));
+        for (action, object) in self.links.iter().zip([false, true]) {
+            action.set_enabled(links::possible(uid, object));
+        }
+        self.section
+            .set_enabled(sections::can_add(uid) && layouts::current(uid).is_none());
+        self.shows.sync(uid);
         let (name, dirty) = (self.name(), self.is_dirty());
         if !dirty {
             self.unkept.set_revealed(false);
@@ -876,6 +978,56 @@ impl Tab {
         self.show_zoom();
     }
 
+    fn change_layout(self: &Rc<Self>, f: impl FnOnce(u64, layouts::Place) -> Result<(), String>) {
+        let uid = self.uid.get();
+        if let Some(Err(error)) = layouts::current(uid).map(|place| f(uid, place)) {
+            self.refuse(&error);
+        }
+        self.changed();
+    }
+
+    /// Cambia las diapositivas por los diseños en el panel, o al revés, según lo que se edite. Lo
+    /// decide el documento: también al deshacer o al ir a una diapositiva desde la búsqueda.
+    fn sync_layouts(self: &Rc<Self>) {
+        let uid = self.uid.get();
+        let place = layouts::current(uid);
+        let open = place.is_some();
+        if self.layouts_shown.replace(open) != open {
+            if open {
+                let layouts = self.layouts.get_or_init(|| {
+                    let layouts = Layouts::new(self);
+                    self.bars.append(&layouts.banner);
+                    layouts
+                });
+                let new = gtk::Button::with_label(t!("New Layout"));
+                new.set_action_name(Some("deck.layout-new"));
+                self.panel.set_pages(&layouts.list);
+                self.panel.set_pages_name(t!("Layouts"));
+                self.panel.set_add(&new);
+            } else {
+                self.panel.set_pages(&self.sidebar.list);
+                self.panel.set_pages_name(t!("Slides"));
+                self.panel.set_add(&self.add);
+            }
+            let notes = self.window().is_some_and(|window| window.shows_notes());
+            self.show_notes(notes);
+        }
+        if let Some(layouts) = self.layouts.get() {
+            layouts.sync(uid);
+        }
+        self.comment.set_enabled(!open);
+        let layout = place.filter(|p| p.layout.is_some());
+        let deletable = layout.is_some_and(|place| {
+            engine::read(uid, |d| layouts::can_delete(&d.doc, place)) == Some(true)
+        });
+        let [close, new, duplicate, rename, delete] = &self.layout_actions;
+        close.set_enabled(open);
+        new.set_enabled(open);
+        duplicate.set_enabled(layout.is_some());
+        rename.set_enabled(layout.is_some());
+        delete.set_enabled(deletable);
+    }
+
     pub fn show_zoom(self: &Rc<Self>) {
         if let Some(zoom) = self.zoom.get() {
             zoom.set(self.canvas.zoom() * 100.0);
@@ -904,7 +1056,8 @@ impl Tab {
     }
 
     pub fn show_notes(&self, on: bool) {
-        self.notes_area.set_visible(on);
+        // Un diseño no tiene notas.
+        self.notes_area.set_visible(on && !self.layouts_shown.get());
     }
 
     fn write_notes(self: &Rc<Self>) {
@@ -1053,12 +1206,13 @@ impl Tab {
         } else {
             json!({})
         };
-        match engine::run(
-            self.uid.get(),
-            if cut { "edit.cut" } else { "edit.copy" },
-            params,
-        ) {
+        let uid = self.uid.get();
+        let chosen = bring::chosen(uid);
+        match layouts::keep_places(uid, || {
+            engine::run(uid, if cut { "edit.cut" } else { "edit.copy" }, params)
+        }) {
             Ok(copied) => {
+                bring::remember(uid, chosen);
                 let mut parts = vec![];
                 if let Some(html) = copied["html"].as_str().filter(|h| !h.is_empty()) {
                     parts.push(gdk::ContentProvider::for_bytes(
@@ -1083,6 +1237,10 @@ impl Tab {
         // copiado en las notas o en la búsqueda también es de Petal, pero es solo texto.
         let copied = COPIED.with_borrow(|c| c.as_ref().and_then(|c| c.upgrade()));
         if copied.is_some() && clipboard.content() == copied {
+            if bring::is_foreign(self.uid.get()) {
+                self.paste_slides();
+                return;
+            }
             self.command("edit.paste", json!({}));
             return;
         }
@@ -1113,6 +1271,47 @@ impl Tab {
                 );
             }
         });
+    }
+
+    /// Pega diapositivas de otra presentación. Toman el aspecto de esta, como en PowerPoint, y un
+    /// aviso deja conservar el suyo.
+    fn paste_slides(self: &Rc<Self>) {
+        let uid = self.uid.get();
+        // Mientras se cambia un diseño, lo pegado no se vería.
+        if layouts::current(uid).is_some() {
+            layouts::close(uid);
+        }
+        let different = bring::looks_different(uid);
+        if let Err(error) = bring::paste(uid, false) {
+            self.refuse(&error);
+        } else if different {
+            let pasted = engine::read(uid, |d| d.doc.clone());
+            let toast = adw::Toast::builder()
+                .title(t!("Pasted with the look of this presentation"))
+                .button_label(t!("Keep Original Look"))
+                .timeout(8)
+                .build();
+            toast.connect_button_clicked(glib::clone!(
+                #[weak(rename_to = tab)]
+                self,
+                move |_| {
+                    // Si después se ha cambiado algo, deshacer quitaría otra cosa.
+                    let now = engine::read(uid, |d| d.doc.clone());
+                    if let (Some(a), Some(b)) = (&pasted, &now)
+                        && Arc::ptr_eq(a, b)
+                    {
+                        let result = engine::run(uid, "edit.undo", json!({}))
+                            .and_then(|_| bring::paste(uid, true));
+                        if let Err(error) = result {
+                            tab.refuse(&error);
+                        }
+                        tab.changed();
+                    }
+                }
+            ));
+            self.show_toast(toast);
+        }
+        self.changed();
     }
 
     fn choose_image(self: &Rc<Self>, command: &'static str) {
@@ -1178,8 +1377,12 @@ impl Tab {
         menu.append_section(None, &clip);
         if object {
             let own = gio::Menu::new();
+            if diagram::selected(self.uid.get()).is_some() {
+                own.append(Some(t!("Edit Diagram Items…")), Some("deck.diagram-items"));
+            }
             own.append(Some(t!("Duplicate")), Some("deck.duplicate"));
             own.append(Some(t!("Alternative Text…")), Some("deck.alt-text"));
+            own.append(Some(t!("Link…")), Some("deck.link"));
             own.append(Some(t!("Delete")), Some("deck.delete"));
             menu.append_section(None, &own);
         }
@@ -1241,6 +1444,15 @@ fn connect_drop(tab: &std::rc::Weak<Tab>, canvas: &Canvas) {
         let (decks, images): (Vec<_>, Vec<_>) = paths
             .into_iter()
             .partition(|p| files::is_presentation(p) || files::is_open_document(p));
+        let (clips, images): (Vec<_>, Vec<_>) = images.into_iter().partition(|p| clips::is_clip(p));
+        if !clips.is_empty() {
+            let tab = tab.clone();
+            glib::spawn_future_local(async move {
+                for path in clips {
+                    clips::add(&tab, path).await;
+                }
+            });
+        }
         for path in images {
             tab.command("insert.picture", json!({"path": path.to_string_lossy()}));
         }
@@ -1291,7 +1503,10 @@ fn present_here() -> gio::MenuItem {
 
 /// El menú del documento, su zoom y la sección de presentar, que cambia con el ancho.
 /// `steps` es la sección de deshacer, que está vacía mientras los botones quepan en la cabecera.
-fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Rc<OnceCell<Zoom>>, gio::Menu) {
+fn document_menu(
+    steps: &gio::Menu,
+    tab: &std::rc::Weak<Tab>,
+) -> (gtk::MenuButton, Rc<OnceCell<Zoom>>, gio::Menu) {
     let menu = gio::Menu::new();
     let first = gio::Menu::new();
     first.append_item(&Zoom::item());
@@ -1306,13 +1521,17 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Rc<OnceCell<Zoom>>, gio
     menu.append_section(None, &file);
     let deck = gio::Menu::new();
     deck.append_submenu(Some(t!("Theme")), &toolbar::themes());
+    deck.append_submenu(Some(t!("Colors and Fonts")), &looks::submenu());
+    deck.append_submenu(Some(t!("Slide Size")), &toolbar::sizes());
+    deck.append(Some(t!("Number, Date and Footer…")), Some("deck.footers"));
+    deck.append(Some(t!("Edit Layouts")), Some("deck.layouts"));
     deck.append(Some(t!("Speaker Notes")), Some("win.notes"));
     menu.append_section(None, &deck);
     let show = gio::Menu::new();
     menu.append_section(None, &show);
     let popover = gtk::PopoverMenu::from_model(gio::MenuModel::NONE);
     let zoom = Rc::new(OnceCell::new());
-    let made = zoom.clone();
+    let (made, tab) = (zoom.clone(), tab.clone());
     fill_when_opened(&popover, move |popover| {
         popover.set_menu_model(Some(&menu));
         let zoom = made.get_or_init(|| {
@@ -1324,6 +1543,7 @@ fn document_menu(steps: &gio::Menu) -> (gtk::MenuButton, Rc<OnceCell<Zoom>>, gio
             )
         });
         zoom.attach(popover);
+        popover.add_child(&looks::menu(&tab), "looks");
     });
     let button = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")

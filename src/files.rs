@@ -11,7 +11,7 @@ use std::{
 
 use deckcraft_engine::{
     cmd::file::{self, LoadedFile},
-    model::Presentation,
+    model::{PhType, Presentation, TextBody},
 };
 use gtk::{gio, glib, prelude::*};
 use posy_ui::{Stamp, disk};
@@ -97,8 +97,27 @@ pub fn new() -> Result<u64, String> {
     engine::session(|s| {
         s.execute("file.new", &json!({}))
             .map_err(|e| e.to_string())?;
-        s.active().map(|d| d.uid).ok_or("no hay documento".into())
+        let new = s.doc_mut().map_err(|e| e.to_string())?;
+        translate(&mut new.doc);
+        new.saved_doc = new.doc.clone();
+        Ok(new.uid)
     })
+}
+
+/// Lo que se lee al editar todas las diapositivas, que el motor escribe en inglés.
+fn translate(doc: &mut Arc<Presentation>) {
+    for master in &mut Arc::make_mut(doc).masters {
+        for shape in &mut Arc::make_mut(master).shapes {
+            let text = match shape.ph_type() {
+                Some(PhType::Title) => t!("Click to change the title"),
+                Some(PhType::Body) => t!("Click to change the text"),
+                _ => continue,
+            };
+            if let Some(body) = &mut shape.text {
+                body.paragraphs = TextBody::from_text(text).paragraphs;
+            }
+        }
+    }
 }
 
 /// Añade `.pptx` si el nombre no trae una extensión que Petal sepa escribir.
@@ -133,6 +152,7 @@ pub async fn save(
     let password = password.map(|p| (*p).clone());
     let target = path.clone();
     let make = move || {
+        let doc = crate::diagram::settle(&doc);
         let bytes = file::save_bytes(&doc, &format).map_err(|e| e.to_string())?;
         let bytes = passwords::seal(bytes, password.as_ref().map(|p| p.as_str()))?;
         Ok(before.is_none_or(|b| !b.changed(&target)).then_some(bytes))
@@ -158,6 +178,14 @@ pub async fn save(
         recovery::discard(uid);
     }
     Ok(true)
+}
+
+/// La presentación abierta, como queda al guardarla y volver a abrirla.
+#[cfg(test)]
+pub fn reread(uid: u64) -> Presentation {
+    let doc = engine::read(uid, |d| d.doc.clone()).unwrap();
+    let bytes = file::save_bytes(&doc, "pptx").unwrap();
+    file::loaded_file("prueba.pptx", &bytes).unwrap().doc
 }
 
 pub async fn export_pdf(doc: Arc<Presentation>, path: PathBuf) -> Result<(), String> {
@@ -236,7 +264,7 @@ pub fn images() -> gio::ListStore {
     list(filter)
 }
 
-fn list(filter: gtk::FileFilter) -> gio::ListStore {
+pub fn list(filter: gtk::FileFilter) -> gio::ListStore {
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     filters

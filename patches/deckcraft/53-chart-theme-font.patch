@@ -1,0 +1,154 @@
+From d12796ff8fd7e46751dd660694fc23759dc97962 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 11:35:08 +0000
+Subject: [PATCH] =?UTF-8?q?Los=20gr=C3=A1ficos=20toman=20la=20letra=20del?=
+ =?UTF-8?q?=20tema,=20no=20la=20de=20los=20cuadros=20de=20texto?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Un gráfico que no dice su letra usa la del tema, o la del suyo propio si lo trae. Tomaba la de
+los ajustes de la presentación, así que cambiaba al llevar la diapositiva a otra.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/pptx/src/chart_look.rs   | 29 +++++++++++++++++++++--------
+ crates/render/src/chart.rs      | 14 ++++++++++++++
+ crates/render/src/chart_text.rs | 11 +++++++++--
+ 3 files changed, 44 insertions(+), 10 deletions(-)
+
+diff --git a/crates/pptx/src/chart_look.rs b/crates/pptx/src/chart_look.rs
+index dae7e73e..576f0057 100644
+--- a/crates/pptx/src/chart_look.rs
++++ b/crates/pptx/src/chart_look.rs
+@@ -16,6 +16,7 @@ pub(crate) fn read(c: &Chart) -> Option<ChartLook> {
+     let raw = c.raw.as_deref()?;
+     let mut root = craft_drawingml::xmlx::parse(raw.as_bytes()).ok()?;
+     craft_drawingml::xmlx::resolve_mc(&mut root);
++    let own_theme = own_theme(c);
+     let chart = root.child(Local("chart"))?;
+     let plot = chart.child(Local("plotArea"))?;
+     let legend = chart.child(Local("legend"));
+@@ -35,9 +36,9 @@ pub(crate) fn read(c: &Chart) -> Option<ChartLook> {
+     Some(ChartLook {
+         // Newer programs write their own number for it, which starts at 101.
+         style: if c.style > 100 { c.style - 100 } else { c.style },
+-        colors: colors(c),
++        colors: own_theme.as_ref().and_then(colors),
+         color_map: root.child(Local("clrMapOvr")).map(|m| m.attrs.iter().map(|a| (a.0.clone(), a.1.clone())).collect()).unwrap_or_default(),
+-        text: text(root.child(Local("txPr"))),
++        text: text(root.child(Local("txPr"))).over(&fonts(own_theme.as_ref())),
+         title: self::title(title),
+         legend: text(legend.and_then(|l| l.child(Local("txPr")))),
+         title_box: painted(title),
+@@ -291,12 +292,23 @@ fn series(s: &El, group: &El) -> SeriesLook {
+     }
+ }
+ 
+-/// The colours of the chart's own theme, when it brings one.
+-fn colors(c: &Chart) -> Option<deckcraft_color::ColorScheme> {
++/// The chart's own theme, when it brings one.
++fn own_theme(c: &Chart) -> Option<El> {
+     let rel = c.kept.rels.iter().find(|r| !r.external && r.rel_type.ends_with("/themeOverride"))?;
+     let part = c.kept.parts.iter().find(|p| p.name.eq_ignore_ascii_case(&rel.part))?;
+-    let root = craft_drawingml::xmlx::parse(&part.bytes).ok()?;
+-    let list = root.child(Local("clrScheme"))?;
++    craft_drawingml::xmlx::parse(&part.bytes).ok()
++}
++
++/// The body font of the chart's own theme: what its text takes when it names none.
++fn fonts(own_theme: Option<&El>) -> TextLook {
++    let minor = own_theme.and_then(|t| t.child(Local("fontScheme"))?.child(Local("minorFont")));
++    let face = |name| minor?.child(Local(name))?.attr("typeface").filter(|f| !f.is_empty()).map(str::to_string);
++    TextLook { font: face("latin"), font_ea: face("ea"), font_cs: face("cs"), ..Default::default() }
++}
++
++/// The colours of the chart's own theme.
++fn colors(own_theme: &El) -> Option<deckcraft_color::ColorScheme> {
++    let list = own_theme.child(Local("clrScheme"))?;
+     let mut scheme = deckcraft_model::theme::Theme::default().colors;
+     for slot in SchemeSlot::THEME {
+         if let Some(color) = list.child(Local(slot.xml_name())).and_then(craft_drawingml::read::color) {
+@@ -369,9 +381,9 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_colours_of_its_own_theme() {
++    fn the_colours_and_font_of_its_own_theme() {
+         use craft_drawingml::chart::{ChartKept, ChartRel};
+-        let theme = r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:clrScheme name="x"><a:accent1><a:srgbClr val="123456"/></a:accent1></a:clrScheme></a:themeOverride>"#;
++        let theme = r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:clrScheme name="x"><a:accent1><a:srgbClr val="123456"/></a:accent1></a:clrScheme><a:fontScheme name="x"><a:minorFont><a:latin typeface="Lato"/><a:ea typeface=""/></a:minorFont></a:fontScheme></a:themeOverride>"#;
+         let part = craft_drawingml::chart::ChartPart {
+             name: "ppt/theme/themeOverride1.xml".into(),
+             content_type: String::new(),
+@@ -383,5 +395,6 @@ mod tests {
+         let raw = format!(r#"<c:chartSpace {NS}><c:chart><c:plotArea/></c:chart></c:chartSpace>"#);
+         let l = read(&Chart { raw: Some(raw), kept, ..Default::default() }).unwrap();
+         assert_eq!(l.colors.unwrap().get(SchemeSlot::Accent1), Rgba::rgb(0x12, 0x34, 0x56));
++        assert_eq!((l.text.font.as_deref(), l.text.font_ea), (Some("Lato"), None));
+     }
+ }
+diff --git a/crates/render/src/chart.rs b/crates/render/src/chart.rs
+index 8f9fee68..59199230 100644
+--- a/crates/render/src/chart.rs
++++ b/crates/render/src/chart.rs
+@@ -2107,6 +2107,20 @@ mod tests {
+         assert!(axis_ticks(sc).count() >= 3, "{sc:?}");
+     }
+ 
++    #[test]
++    fn chart_text_takes_the_theme_font_and_not_the_default_text_style() {
++        let width = |font: Option<&str>| {
++            let mut p = deckcraft_model::Presentation::default();
++            let mut level = p.default_text_style.level(0).cloned().unwrap_or_default();
++            level.run.font = font.map(String::from);
++            p.default_text_style.set(0, level);
++            let rctx = Ctx::for_slide(&p, &p.slides[0]).expect("slide context");
++            let style = Style { size: 18.0, bold: false, col: Rgba::BLACK, face: Face::default() };
++            title_layout(&rctx, "Willows and maples", style, Rect::new(0.0, 0.0, 600.0, 100.0)).lines[0].caret_x.clone()
++        };
++        assert_eq!(width(Some("Courier New")), width(None));
++    }
++
+     #[test]
+     fn chart_titles_wrap_and_report_their_actual_height() {
+         let p = deckcraft_model::Presentation::default();
+diff --git a/crates/render/src/chart_text.rs b/crates/render/src/chart_text.rs
+index 2209cee1..f692f200 100644
+--- a/crates/render/src/chart_text.rs
++++ b/crates/render/src/chart_text.rs
+@@ -13,7 +13,7 @@ use kurbo::{Affine, Point, Rect, Size};
+ use vello_cpu::RenderContext;
+ 
+ /// The typeface the file asks for; the theme's where it asks for none.
+-#[derive(Clone, Copy, Debug, Default)]
++#[derive(Clone, Copy, Debug)]
+ pub(crate) struct Face<'a> {
+     latin: Option<&'a str>,
+     ea: Option<&'a str>,
+@@ -21,6 +21,13 @@ pub(crate) struct Face<'a> {
+     italic: Option<bool>,
+ }
+ 
++/// The theme's body font. A chart does not take the presentation's default text style.
++impl Default for Face<'_> {
++    fn default() -> Self {
++        Face { latin: Some("+mn-lt"), ea: Some("+mn-ea"), cs: Some("+mn-cs"), italic: None }
++    }
++}
++
+ impl<'a> Face<'a> {
+     /// The one of the chart's text.
+     pub(crate) fn of(c: &'a Chart) -> Face<'a> {
+@@ -39,7 +46,7 @@ impl<'a> Face<'a> {
+ 
+     /// Whether it is another than the theme's.
+     pub(crate) fn named(self) -> bool {
+-        self.latin.is_some()
++        self.latin.is_some_and(|f| !f.starts_with('+'))
+     }
+ 
+     /// Give it to a run that has none of its own.
+-- 
+2.43.0
+

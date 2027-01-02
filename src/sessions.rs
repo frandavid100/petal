@@ -18,8 +18,12 @@ use std::{
 
 use deckcraft_engine::{
     cmd::file,
+    geom::Point,
     model::{
-        PhType, Presentation, ShapeId, ShapeKind, Slide, anim::TextBuild, text::RunKind, walk,
+        PhType, Presentation, ShapeId, ShapeKind, Slide,
+        anim::TextBuild,
+        text::{Action, RunKind},
+        walk,
     },
     render::Image,
 };
@@ -27,7 +31,7 @@ use serde_json::{Value, json};
 
 use crate::{
     chart::{self, look::Kind},
-    drawing, engine, files, placeholder,
+    clips, crop, drawing, engine, files, footers, links, placeholder, shadow, slide_size, tables,
 };
 
 const EDITS: usize = 20;
@@ -69,9 +73,109 @@ pub fn objects(uid: u64) -> Vec<Object> {
     .unwrap()
 }
 
+/// Los cambios que hace Petal y no el motor: recorte, tamaño, pie, enlaces, vídeo, párrafos,
+/// tablas y sombra.
+fn own_edit(uid: u64, dice: &mut Dice) -> Option<String> {
+    let run = |command: &str, params: Value| -> Option<String> {
+        let said = format!("{command} {params}");
+        let can = engine::enabled(uid, command);
+        can.then(|| engine::run(uid, command, params).ok())?
+            .map(|_| said)
+    };
+    let whole = |what: PhType, on: bool| {
+        engine::step(uid, "Header & Footer", |doc, _| {
+            footers::apply(doc, what, on, if on { "Pie ñ" } else { "" });
+            Some(())
+        })
+        .map(|()| format!("{what:?} {on}"))
+    };
+    let on = dice.below(3) > 0;
+    match dice.below(12) {
+        0 => {
+            let (size, _) = *dice.pick(&slide_size::names());
+            slide_size::set(uid, size);
+            return Some(format!("tamaño {size}"));
+        }
+        1 => return whole(PhType::SlideNum, on),
+        2 => return whole(PhType::Date, on),
+        3 => return whole(PhType::Footer, on),
+        4 => {
+            return clips::put_any(uid, on).map(|()| format!("vídeo {on}"));
+        }
+        _ => {}
+    }
+    let all = objects(uid);
+    if all.is_empty() {
+        return None;
+    }
+    let (id, text, table) = *dice.pick(&all);
+    engine::run(uid, "edit.select", json!({"ids": [id]})).ok()?;
+    if let Some((rows, columns)) = table {
+        let cell = [dice.below(rows), dice.below(columns)];
+        let _ = engine::run(uid, "text.edit", json!({"id": id, "cell": cell}));
+        let (style, _) = dice.pick(&tables::styles()).clone();
+        return match dice.below(4) {
+            0 => run("table.style", json!({"style": style})),
+            1 => run("table.style", json!({"clear": true})),
+            2 => run("table.borders", json!({"which": "all", "width": 3.0})),
+            _ => run(
+                "table.borders",
+                json!({"which": "outside", "color": "#c01c28"}),
+            ),
+        };
+    }
+    let crop = engine::read(uid, crop::chosen).flatten();
+    if let Some(picture) = crop.filter(|_| on) {
+        let frame = picture.frame.affine();
+        let (w, h) = (picture.frame.w, picture.frame.h);
+        let mut crop = crop::Crop::new(picture);
+        crop.press(frame * Point::new(w, h / 2.0), 0.1);
+        crop.pull(frame * Point::new(w * 0.7, h / 2.0), false);
+        if !crop.release() {
+            return None;
+        }
+        crop.apply(uid);
+        return Some("recorte".into());
+    }
+    let action = match dice.below(3) {
+        0 => None,
+        1 => Some(Action::Url {
+            url: "https://example.org/ñ".into(),
+        }),
+        _ => {
+            let doc = doc(uid);
+            let slide = dice.pick(&doc.slides).id;
+            Some(Action::Slide { slide })
+        }
+    };
+    match dice.below(4) {
+        0 => run(
+            "shape.effects",
+            json!({"shadow": dice.pick(&shadow::SHADOWS)}),
+        ),
+        1 if text => {
+            let _ = engine::run(uid, "text.edit", json!({"id": id, "end": false}));
+            run("format.paragraph", json!({"spaceBefore": dice.below(30)}))
+        }
+        2 if text => {
+            let _ = engine::run(uid, "text.edit", json!({"id": id, "end": false}));
+            let _ = engine::run(uid, "text.selectWord", json!({}));
+            let said = format!("enlace de texto {action:?}");
+            links::put(uid, false, action).map(|()| said)
+        }
+        _ => {
+            let said = format!("enlace de objeto {action:?}");
+            links::put(uid, true, action).map(|()| said)
+        }
+    }
+}
+
 /// Un cambio como los de la interfaz. Nada si aquí no se puede.
 pub fn edit(uid: u64, dice: &mut Dice) -> Option<String> {
     let slides = doc(uid).slides.len();
+    if slides > 0 && dice.below(4) == 0 {
+        return own_edit(uid, dice);
+    }
     let run = |command: &str, params: Value| -> Option<String> {
         // Lo que la interfaz tiene en gris no se prueba.
         let own = command.starts_with("edit.select") || command.starts_with("text.");
