@@ -1,0 +1,39 @@
+diff --git a/crates/engine/src/spell.rs b/crates/engine/src/spell.rs
+index a1181135..e84ba243 100644
+--- a/crates/engine/src/spell.rs
++++ b/crates/engine/src/spell.rs
+@@ -1102,6 +1102,15 @@ pub fn misspelt(p: &deckcraft_model::Paragraph, default: &str, ignore: &[String]
+         .0
+ }
+ 
++/// Drop the dictionaries read from files, tens of megabytes each. The next check reads them again;
++/// those given to [`install`] stay. An app calls it once it has stopped checking for a while.
++pub fn forget_dictionaries() {
++    let Ok(read) = by_files().lock().map(|mut m| std::mem::take(&mut *m)) else { return };
++    if let Ok(mut c) = cache().lock() {
++        c.retain(|_, d| d.as_ref().is_some_and(|d| !read.values().any(|r| Arc::ptr_eq(r, d))));
++    }
++}
++
+ /// Use `d` for `lang` from now on in this process (a dictionary the app loaded itself).
+ pub fn install(lang: &str, d: Dictionary) {
+     if let Ok(mut c) = cache().lock() {
+@@ -1486,6 +1495,18 @@ SFX D Y 1\nSFX D 0 ed/S .\n";
+         assert!(d.check("café"));
+     }
+ 
++    #[test]
++    fn dictionaries_read_from_files_can_be_dropped() {
++        let read = Arc::new(Dictionary::default());
++        by_files().lock().unwrap().insert("xx_READ.aff".into(), read.clone());
++        cache().lock().unwrap().insert("xx-READ".into(), Some(read.clone()));
++        install("xx-OWN", Dictionary::default());
++        forget_dictionaries();
++        assert_eq!(Arc::strong_count(&read), 1);
++        assert!(dictionary("xx-READ").is_none());
++        assert!(dictionary("xx-OWN").is_some());
++    }
++
+     #[test]
+     fn dictionaries_are_found_by_locale_then_language() {
+         let dir = std::env::temp_dir().join(format!("deckcraft-dict-{}", std::process::id()));

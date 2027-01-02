@@ -630,6 +630,16 @@ impl Tab {
     /// El archivo que se acaba de abrir, y nada cuando ya se ha guardado. Mientras se trabaja se
     /// mira qué perdería, para avisar solo si pierde algo.
     pub fn set_original(self: &Rc<Self>, path: Option<PathBuf>) {
+        self.check_original(path, None);
+    }
+
+    /// El archivo que se acaba de abrir, cuando la presentación está aún como se leyó de él.
+    pub fn set_original_just_read(self: &Rc<Self>, path: PathBuf) {
+        let read = engine::read(self.uid.get(), |d| d.doc.clone());
+        self.check_original(Some(path), read);
+    }
+
+    fn check_original(self: &Rc<Self>, path: Option<PathBuf>, read: Option<Arc<Presentation>>) {
         self.lost.take();
         self.losses.hide();
         let checking = path.is_some();
@@ -638,13 +648,17 @@ impl Tab {
         if checking {
             let tab = self.clone();
             glib::spawn_future_local(async move {
-                tab.lost().await;
+                tab.find_lost(read).await;
             });
         }
     }
 
     /// Lo que se perdería al guardar encima del archivo abierto.
     pub async fn lost(&self) -> Vec<String> {
+        self.find_lost(None).await
+    }
+
+    async fn find_lost(&self, read: Option<Arc<Presentation>>) -> Vec<String> {
         let Some(path) = self.original.borrow().clone() else {
             return vec![];
         };
@@ -653,7 +667,7 @@ impl Tab {
         if let Some(lost) = known {
             return lost;
         }
-        let lost = losses::lost(&path, password).await;
+        let lost = losses::lost(&path, password, read).await;
         // Mientras tanto se ha podido guardar, o abrir otro.
         if self.original.borrow().as_ref() == Some(&path) {
             self.lost.replace(Some(lost.clone()));

@@ -21,7 +21,7 @@ use posy_ui::{
 };
 use serde_json::{Value, json};
 
-use crate::{engine, files, passwords, search, t, tab::Tab};
+use crate::{engine, files, memory, passwords, search, t, tab::Tab};
 
 const COMMENT: usize = 0;
 const SPELLING: usize = 1;
@@ -133,6 +133,7 @@ impl Reviewer {
             }
             let (job, other) = (doc.clone(), compared.clone());
             let found = gio::spawn_blocking(move || search_all(job, other, ignored)).await;
+            release_later(weak.clone());
             let (Ok(found), Some(tab)) = (found, weak.upgrade()) else {
                 return;
             };
@@ -430,6 +431,48 @@ fn search_all(doc: Arc<Presentation>, compared: Option<Compare>, ignored: Vec<St
         issues: list("review.accessibility", json!({})),
         changes,
     }
+}
+
+/// Cada diccionario ocupa unos 20 MiB y se vuelve a leer en 20 ms.
+const KEEP: u32 = 60;
+
+thread_local! {
+    /// Las pestañas que han revisado la ortografía desde que se leyeron los diccionarios.
+    static REVIEWED: RefCell<Vec<Weak<Tab>>> = const { RefCell::new(vec![]) };
+}
+
+/// Suelta los diccionarios cuando pase un rato sin que ninguna pestaña enseñe Revisión.
+fn release_later(tab: Weak<Tab>) {
+    let waiting = REVIEWED.with_borrow_mut(|tabs| {
+        let waiting = !tabs.is_empty();
+        if !tabs.iter().any(|t| t.ptr_eq(&tab)) {
+            tabs.push(tab);
+        }
+        waiting
+    });
+    if waiting {
+        return;
+    }
+    let mut unused = false;
+    glib::timeout_add_seconds_local(KEEP / 2, move || {
+        let reviewing = |t: &Weak<Tab>| {
+            t.upgrade()
+                .is_some_and(|tab| tab.panel.view() == View::Review)
+        };
+        if REVIEWED.with_borrow(|tabs| tabs.iter().any(reviewing)) {
+            unused = false;
+            return glib::ControlFlow::Continue;
+        }
+        if !std::mem::replace(&mut unused, true) {
+            return glib::ControlFlow::Continue;
+        }
+        REVIEWED.take();
+        glib::spawn_future_local(async {
+            let _ = gio::spawn_blocking(deckcraft_engine::spell::forget_dictionaries).await;
+            memory::used();
+        });
+        glib::ControlFlow::Break
+    });
 }
 
 /// El idioma del texto que no dice el suyo: el del sistema.

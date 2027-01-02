@@ -101,6 +101,10 @@ que es la revisión `28d8cb94` de los autores más esos cambios; `Cargo.toml` ap
 | `perf/shrink-pictures` | Las fotos grandes se reducen por filas antes de dibujarlas: más deprisa y con los mismos píxeles | deckcraft |
 | `perf/read-slides-once` | Al abrir, cada diapositiva se lee y se copia una sola vez | deckcraft |
 | no se propone: los autores solo dan una de esas pasadas | Al abrir, las partes sin contenido alternativo no se recorren buscándolo | craft-libs |
+| por proponer | Al abrir, lo leído de cada diapositiva se suelta en cuanto se usa: la mayor ocupaba 507 MiB y ahora 330 | craft-libs |
+| `perf/forget-dictionaries` | Una app puede soltar los diccionarios de ortografía que ya no usa: cada uno ocupa unos 20 MiB | deckcraft |
+| por proponer | Las fotos de diapositivas que ya no se ven dejan de guardarse a partir de 128 MiB, y una muy grande ocupa la mitad al leerla | deckcraft |
+| por proponer | En los metarchivos, los recortes que no quitan nada no se aplican: eran casi todo el tiempo de dibujarlos | deckcraft |
 | `fix/shrunk-text-size` | El texto que se encoge para caber guardaba su tamaño redondeado hacia arriba: al volver a abrir podía saltar de línea en otro sitio | deckcraft |
 | `fix/layout-animations` | Al cambiar de diseño o quitar la fecha, el pie o el número, el hueco que se quita dejaba su animación: al presentar pedía un clic que no hacía nada | deckcraft |
 | `petal-dibujo` (sin proponer) | Las letras de Windows que no están instaladas (Verdana, Arial Black, Tahoma…) se dibujaban todas con la de Calibri, más estrecha: ahora, con una parecida y ocupando lo mismo | deckcraft |
