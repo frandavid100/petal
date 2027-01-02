@@ -36,6 +36,10 @@ jobs:
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev ffmpeg \
             flatpak desktop-file-utils appstream xvfb xauth dbus-x11 imagemagick xdotool librsvg2-common openbox \
             fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-inter
+      # El programa lleva junto lo que se usa al trabajar: ocupa menos memoria (packaging/link-start.py).
+      - name: Enlazador
+        if: matrix.arch == 'x86_64'
+        run: echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$PWD/packaging/link-start.py" >> "$GITHUB_ENV"
       - name: Compilar
         run: cargo build --release --locked --bin petal --example media
       - name: Metadatos
