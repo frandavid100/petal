@@ -6,8 +6,6 @@ mod canvas;
 mod chart;
 mod check;
 mod colors;
-#[cfg(unix)]
-mod disk;
 mod drawing;
 mod engine;
 mod files;
