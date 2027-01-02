@@ -713,7 +713,7 @@ pub fn comment(tab: &Rc<Tab>) {
         .child(&text)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .min_content_height(96)
-        .css_classes(["card"])
+        .css_classes(["comment-text"])
         .build();
     dialog.set_extra_child(Some(&scroll));
     dialog.add_responses(&[("cancel", t!("Cancel")), ("add", t!("Add"))]);

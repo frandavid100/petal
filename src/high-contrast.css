@@ -1,0 +1,2 @@
+.slide-thumbnail, .comment-text { box-shadow: 0 0 0 1px currentColor; }
+.slides > row:selected .slide-thumbnail { box-shadow: 0 0 0 3px @accent_bg_color; }
