@@ -80,16 +80,15 @@ first, texts = read("Al abrir")
 print(first[:60])
 print("Textos:", texts)
 typed = False
-for key in ("key code 48", 'keystroke "hola"', "key code 123 using shift down",
+# Letra a letra: de un golpe, macOS da la misma hora a varias y GTK las confunde («hooo»).
+for key in ("key code 48", *(f'keystroke "{letter}"' for letter in "hola"), "key code 123 using shift down",
             'keystroke "a" using command down', "key code 51", "key code 53", "key code 53",
             "key code 97", "key code 48", "key code 48", "key code 36", "key code 53",
             'keystroke "f" using command down', "key code 53",
             'keystroke "n" using command down', 'keystroke "w" using command down'):
     press(key)
-    if "hola" in key:
-        time.sleep(1)
     _, texts = read(key)
-    if "hola" in key:
+    if key == 'keystroke "a"':
         print("Textos al escribir:", texts)
         typed = any("hola" in text and not text.startswith("Slide") for text in texts)
     if not running():
