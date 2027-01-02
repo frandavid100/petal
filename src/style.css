@@ -33,6 +33,7 @@ button.table-cell.marked { background: @accent_bg_color; }
 .show-window { background: black; }
 .show-end { color: white; }
 .presenter-window { background: #1d1d20; color: white; }
+.presenter-window button:focus-visible { outline-color: alpha(white, 0.7); }
 .presenter { padding: 18px 24px; }
 .presenter-time { font-size: 24pt; font-weight: 300; }
 .presenter button.toggle:checked { background: white; color: black; }
