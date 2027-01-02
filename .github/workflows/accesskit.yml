@@ -56,14 +56,15 @@ jobs:
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           python -m pip install -q comtypes
           $dll = Get-ChildItem gtk-accesskit -Recurse -Filter libgtk-4-1.dll | Select-Object -First 1
-          foreach ($x in @(,@('stem','v0.1.0-beta.1-windows.1',''))) {
+          foreach ($x in @(@('stem','v0.1.0-beta.1-windows.1',''),@('petal','v0.1.0-beta.5-windows.1','TAB TAB F2'),@('leaf','v0.1.0-beta.4-windows.1',''))) {
             gh release download $x[1] -R "frandavid100/$($x[0])" -p '*portable.zip' -D zips
             Expand-Archive (Get-ChildItem zips -Filter "$($x[0])*")[0].FullName "$env:RUNNER_TEMP\$($x[0])"
             $exe = (Get-ChildItem "$env:RUNNER_TEMP\$($x[0])" -Recurse -Filter "$($x[0]).exe")[0].FullName
             Copy-Item $dll.FullName (Join-Path (Split-Path $exe) 'libgtk-4-1.dll') -Force
             "===== $($x[0])"
             if ($x[0] -ne 'stem') { python packaging/accesskit/text.py $exe $x[2] }
-            foreach ($s in 3,3,3,3) { python packaging/accesskit/dura.py $exe $s 150 $x[2] }
+            $seeds = if ($x[0] -eq 'stem') { 3,3,3,3,1,2,5,6 } else { 1,2,3 }
+            foreach ($s in $seeds) { python packaging/accesskit/dura.py $exe $s 150 $x[2] }
             python packaging/accesskit/dura.py $exe 3 150 $x[2] --sin
           }
           exit 0
